@@ -1,0 +1,312 @@
+﻿using EB3DDB;
+using EB3DMath;
+using EBAPI.Core;
+using EBAPI.Elements;
+using EBAPI.Enums;
+using EBCore;
+using GuiDB;
+using GuiMath;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+
+namespace Axisnetextr
+{
+    [Serializable]
+    [DbElementAttribute("楼板平钢板螺栓", MajorType.Str, "默认", true)]
+    public class EbSlabPlate : ApiElement
+    {
+        public override string GetElementTypeUid() { return ""; }
+        public override DbElementType LinkElementType() { return null; }
+        public override int Version { get { return 3; } }
+
+        private void NotifyRefresh()
+        {
+            if (ConPts != null && ConPts.Count >= 3)
+            {
+                Activate();
+                CalSolid();
+                Document doc = this.GetDocument();
+                if (doc != null && this._view != null && this.EleArea != null)
+                {
+                    try
+                    {
+                        List<EbSlab> slabsToUpdate = new List<EbSlab>();
+                        foreach (DbElement ele in doc.GetElements(this._view))
+                        {
+                            if (ele is EbSlab slab && slab.EleArea != null && this.EleArea.IfCross(slab.EleArea))
+                                slabsToUpdate.Add(slab);
+                        }
+                        foreach (EbSlab slab in slabsToUpdate)
+                        {
+                            slab.Activate();
+                            slab.CalSolid();
+                            slab.ApplySlabPlateCut();
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        #region 属性参数面板
+        private double _baseWidth = 195.0;
+        private double _baseHeight = 190.0;
+        private double _plateThickness = 6.0;
+        private double _boltDiameter = 20.0;
+        private double _edgeDist = 60.0;
+        private double _centerGap = 20.0;
+        private double _grooveExt = 20.0;
+        private double _grooveDepth = 20.0;
+
+        [Category("1. 基础尺寸"), DisplayName("1.单边钢板宽度(mm)")]
+        public double BaseWidth { get { return _baseWidth; } set { _baseWidth = value; NotifyRefresh(); } }
+
+        [Category("1. 基础尺寸"), DisplayName("2.钢板整体高度(mm)")]
+        public double BaseHeight { get { return _baseHeight; } set { _baseHeight = value; NotifyRefresh(); } }
+
+        [Category("1. 基础尺寸"), DisplayName("3.钢板厚度(mm)")]
+        public double PlateThickness { get { return _plateThickness; } set { _plateThickness = value; NotifyRefresh(); } }
+
+        [Category("1. 基础尺寸"), DisplayName("4.凹槽向外延伸(mm)")]
+        public double GrooveExt { get { return _grooveExt; } set { _grooveExt = value; NotifyRefresh(); } }
+
+        [Category("1. 基础尺寸"), DisplayName("5.凹槽深度(mm)")]
+        public double GrooveDepth { get { return _grooveDepth; } set { _grooveDepth = value; NotifyRefresh(); } }
+
+        [Category("2. 螺栓参数"), DisplayName("1.螺栓孔直径(mm)")]
+        public double BoltDiameter { get { return _boltDiameter; } set { _boltDiameter = value; NotifyRefresh(); } }
+
+        [Category("2. 螺栓参数"), DisplayName("2.边距(mm)")]
+        public double EdgeDist { get { return _edgeDist; } set { _edgeDist = value; NotifyRefresh(); } }
+
+        [Category("3. 动态属性"), DisplayName("中心跨越间距(mm)")]
+        public double CenterGap { get { return _centerGap; } set { _centerGap = value; NotifyRefresh(); } }
+        #endregion
+
+        public EbSlabPlate() { _if3D = true; this.ColorIndex = 4; }
+
+        public EbSlabPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm)
+        {
+            _if3D = true; this.ColorIndex = 4;
+            ConPts.Add(ptCenter.EleCopy()); ConPts.Add(ptDir.EleCopy()); ConPts.Add(ptNorm.EleCopy());
+        }
+
+        private DbPt NormalizeVec(DbPt pt)
+        {
+            double len = Math.Sqrt(pt.X * pt.X + pt.Y * pt.Y + pt.Z * pt.Z);
+            return len < 0.000001 ? new DbPt(1, 0, 0) : new DbPt(pt.X / len, pt.Y / len, pt.Z / len);
+        }
+
+        public List<DbLine> GetGrooveLines2D()
+        {
+            List<DbLine> gLines = new List<DbLine>();
+            if (ConPts.Count < 3) return gLines;
+
+            DbPt center = ConPts[0];
+            DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - center.X, ConPts[1].Y - center.Y, 0));
+            DbPt crossDir = new DbPt(-dir.Y, dir.X, 0);
+
+            double totalWidthHalf = BaseWidth + (CenterGap / 2.0);
+            double heightHalf = BaseHeight / 2.0;
+
+            double gW = totalWidthHalf + GrooveExt;
+            double gH = heightHalf + GrooveExt;
+
+            DbPt g1 = new DbPt(center.X + dir.X * gH + crossDir.X * gW, center.Y + dir.Y * gH + crossDir.Y * gW, center.Z);
+            DbPt g2 = new DbPt(center.X - dir.X * gH + crossDir.X * gW, center.Y - dir.Y * gH + crossDir.Y * gW, center.Z);
+            DbPt g3 = new DbPt(center.X - dir.X * gH - crossDir.X * gW, center.Y - dir.Y * gH - crossDir.Y * gW, center.Z);
+            DbPt g4 = new DbPt(center.X + dir.X * gH - crossDir.X * gW, center.Y + dir.Y * gH - crossDir.Y * gW, center.Z);
+
+            gLines.Add(new DbLine(g1, g2)); gLines.Add(new DbLine(g2, g3));
+            gLines.Add(new DbLine(g3, g4)); gLines.Add(new DbLine(g4, g1));
+            return gLines;
+        }
+
+        public List<Solid> GetCutSolids3D()
+        {
+            List<Solid> solids = new List<Solid>();
+            if (ConPts.Count < 3) return solids;
+
+            DbPt center = ConPts[0];
+            DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - center.X, ConPts[1].Y - center.Y, 0));
+            DbPt crossDir = new DbPt(-dir.Y, dir.X, 0);
+
+            DbPt extDir = ConPts[2].Z > center.Z ? new DbPt(0, 0, -1) : new DbPt(0, 0, 1);
+
+            double cutWidthHalf = BaseWidth + (CenterGap / 2.0) + GrooveExt;
+            double cutHeightHalf = BaseHeight / 2.0 + GrooveExt;
+
+            double zElev = center.Z - extDir.Z * 1.0;
+
+            DbPt p1 = new DbPt(center.X + dir.X * cutHeightHalf + crossDir.X * cutWidthHalf, center.Y + dir.Y * cutHeightHalf + crossDir.Y * cutWidthHalf, zElev);
+            DbPt p2 = new DbPt(center.X - dir.X * cutHeightHalf + crossDir.X * cutWidthHalf, center.Y - dir.Y * cutHeightHalf + crossDir.Y * cutWidthHalf, zElev);
+            DbPt p3 = new DbPt(center.X - dir.X * cutHeightHalf - crossDir.X * cutWidthHalf, center.Y - dir.Y * cutHeightHalf - crossDir.Y * cutWidthHalf, zElev);
+            DbPt p4 = new DbPt(center.X + dir.X * cutHeightHalf - crossDir.X * cutWidthHalf, center.Y + dir.Y * cutHeightHalf - crossDir.Y * cutWidthHalf, zElev);
+
+            Solid plateVoid = new Solid(new List<DbPt> { p1, p2, p3, p4 }, GrooveDepth + 1.0, extDir);
+            solids.Add(plateVoid);
+
+            double innerBoltX = (CenterGap / 2.0) + EdgeDist;
+            double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
+            double yOffset = (BaseHeight / 2.0) - EdgeDist;
+
+            double[] xAbsLocal = { innerBoltX, outerBoltX };
+            double[] sideSigns = { 1.0, -1.0 };
+            double[] yOffsets = { yOffset, -yOffset };
+
+            foreach (double sign in sideSigns)
+            {
+                foreach (double xLocal in xAbsLocal)
+                {
+                    double finalX = xLocal * sign;
+                    foreach (double dy in yOffsets)
+                    {
+                        DbPt hc = new DbPt(center.X + crossDir.X * finalX + dir.X * dy, center.Y + crossDir.Y * finalX + dir.Y * dy, zElev);
+                        List<DbPt> hProf = new List<DbPt>();
+                        for (int i = 0; i < 16; i++)
+                        {
+                            double a = 2 * Math.PI * i / 16.0;
+                            hProf.Add(new DbPt(hc.X + dir.X * (BoltDiameter / 2.0) * Math.Cos(a) + crossDir.X * (BoltDiameter / 2.0) * Math.Sin(a),
+                                               hc.Y + dir.Y * (BoltDiameter / 2.0) * Math.Cos(a) + crossDir.Y * (BoltDiameter / 2.0) * Math.Sin(a), hc.Z));
+                        }
+                        Solid holeVoid = new Solid(hProf, 100.0, extDir);
+                        solids.Add(holeVoid);
+                    }
+                }
+            }
+            return solids;
+        }
+
+        public override void Activate()
+        {
+            Lines.Clear(); Circles.Clear();
+            if (ConPts.Count < 3) return;
+
+            DbPt center = ConPts[0];
+            DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - center.X, ConPts[1].Y - center.Y, 0));
+            DbPt crossDir = new DbPt(-dir.Y, dir.X, 0);
+
+            double totalWidthHalf = BaseWidth + (CenterGap / 2.0);
+            double heightHalf = BaseHeight / 2.0;
+
+            DbPt p1 = new DbPt(center.X + dir.X * heightHalf + crossDir.X * totalWidthHalf, center.Y + dir.Y * heightHalf + crossDir.Y * totalWidthHalf, center.Z);
+            DbPt p2 = new DbPt(center.X - dir.X * heightHalf + crossDir.X * totalWidthHalf, center.Y - dir.Y * heightHalf + crossDir.Y * totalWidthHalf, center.Z);
+            DbPt p3 = new DbPt(center.X - dir.X * heightHalf - crossDir.X * totalWidthHalf, center.Y - dir.Y * heightHalf - crossDir.Y * totalWidthHalf, center.Z);
+            DbPt p4 = new DbPt(center.X + dir.X * heightHalf - crossDir.X * totalWidthHalf, center.Y + dir.Y * heightHalf - crossDir.Y * totalWidthHalf, center.Z);
+
+            Lines.Add(new DbLine(p1, p2) { ColorIndex = 4 });
+            Lines.Add(new DbLine(p2, p3) { ColorIndex = 4 });
+            Lines.Add(new DbLine(p3, p4) { ColorIndex = 4 });
+            Lines.Add(new DbLine(p4, p1) { ColorIndex = 4 });
+
+            double gW = totalWidthHalf + GrooveExt;
+            double gH = heightHalf + GrooveExt;
+            DbPt g1 = new DbPt(center.X + dir.X * gH + crossDir.X * gW, center.Y + dir.Y * gH + crossDir.Y * gW, center.Z);
+            DbPt g2 = new DbPt(center.X - dir.X * gH + crossDir.X * gW, center.Y - dir.Y * gH + crossDir.Y * gW, center.Z);
+            DbPt g3 = new DbPt(center.X - dir.X * gH - crossDir.X * gW, center.Y - dir.Y * gH - crossDir.Y * gW, center.Z);
+            DbPt g4 = new DbPt(center.X + dir.X * gH - crossDir.X * gW, center.Y + dir.Y * gH - crossDir.Y * gW, center.Z);
+
+            Lines.Add(new DbLine(g1, g2) { ColorIndex = 3 });
+            Lines.Add(new DbLine(g2, g3) { ColorIndex = 3 });
+            Lines.Add(new DbLine(g3, g4) { ColorIndex = 3 });
+            Lines.Add(new DbLine(g4, g1) { ColorIndex = 3 });
+
+            // 【完全修复显示】精准锁定二维显示圆的半径为 BoltDiameter/2，并等比例伸出十字线
+            double innerBoltX = (CenterGap / 2.0) + EdgeDist;
+            double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
+            double yOffset = heightHalf - EdgeDist;
+
+            double bRad = BoltDiameter / 2.0;       // 精准保证半径 = 直径的一半
+            double crossLen = bRad + 2.0;           // 十字线单边探出圆外 2mm 保证美观和真实性
+
+            double[] xAbsLocal = { innerBoltX, outerBoltX };
+            double[] sideSigns = { 1.0, -1.0 };
+            double[] yOffsets = { yOffset, -yOffset };
+
+            foreach (double sign in sideSigns)
+            {
+                foreach (double xLocal in xAbsLocal)
+                {
+                    double finalX = xLocal * sign;
+                    foreach (double dy in yOffsets)
+                    {
+                        DbPt hc = new DbPt(center.X + crossDir.X * finalX + dir.X * dy, center.Y + crossDir.Y * finalX + dir.Y * dy, center.Z);
+
+                        Circles.Add(new DbCircle(hc, bRad) { ColorIndex = 1 });
+                        Lines.Add(new DbLine(new DbPt(hc.X - dir.X * crossLen, hc.Y - dir.Y * crossLen, center.Z),
+                                             new DbPt(hc.X + dir.X * crossLen, hc.Y + dir.Y * crossLen, center.Z))
+                        { ColorIndex = 1 });
+                        Lines.Add(new DbLine(new DbPt(hc.X - crossDir.X * crossLen, hc.Y - crossDir.Y * crossLen, center.Z),
+                                             new DbPt(hc.X + crossDir.X * crossLen, hc.Y + crossDir.Y * crossLen, center.Z))
+                        { ColorIndex = 1 });
+                    }
+                }
+            }
+            EleArea = new DbEleArea(this);
+        }
+
+        public override void CalSolid()
+        {
+            if (ConPts.Count < 3) return;
+            DbPt center = ConPts[0];
+            DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - center.X, ConPts[1].Y - center.Y, 0));
+            DbPt crossDir = new DbPt(-dir.Y, dir.X, 0);
+
+            DbPt extDir = ConPts[2].Z > center.Z ? new DbPt(0, 0, -1) : new DbPt(0, 0, 1);
+
+            double totalWidthHalf = BaseWidth + (CenterGap / 2.0);
+            double heightHalf = BaseHeight / 2.0;
+
+            double plateBaseZ = center.Z + extDir.Z * (GrooveDepth - PlateThickness);
+
+            DbPt p1 = new DbPt(center.X + dir.X * heightHalf + crossDir.X * totalWidthHalf, center.Y + dir.Y * heightHalf + crossDir.Y * totalWidthHalf, plateBaseZ);
+            DbPt p2 = new DbPt(center.X - dir.X * heightHalf + crossDir.X * totalWidthHalf, center.Y - dir.Y * heightHalf + crossDir.Y * totalWidthHalf, plateBaseZ);
+            DbPt p3 = new DbPt(center.X - dir.X * heightHalf - crossDir.X * totalWidthHalf, center.Y - dir.Y * heightHalf - crossDir.Y * totalWidthHalf, plateBaseZ);
+            DbPt p4 = new DbPt(center.X + dir.X * heightHalf - crossDir.X * totalWidthHalf, center.Y + dir.Y * heightHalf - crossDir.Y * totalWidthHalf, plateBaseZ);
+
+            Solid plateSolid = new Solid(new List<DbPt> { p1, p2, p3, p4 }, PlateThickness, extDir);
+
+            double innerBoltX = (CenterGap / 2.0) + EdgeDist;
+            double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
+            double yOffset = heightHalf - EdgeDist;
+            double[] xAbsLocal = { innerBoltX, outerBoltX };
+            double[] sideSigns = { 1.0, -1.0 };
+            double[] yOffsets = { yOffset, -yOffset };
+
+            foreach (double sign in sideSigns)
+            {
+                foreach (double xLocal in xAbsLocal)
+                {
+                    double finalX = xLocal * sign;
+                    foreach (double dy in yOffsets)
+                    {
+                        DbPt hc = new DbPt(center.X + crossDir.X * finalX + dir.X * dy, center.Y + crossDir.Y * finalX + dir.Y * dy, plateBaseZ);
+                        List<DbPt> hProf = new List<DbPt>();
+                        for (int i = 0; i < 16; i++)
+                        {
+                            double a = 2 * Math.PI * i / 16.0;
+                            hProf.Add(new DbPt(hc.X + dir.X * (BoltDiameter / 2.0) * Math.Cos(a) + crossDir.X * (BoltDiameter / 2.0) * Math.Sin(a),
+                                               hc.Y + dir.Y * (BoltDiameter / 2.0) * Math.Cos(a) + crossDir.Y * (BoltDiameter / 2.0) * Math.Sin(a), hc.Z - extDir.Z * 10));
+                        }
+                        Solid holeSolid = new Solid(hProf, PlateThickness + 20, extDir);
+
+                        try { Solid res = TDMath.GetSubSolid(plateSolid, holeSolid); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
+                    }
+                }
+            }
+
+            _solid = plateSolid;
+            if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+        }
+
+        #region 数据存取
+        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(BaseWidth); bw.Write(BaseHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(CenterGap); bw.Write(GrooveExt); bw.Write(GrooveDepth); }
+        public override void DataLoad(BinaryReader br) { int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } }
+        public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
+        public override void EleMove_s(double X, double Y) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y); Activate(); }
+        public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y, Z); Activate(); }
+        #endregion
+    }
+}

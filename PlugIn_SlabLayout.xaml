@@ -1,0 +1,78 @@
+﻿<Window x:Class="Axisnetextr.PlugIn_SlabManager"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="结构板编辑" Height="680" Width="260" 
+        WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False" 
+        ResizeMode="NoResize" WindowStartupLocation="Manual">
+
+    <Grid Background="#F0F0F0" Margin="5">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,5">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="btnAdd" Content="添加" Grid.Column="0" Margin="1" Height="30" Background="#E1E1E1"/>
+            <Button x:Name="btnCopyMod" Content="复制&#x0a;修改" Grid.Column="1" Margin="1" Height="30" Background="#E1E1E1" FontSize="10"/>
+            <Button x:Name="btnMod" Content="修改" Grid.Column="2" Margin="1" Height="30" Background="#E1E1E1"/>
+            <Button x:Name="btnDel" Content="删除" Grid.Column="3" Margin="1" Height="30" Background="#E1E1E1"/>
+            <Button x:Name="btnClear" Content="清理" Grid.Column="4" Margin="1" Height="30" Background="#E1E1E1"/>
+        </Grid>
+
+        <Border Grid.Row="1" BorderBrush="LightGray" BorderThickness="1" Background="White" Margin="0,0,0,5" Padding="5">
+            <StackPanel Orientation="Vertical">
+                <Grid Margin="0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="参考标高：" VerticalAlignment="Center" Width="90"/>
+                    <ComboBox x:Name="cmbLevels" Grid.Column="1" Height="22" DisplayMemberPath="ViewName"/>
+                </Grid>
+
+                <Grid Margin="0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="楼板厚度(mm)：" VerticalAlignment="Center" Width="90"/>
+                    <TextBox x:Name="txtThickness" Grid.Column="1" Text="130" Height="22" VerticalContentAlignment="Center"/>
+                </Grid>
+
+                <Grid Margin="0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="楼板边缘偏移：" VerticalAlignment="Center" Width="90"/>
+                    <TextBox x:Name="txtEdgeOffset" Grid.Column="1" Text="5" Height="22" VerticalContentAlignment="Center"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <DataGrid x:Name="dgSlabs" Grid.Row="2" AutoGenerateColumns="False" HeadersVisibility="Column" 
+                  CanUserAddRows="False" Background="White" BorderBrush="DarkGray" BorderThickness="1" Margin="0,0,0,5">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="形状" Width="*" Binding="{Binding ShapeName}"/>
+                <DataGridTextColumn Header="参数" Width="2*" Binding="{Binding Params}"/>
+                <DataGridTextColumn Header="备注" Width="*" Binding="{Binding Remark}"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <StackPanel Grid.Row="3" Orientation="Vertical">
+            <Button x:Name="btnAutoDraw" Content="自动点选房间生成" Height="30" Margin="0,2" Background="#D5E8D4" Click="btnAutoDraw_Click"/>
+            <Button x:Name="btnManualDraw" Content="手动多边形绘板" Height="30" Margin="0,2" Background="#E1E1E1" Click="btnManualDraw_Click"/>
+            <Button x:Name="btnRegenerate" Content="重生成本层楼板" Height="30" Margin="0,2" Background="#E1E1E1" Click="btnRegenerate_Click"/>
+            <Button x:Name="btnClose" Content="关闭" Height="30" Margin="0,2" Background="#E1E1E1" Click="btnClose_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

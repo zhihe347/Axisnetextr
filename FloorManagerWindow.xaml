@@ -1,0 +1,42 @@
+﻿<Window x:Class="Axisnetextr.FloorManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="楼层管理" Height="450" Width="600"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" ShowInTaskbar="False">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="请在下方表格中编辑楼层。修改【层高】后，标高将自动计算。" 
+                   Foreground="Gray" Margin="0,0,0,10"/>
+
+        <DataGrid x:Name="FloorDataGrid" Grid.Row="1" AutoGenerateColumns="False" 
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                  AlternatingRowBackground="#FFF0F0F0" SelectionMode="Single">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="楼层名称" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                <DataGridTextColumn Header="层高 (mm)" Binding="{Binding Height, UpdateSourceTrigger=PropertyChanged}" Width="120"/>
+                <DataGridTextColumn Header="底标高 (mm)" Binding="{Binding BottomElevation}" Width="120" IsReadOnly="True" Foreground="DarkBlue"/>
+                <DataGridTextColumn Header="顶标高 (mm)" Binding="{Binding TopElevation}" Width="120" IsReadOnly="True" Foreground="DarkBlue"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0" Content="➕ 增加一层" Width="90" Height="30" Margin="0,0,10,0" Click="BtnAddFloor_Click"/>
+            <Button Grid.Column="1" Content="➖ 删除选中层" Width="90" Height="30" Click="BtnRemoveFloor_Click"/>
+            <Button Grid.Column="3" x:Name="BtnOk" Content="生成楼层" Width="100" Height="30" Margin="0,0,10,0" Background="#FF007ACC" Foreground="White" Click="BtnOk_Click"/>
+            <Button Grid.Column="4" x:Name="BtnCancel" Content="取消" Width="80" Height="30" Click="BtnCancel_Click"/>
+        </Grid>
+    </Grid>
+</Window>
