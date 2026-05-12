@@ -1,8 +1,10 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Windows;
-using EBAPI.Core;
+﻿using EBAPI.Core;
 using GuiDB;
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace Axisnetextr
 {
@@ -17,58 +19,136 @@ namespace Axisnetextr
             InitializeComponent();
             ui = commandData.UI;
             doc = commandData.Document;
-
-            if (Application.Current != null) this.Owner = Application.Current.MainWindow;
             _inst = this;
+            // 页面加载完成后执行一次初始计算
+            this.Loaded += (s, e) => { UpdateMechanicalEstimate(); };
+        }
 
-            this.Loaded += (s, e) =>
+        // 文本框输入改变时触发
+        private void OnParameterChanged(object sender, TextChangedEventArgs e) { UpdateMechanicalEstimate(); }
+        private void OnParameterChanged_Text(object sender, TextChangedEventArgs e) { UpdateMechanicalEstimate(); }
+
+        // 下拉菜单选择改变时触发
+        private void OnParameterChanged_Combo(object sender, SelectionChangedEventArgs e) { UpdateMechanicalEstimate(); }
+        private void OnParameterChangedCombo(object sender, SelectionChangedEventArgs e) { UpdateMechanicalEstimate(); }
+
+        /// <summary>
+        /// 核心力学验算逻辑：根据 UI 参数实时更新计算书
+        /// </summary>
+        private void UpdateMechanicalEstimate()
+        {
+            // 增加对 cmbBoltNum 的非空检查
+            if (txtFinalCapacity == null || cmbSteelGrade == null || cmbBoltGrade == null || cmbBoltNum == null || txtDetails == null) return;
+
+            // 1. 读取几何与数量参数
+            if (!double.TryParse(txtPlateThick.Text, out double t) ||
+                !double.TryParse(txtBoltDia.Text, out double d))
             {
-                if (this.Owner != null)
-                {
-                    this.Left = this.Owner.Left + this.Owner.Width - this.Width - 20;
-                    this.Top = this.Owner.Top + 60;
-                }
-            };
+                txtFinalCapacity.Text = "数据无效";
+                return;
+            }
+
+            // 获取下拉框选中的螺栓数量 (2 或 4)
+            int n = int.Parse((cmbBoltNum.SelectedItem as ComboBoxItem).Content.ToString());
+
+            // 2. 确定材料设计强度 (依据 GB 50017-2017)
+            string boltGradeStr = (cmbBoltGrade.SelectedItem as ComboBoxItem).Content.ToString();
+            string steelGradeStr = (cmbSteelGrade.SelectedItem as ComboBoxItem).Content.ToString();
+
+            double fv = 320.0; // 8.8级默认
+            if (cmbBoltGrade.SelectedIndex == 0) fv = 140.0;      // 4.8级
+            else if (cmbBoltGrade.SelectedIndex == 2) fv = 500.0; // 10.9级
+
+            double fc = 470.0; // Q355默认
+            switch (cmbSteelGrade.SelectedIndex)
+            {
+                case 0: fc = 305.0; break; // Q235
+                case 1: fc = 470.0; break; // Q355
+                case 2: fc = 505.0; break; // Q390
+                case 3: fc = 540.0; break; // Q420
+                case 4: fc = 590.0; break; // Q460
+            }
+
+            // 3. 执行核心逻辑计算
+            double boltArea = Math.PI * Math.Pow(d / 2.0, 2);
+            // 抗剪与承压计算均乘以 UI 选择的数量 n
+            double totalBoltShear = (n * boltArea * fv) / 1000.0;
+            double totalPlateBearing = (n * d * t * fc) / 1000.0;
+            double finalCapacity = Math.Min(totalBoltShear, totalPlateBearing);
+
+            // 4. 更新 UI 数值显示
+            txtShearLimit.Text = totalBoltShear.ToString("F1") + " kN";
+            txtBearingLimit.Text = totalPlateBearing.ToString("F1") + " kN";
+            txtFinalCapacity.Text = finalCapacity.ToString("F1") + " kN";
+
+            // 5. 生成详细的计算推导过程
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("======= 节点力学验算书 (依据 GB 50017) =======");
+            sb.AppendLine($"[设计参数]");
+            sb.AppendLine($" · 钢板厚度(t): {t} mm | 螺栓直径(d): {d} mm");
+            sb.AppendLine($" · 单边螺栓数量(n): {n} 个");
+            sb.AppendLine($" · 钢材等级: {steelGradeStr} -> fc={fc} MPa");
+            sb.AppendLine($" · 螺栓等级: {boltGradeStr} -> fv={fv} MPa");
+            sb.AppendLine();
+
+            sb.AppendLine("[计算过程]");
+            sb.AppendLine($" 1. 螺栓抗剪承载力 (单侧{n}颗螺栓):");
+            sb.AppendLine($"    公式: N_v = n * (π * d² / 4) * fv");
+            sb.AppendLine($"    过程: {n} * (3.14 * {d}² / 4) * {fv} / 1000");
+            sb.AppendLine($"    结果: {totalBoltShear:F2} kN");
+            sb.AppendLine();
+
+            sb.AppendLine($" 2. 钢板孔壁承压承载力 (单侧{n}个孔):");
+            sb.AppendLine($"    公式: N_c = n * d * t * fc");
+            sb.AppendLine($"    过程: {n} * {d} * {t} * {fc} / 1000");
+            sb.AppendLine($"    结果: {totalPlateBearing:F2} kN");
+            sb.AppendLine();
+
+            sb.AppendLine("[验算结论]");
+            string limitingFactor = totalBoltShear < totalPlateBearing ? "螺栓抗剪" : "孔壁承压";
+            sb.AppendLine($" ➤ 单节点有效设计承载力: {finalCapacity:F2} kN");
+            sb.AppendLine($"   (受[{limitingFactor}]强度控制)");
+            sb.AppendLine("==========================================");
+
+            txtDetails.Text = sb.ToString();
         }
 
         private void btnGenerate_Click(object sender, RoutedEventArgs e)
         {
-            // 提取面板上所有的参数
+            // 读取 UI 各项参数
             double.TryParse(txtBaseWidth.Text, out double bWidth);
             double.TryParse(txtBaseHeight.Text, out double bHeight);
             double.TryParse(txtPlateThick.Text, out double pThick);
             double.TryParse(txtBoltDia.Text, out double bDia);
             double.TryParse(txtEdgeDist.Text, out double eDist);
-            double.TryParse(txtDefaultGap.Text, out double dGap);
 
-            // 提取新增的凹槽属性
-            double.TryParse(txtGrooveExt.Text, out double gExt);
-            double.TryParse(txtGrooveDepth.Text, out double gDepth);
+            // 读取下拉框选中的螺栓数量
+            int bNum = int.Parse((cmbBoltNum.SelectedItem as ComboBoxItem).Content.ToString());
 
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
 
             ui.RunInChildThread((obj) =>
             {
-                string report = "";
+                string res = "";
                 ui.RunInMainThread(() =>
                 {
-                    using (new Transaction("自动楼板平钢板排布"))
+                    using (new Transaction("自动排布"))
                     {
                         TransManager.TransClose = true;
                         Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui);
 
-                        // 核心：将所有 8 个参数传递给引擎
-                        report = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, dGap, gExt, gDepth);
+                        // 将 bNum 传递给引擎方法执行布局
+                        // 注意：此处参数列表需与 I-SlabBoltLayout.cs 中的方法签名保持一致
+                        res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, 20.0,20.0, 20.0);
 
                         TransManager.TransClose = false;
                         ui.RedrawAllViews();
                     }
                 });
-
                 this.Dispatcher.Invoke(() =>
                 {
-                    txtDetails.Text = report;
+                    txtDetails.Text += "\n\n" + res;
                     LoadingOverlay.Visibility = Visibility.Collapsed;
                     btnGenerate.IsEnabled = true;
                 });
@@ -79,28 +159,22 @@ namespace Axisnetextr
         {
             ui.RunInMainThread(() =>
             {
-                using (new Transaction("清理楼板螺栓图元"))
+                using (new Transaction("清理图元"))
                 {
                     TransManager.TransClose = true;
-                    List<DbElement> toRemove = new List<DbElement>();
+                    List<DbElement> list = new List<DbElement>();
+                    // 获取当前视图所有平钢板图元并删除
+                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D)) if (ele is EbSlabPlate) list.Add(ele);
+                    foreach (var ele in list) doc.RemoveElement(ele);
 
+                    // 恢复楼板原始形状，移除裁剪效果
                     foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
                     {
-                        if (ele is EbSlabPlate) toRemove.Add(ele);
+                        if (ele is EbSlab s) { s.Activate(); s.CalSolid(); }
                     }
 
-                    foreach (var ele in toRemove) doc.RemoveElement(ele);
-
-                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
-                    {
-                        if (ele is EbSlab slab)
-                        {
-                            slab.Activate();
-                            slab.CalSolid();
-                        }
-                    }
-
-                    txtDetails.Text = "清理完成。所有楼板平钢板已被移除，楼板实体已恢复。";
+                    // 重置计算书显示
+                    UpdateMechanicalEstimate();
                     TransManager.TransClose = false;
                     ui.RedrawAllViews();
                 }

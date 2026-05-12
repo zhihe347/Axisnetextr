@@ -94,7 +94,6 @@ namespace Axisnetextr
 
             double G = GrooveDepth; double E = GrooveExtension; double T = PlateThickness; double outSafe = 20.0;
 
-            //1：基于钢板的【物理外角 p3】来推演真正的长度，使得输入140就是真实外延140
             DbPt p3 = Intersect2D(new DbPt(C.X + n1.X * G, C.Y + n1.Y * G, z), d1, new DbPt(C.X + n2.X * G, C.Y + n2.Y * G, z), d2, z);
             double proj3_d1 = (p3.X - C.X) * d1.X + (p3.Y - C.Y) * d1.Y;
             double end_d1 = proj3_d1 + Leg1Length;
@@ -111,13 +110,58 @@ namespace Axisnetextr
             return new List<DbPt> { g0, g1, g2, g3, g4, g5 };
         }
 
-        public Solid GetCutSolid3D()
+        // 核心修改：生成包含凹槽与穿透螺栓孔的集合
+        public List<Solid> GetCutSolids3D()
         {
-            if (ConPts.Count < 5) return null;
+            List<Solid> solids = new List<Solid>();
+            if (ConPts.Count < 5) return solids;
+
+            DbPt C = ConPts[0];
+            DbPt d1 = NormalizeVec(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, 0));
+            DbPt n1 = NormalizeVec(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, 0));
+            DbPt d2 = NormalizeVec(new DbPt(ConPts[3].X - C.X, ConPts[3].Y - C.Y, 0));
+            DbPt n2 = NormalizeVec(new DbPt(ConPts[4].X - C.X, ConPts[4].Y - C.Y, 0));
+
+            // 1. 生成原本的浅凹槽
             double E = GrooveExtension; double gHeight = PlateHeight + 2 * E;
             double botZ = ConPts[0].Z - gHeight / 2.0 - 10.0;
             List<DbPt> profilePts = GetCutPts2D(botZ);
-            return profilePts.Count > 0 ? new Solid(profilePts, gHeight + 20.0, new DbPt(0, 0, 1)) : null;
+            if (profilePts.Count > 0)
+            {
+                solids.Add(new Solid(profilePts, gHeight + 20.0, new DbPt(0, 0, 1)));
+            }
+
+            // 2. 生成向两堵墙内部穿透的螺栓孔 (深度固定为 400.0)
+            double G = GrooveDepth;
+            double bRad = BoltDiameter / 2.0;
+
+            DbPt p3 = Intersect2D(new DbPt(C.X + n1.X * G, C.Y + n1.Y * G, C.Z), d1, new DbPt(C.X + n2.X * G, C.Y + n2.Y * G, C.Z), d2, C.Z);
+            double proj3_d1 = (p3.X - C.X) * d1.X + (p3.Y - C.Y) * d1.Y;
+            double end_d1 = proj3_d1 + Leg1Length;
+            double proj3_d2 = (p3.X - C.X) * d2.X + (p3.Y - C.Y) * d2.Y;
+            double end_d2 = proj3_d2 + Leg2Length;
+
+            Action<double, DbPt, DbPt> subVerticalHoles = (end_d, dir, norm) => {
+                double activeCenter = end_d - 40.0;
+                foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
+                {
+                    DbPt hc = new DbPt(C.X + dir.X * activeCenter + norm.X * G, C.Y + dir.Y * activeCenter + norm.Y * G, C.Z + zOff);
+                    List<DbPt> hProf = new List<DbPt>();
+                    DbPt tDir = new DbPt(-norm.Y, norm.X, 0);
+                    for (int i = 0; i < 16; i++)
+                    {
+                        double a = 2 * Math.PI * i / 16.0;
+                        hProf.Add(new DbPt(hc.X + tDir.X * bRad * Math.Cos(a), hc.Y + tDir.Y * bRad * Math.Cos(a), hc.Z + bRad * Math.Sin(a)));
+                    }
+                    // 以400深度沿法线切入墙体
+                    solids.Add(new Solid(hProf, 400.0, norm));
+                }
+            };
+
+            subVerticalHoles(end_d1, d1, n1);
+            subVerticalHoles(end_d2, d2, n2);
+
+            return solids;
         }
 
         public override void Activate()
@@ -136,7 +180,6 @@ namespace Axisnetextr
             DbPt p0 = Intersect2D(new DbPt(C.X + n1.X * (G - T), C.Y + n1.Y * (G - T), z), d1, new DbPt(C.X + n2.X * (G - T), C.Y + n2.Y * (G - T), z), d2, z);
             DbPt p3 = Intersect2D(new DbPt(C.X + n1.X * G, C.Y + n1.Y * G, z), d1, new DbPt(C.X + n2.X * G, C.Y + n2.Y * G, z), d2, z);
 
-            // 1：基于物理外角推演边界
             double proj3_d1 = (p3.X - C.X) * d1.X + (p3.Y - C.Y) * d1.Y;
             double end_d1 = proj3_d1 + Leg1Length;
             double proj3_d2 = (p3.X - C.X) * d2.X + (p3.Y - C.Y) * d2.Y;
@@ -152,19 +195,16 @@ namespace Axisnetextr
             DbPt e5 = new DbPt(C.X + d2.X * (end_d2 + E), C.Y + d2.Y * (end_d2 + E), z);
             DbPt e4 = new DbPt(C.X + d2.X * (end_d2 + E) + n2.X * G, C.Y + d2.Y * (end_d2 + E) + n2.Y * G, z);
 
-            // 1. 钢板物理外框
             foreach (var line in new[] { new DbLine(p0, p1), new DbLine(p1, p2), new DbLine(p4, p5), new DbLine(p5, p0) })
             {
                 line.ColorIndex = 4; Lines.Add(line);
             }
 
-            // 2. 凹槽黄线 
             Lines.Add(new DbLine(e1, e2) { ColorIndex = 2 });
             Lines.Add(new DbLine(e2, p2) { ColorIndex = 2 });
             Lines.Add(new DbLine(e5, e4) { ColorIndex = 2 });
             Lines.Add(new DbLine(e4, p4) { ColorIndex = 2 });
 
-            // 3. 缝隙裁切
             Action<DbPt, DbPt, double, double, DbPt> DrawSegmentedInnerEdge = (st, ed, gapStart, gapEnd, dir) => {
                 double proj_st = (st.X - C.X) * dir.X + (st.Y - C.Y) * dir.Y;
                 double proj_ed = (ed.X - C.X) * dir.X + (ed.Y - C.Y) * dir.Y;
@@ -190,7 +230,6 @@ namespace Axisnetextr
             DrawSegmentedInnerEdge(p3, p2, Gap1Start, Gap1End, d1);
             DrawSegmentedInnerEdge(p3, p4, Gap2Start, Gap2End, d2);
 
-            //2：螺栓布置永远锁定在肢端边缘内退 40mm 处，对心！
             double bRad = BoltDiameter / 2.0;
             double crossLineExt = BoltDiameter;
 
@@ -234,7 +273,6 @@ namespace Axisnetextr
 
             Solid plateSolid = new Solid(new List<DbPt> { p0, p1, p2, p3, p4, p5 }, PlateHeight, new DbPt(0, 0, 1));
 
-            // 同样在3D扣减实体时锁定为端头退距 40mm
             Action<double, DbPt, DbPt> subVerticalHoles = (end_d, dir, norm) => {
                 double activeCenter = end_d - 40.0;
 
@@ -283,7 +321,6 @@ namespace Axisnetextr
                 Activate();
                 CalSolid();
 
-               
                 try
                 {
                     Document doc = this.GetDocument();
@@ -291,16 +328,15 @@ namespace Axisnetextr
                     {
                         foreach (DbElement ele in doc.GetElements(this._view))
                         {
-                            // 遍历周围，如果碰到墙板，且跟自己挨着
                             if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
                             {
-                                wall.CalSolid(); // 拍一拍墙板：重新算一下实体，把我挖掉！
+                                wall.CalSolid();
                             }
                         }
                     }
                 }
                 catch { }
-                        }
+            }
         }
 
         public override DbElement EleCopy(bool cUid = false) { var e = new EbLShapedPlate(); PubCopy(e); e.Leg1Length = Leg1Length; e.Leg2Length = Leg2Length; e.CornerOffset1 = CornerOffset1; e.CornerOffset2 = CornerOffset2; e.Gap1Start = Gap1Start; e.Gap1End = Gap1End; e.Gap2Start = Gap2Start; e.Gap2End = Gap2End; e.PlateHeight = PlateHeight; e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.GrooveExtension = GrooveExtension; e.GrooveDepth = GrooveDepth; if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e; }

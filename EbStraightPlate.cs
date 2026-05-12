@@ -57,7 +57,6 @@ namespace Axisnetextr
         private double _gapStart = 0.0;
         private double _gapEnd = 0.0;
 
-        // 1：合并并精简属性栏
         [Category("1. 钢板尺寸"), DisplayName("1.钢板宽度(mm)")]
         public double PlateWidth { get { return _leftW + _rightW; } set { _leftW = value / 2.0; _rightW = value / 2.0; NotifyRefresh(); } }
 
@@ -79,7 +78,6 @@ namespace Axisnetextr
         [Category("2. 操作凹槽"), DisplayName("凹槽深度(mm)")]
         public double GrooveDepth { get { return _grooveDepth; } set { _grooveDepth = value; NotifyRefresh(); } }
 
-        // 隐藏原始左右分别计算的属性，但保留其作为算法内核的数据支撑
         [Category("3. 隐藏属性"), Browsable(false)] public double LeftW { get { return _leftW; } set { _leftW = value; NotifyRefresh(); } }
         [Category("3. 隐藏属性"), Browsable(false)] public double RightW { get { return _rightW; } set { _rightW = value; NotifyRefresh(); } }
         [Category("3. 隐藏属性"), Browsable(false)] public double LeftBolt { get { return _leftBolt; } set { _leftBolt = value; NotifyRefresh(); } }
@@ -121,13 +119,45 @@ namespace Axisnetextr
             return new List<DbPt> { p1, p2, p3, p4 };
         }
 
-        public Solid GetCutSolid3D()
+        // 核心修改：生成包含凹槽与穿透螺栓孔的集合
+        public List<Solid> GetCutSolids3D()
         {
-            if (ConPts.Count < 3) return null;
+            List<Solid> solids = new List<Solid>();
+            if (ConPts.Count < 3) return solids;
+
+            DbPt center = ConPts[0];
+            DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - ConPts[0].X, ConPts[1].Y - ConPts[0].Y, 0));
+            DbPt norm = NormalizeVec(new DbPt(ConPts[2].X - ConPts[0].X, ConPts[2].Y - ConPts[0].Y, 0));
+
+            // 1. 生成原本的浅凹槽
             double E = GrooveExtension; double gHeight = PlateHeight + 2 * E;
             double botZ = ConPts[0].Z - gHeight / 2.0 - 10.0;
             List<DbPt> profilePts = GetCutPts2D(botZ);
-            return profilePts.Count > 0 ? new Solid(profilePts, gHeight + 20.0, new DbPt(0, 0, 1)) : null;
+            if (profilePts.Count > 0)
+            {
+                solids.Add(new Solid(profilePts, gHeight + 20.0, new DbPt(0, 0, 1)));
+            }
+
+            // 2. 生成向墙体内部穿透的螺栓孔 (深度固定为 400.0，确保穿透任何常规墙板)
+            double G = GrooveDepth;
+            double[] x_offs = { -LeftBolt, RightBolt };
+            foreach (double x in x_offs)
+            {
+                foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
+                {
+                    DbPt hc = new DbPt(center.X + dir.X * x + norm.X * G, center.Y + dir.Y * x + norm.Y * G, center.Z + zOff);
+                    List<DbPt> hProf = new List<DbPt>();
+                    DbPt tDir = new DbPt(-norm.Y, norm.X, 0);
+                    for (int i = 0; i < 16; i++)
+                    {
+                        double a = 2 * Math.PI * i / 16.0;
+                        hProf.Add(new DbPt(hc.X + tDir.X * (BoltDiameter / 2) * Math.Cos(a), hc.Y + tDir.Y * (BoltDiameter / 2) * Math.Cos(a), hc.Z + (BoltDiameter / 2) * Math.Sin(a)));
+                    }
+                    // 以500深度沿法线切入墙体
+                    solids.Add(new Solid(hProf, 400.0, norm));
+                }
+            }
+            return solids;
         }
 
         public override void Activate()
@@ -281,7 +311,6 @@ namespace Axisnetextr
                 Activate(); // 恢复面积
                 CalSolid(); // 恢复实体
 
-              
                 try
                 {
                     Document doc = this.GetDocument();
@@ -289,19 +318,16 @@ namespace Axisnetextr
                     {
                         foreach (DbElement ele in doc.GetElements(this._view))
                         {
-                            // 遍历周围，如果碰到墙板，且跟自己挨着
                             if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
                             {
-                                wall.CalSolid(); // 拍一拍墙板：重新算一下实体，把我挖掉！
+                                wall.CalSolid();
                             }
                         }
                     }
                 }
                 catch { }
-           
             }
         }
-       
 
         public override DbElement EleCopy(bool changeUid = false)
         {

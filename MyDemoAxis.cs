@@ -10,8 +10,7 @@ using System.Runtime.InteropServices;
 namespace Axisnetextr
 {
     [Serializable]
-    [Guid("15bebc18-a295-4d53-b3eb-765c92abf353")] 
-    public class MyDemoAxis : ApiElement
+      public class MyDemoAxis : ApiElement
     {
         public override int Version { get { return 0; } }
 

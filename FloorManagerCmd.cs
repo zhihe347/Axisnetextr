@@ -44,7 +44,7 @@ namespace Axisnetextr
 
             using (new Transaction("批量创建楼层与底层清理"))
             {
-                // 【第一步】：收集所有旧楼层平面的唯一ID (ViewElement)
+                // 收集所有旧楼层平面的唯一ID (ViewElement)
                 List<string> oldViewIds = new List<string>();
                 var oldViewElements = doc.GetViews(ViewFilter.FloorView);
                 if (oldViewElements != null)
@@ -52,7 +52,7 @@ namespace Axisnetextr
                     foreach (var ve in oldViewElements) oldViewIds.Add(ve.UniqueId);
                 }
 
-                // 【第二步】：生成新楼层，并记录第一个建好的楼层
+                // 生成新楼层，并记录第一个建好的楼层
                 View firstNewView = null;
                 int successCount = 0;
                 foreach (var floor in finalFloors)
@@ -69,13 +69,13 @@ namespace Axisnetextr
                     }
                 }
 
-                // 【第三步】：将活动视角强制切换到新楼层，释放对旧楼层的锁定
+                // 将活动视角强制切换到新楼层，释放对旧楼层的锁定
                 if (firstNewView != null)
                 {
                     try { ui.OpenView(firstNewView, true); } catch { }
                 }
 
-                // 【第四步】：通过 UniqueId 获取完整 View 对象，从底层彻底删除
+                //通过 UniqueId 获取完整 View 对象，从底层彻底删除
                 int deleteCount = 0;
                 foreach (var uid in oldViewIds)
                 {

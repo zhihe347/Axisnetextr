@@ -78,7 +78,7 @@ namespace Axisnetextr
             {
                 ui.WriteCmdLine("警告：未找到任何楼层平面，无法同步轴网，已将轴网赋予当前视图！", null, null, true);
 
-                // 降级处理：如果没有找到楼层，只赋予到当前视图
+                // 处理：如果没有找到楼层，只赋予到当前视图
                 List<DbElement> linesToAdd = new List<DbElement>();
                 foreach (DbElement line in axisLines)
                 {

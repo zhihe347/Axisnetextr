@@ -19,7 +19,7 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 3; } }
+        public override int Version { get { return 4; } } // 版本号升级至 4，以存储螺栓数量参数
 
         private void NotifyRefresh()
         {
@@ -60,6 +60,9 @@ namespace Axisnetextr
         private double _grooveExt = 20.0;
         private double _grooveDepth = 20.0;
 
+        //接收 UI 面板传递的螺栓数量参数 ---
+        private int _boltNumPerSide = 4;
+
         [Category("1. 基础尺寸"), DisplayName("1.单边钢板宽度(mm)")]
         public double BaseWidth { get { return _baseWidth; } set { _baseWidth = value; NotifyRefresh(); } }
 
@@ -81,6 +84,10 @@ namespace Axisnetextr
         [Category("2. 螺栓参数"), DisplayName("2.边距(mm)")]
         public double EdgeDist { get { return _edgeDist; } set { _edgeDist = value; NotifyRefresh(); } }
 
+        // 暴露给 UI 进行联动的属性 ---
+        [Category("2. 螺栓参数"), DisplayName("3.单边螺栓数量")]
+        public int BoltNumPerSide { get { return _boltNumPerSide; } set { _boltNumPerSide = value; NotifyRefresh(); } }
+
         [Category("3. 动态属性"), DisplayName("中心跨越间距(mm)")]
         public double CenterGap { get { return _centerGap; } set { _centerGap = value; NotifyRefresh(); } }
         #endregion
@@ -97,6 +104,19 @@ namespace Axisnetextr
         {
             double len = Math.Sqrt(pt.X * pt.X + pt.Y * pt.Y + pt.Z * pt.Z);
             return len < 0.000001 ? new DbPt(1, 0, 0) : new DbPt(pt.X / len, pt.Y / len, pt.Z / len);
+        }
+
+        //根据螺栓数量动态获取 Y 方向偏移量的方法 ---
+        private double[] GetYOffsets(double yOffset)
+        {
+            if (BoltNumPerSide == 2)
+            {
+                return new double[] { 0.0 }; // 2个螺栓时，单侧居中排布
+            }
+            else
+            {
+                return new double[] { yOffset, -yOffset }; // 4个螺栓时，上下分排
+            }
         }
 
         public List<DbLine> GetGrooveLines2D()
@@ -148,13 +168,30 @@ namespace Axisnetextr
             Solid plateVoid = new Solid(new List<DbPt> { p1, p2, p3, p4 }, GrooveDepth + 1.0, extDir);
             solids.Add(plateVoid);
 
+            // ==============================================================
+            // 根据螺栓数量，动态决定沿短边还是沿长边排布
+            // ==============================================================
             double innerBoltX = (CenterGap / 2.0) + EdgeDist;
             double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
             double yOffset = (BaseHeight / 2.0) - EdgeDist;
 
-            double[] xAbsLocal = { innerBoltX, outerBoltX };
+            double[] xAbsLocal;
+            double[] yOffsets;
+
+            if (BoltNumPerSide == 2)
+            {
+                // 单侧2颗：沿短边(Y方向)排布。X方向单侧居中，Y方向分上下。
+                xAbsLocal = new double[] { (CenterGap / 2.0) + (BaseWidth / 2.0) };
+                yOffsets = new double[] { yOffset, -yOffset };
+            }
+            else
+            {
+                // 默认单侧4颗：四角排布。X方向内外两排，Y方向分上下两排。
+                xAbsLocal = new double[] { innerBoltX, outerBoltX };
+                yOffsets = new double[] { yOffset, -yOffset };
+            }
+
             double[] sideSigns = { 1.0, -1.0 };
-            double[] yOffsets = { yOffset, -yOffset };
 
             foreach (double sign in sideSigns)
             {
@@ -213,7 +250,7 @@ namespace Axisnetextr
             Lines.Add(new DbLine(g3, g4) { ColorIndex = 3 });
             Lines.Add(new DbLine(g4, g1) { ColorIndex = 3 });
 
-            // 【完全修复显示】精准锁定二维显示圆的半径为 BoltDiameter/2，并等比例伸出十字线
+            // 精准锁定二维显示圆的半径为 BoltDiameter/2，并等比例伸出十字线
             double innerBoltX = (CenterGap / 2.0) + EdgeDist;
             double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
             double yOffset = heightHalf - EdgeDist;
@@ -221,9 +258,23 @@ namespace Axisnetextr
             double bRad = BoltDiameter / 2.0;       // 精准保证半径 = 直径的一半
             double crossLen = bRad + 2.0;           // 十字线单边探出圆外 2mm 保证美观和真实性
 
-            double[] xAbsLocal = { innerBoltX, outerBoltX };
+            double[] xAbsLocal;
+            double[] yOffsets;
+
+            if (BoltNumPerSide == 2)
+            {
+                // 单侧2颗：沿短边排布
+                xAbsLocal = new double[] { (CenterGap / 2.0) + (BaseWidth / 2.0) };
+                yOffsets = new double[] { yOffset, -yOffset };
+            }
+            else
+            {
+                // 默认单侧4颗：四角排布
+                xAbsLocal = new double[] { innerBoltX, outerBoltX };
+                yOffsets = new double[] { yOffset, -yOffset };
+            }
+
             double[] sideSigns = { 1.0, -1.0 };
-            double[] yOffsets = { yOffset, -yOffset };
 
             foreach (double sign in sideSigns)
             {
@@ -268,12 +319,30 @@ namespace Axisnetextr
 
             Solid plateSolid = new Solid(new List<DbPt> { p1, p2, p3, p4 }, PlateThickness, extDir);
 
+            // ==============================================================
+            // 根据螺栓数量，决定三维实体扣减孔洞的排布
+            // ==============================================================
             double innerBoltX = (CenterGap / 2.0) + EdgeDist;
             double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
             double yOffset = heightHalf - EdgeDist;
-            double[] xAbsLocal = { innerBoltX, outerBoltX };
+
+            double[] xAbsLocal;
+            double[] yOffsets;
+
+            if (BoltNumPerSide == 2)
+            {
+                // 单侧2颗：沿短边(Y方向)排布
+                xAbsLocal = new double[] { (CenterGap / 2.0) + (BaseWidth / 2.0) };
+                yOffsets = new double[] { yOffset, -yOffset };
+            }
+            else
+            {
+                // 默认单侧4颗：四角排布
+                xAbsLocal = new double[] { innerBoltX, outerBoltX };
+                yOffsets = new double[] { yOffset, -yOffset };
+            }
+
             double[] sideSigns = { 1.0, -1.0 };
-            double[] yOffsets = { yOffset, -yOffset };
 
             foreach (double sign in sideSigns)
             {
@@ -302,9 +371,9 @@ namespace Axisnetextr
         }
 
         #region 数据存取
-        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(BaseWidth); bw.Write(BaseHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(CenterGap); bw.Write(GrooveExt); bw.Write(GrooveDepth); }
-        public override void DataLoad(BinaryReader br) { int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } }
-        public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
+        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(BaseWidth); bw.Write(BaseHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(CenterGap); bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltNumPerSide); }
+        public override void DataLoad(BinaryReader br) { int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } if (ver >= 4) { BoltNumPerSide = br.ReadInt32(); } }
+        public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; ele.BoltNumPerSide = BoltNumPerSide; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleMove_s(double X, double Y) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y); Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y, Z); Activate(); }
         #endregion

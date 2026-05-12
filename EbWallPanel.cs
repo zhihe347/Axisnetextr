@@ -33,7 +33,7 @@ namespace Axisnetextr
                 Activate();
                 CalSolid();
                 Document doc = this.GetDocument();
-                if (doc != null && this._view != null) { try { EleCut(); } catch { } }
+                if (doc != null ) { try { EleCut(); } catch { } }
             }
         }
 
@@ -295,6 +295,30 @@ namespace Axisnetextr
             }
             CalSolid2D();
         }
+        // ==========================================
+        //在项目完全加载完毕后触发扣减
+        // ==========================================
+        public override void ProLoaded()
+        {
+            base.ProLoaded();
+
+            // 墙板加载完毕后，尝试重新执行扣减
+            Document doc = this.GetDocument();
+
+            // 彻底去掉了 && this._view != null 的拦截
+            if (doc != null)
+            {
+                try
+                {
+                    //必须先调用 CalSolid 强制生成 3D 凹槽实体！
+                    CalSolid();
+
+                    //然后再调用 EleCut 生成 2D 表达
+                    EleCut();
+                }
+                catch { }
+            }
+        }
 
         public override void CalSolid()
         {
@@ -334,7 +358,7 @@ namespace Axisnetextr
             Solid tempSolid = new Solid(profilePts, len, dir);
             Document doc = this.GetDocument();
 
-            if (doc != null && this._view != null)
+            if (doc != null )
             {
                 if (this.EleArea == null) this.Activate();
 
@@ -342,19 +366,40 @@ namespace Axisnetextr
                 {
                     try
                     {
-                                             if (ele.EleArea == null) ele.Activate();
+                        if (ele.EleArea == null) ele.Activate();
 
                         if (this.EleArea != null && ele.EleArea != null && this.EleArea.IfCross(ele.EleArea))
                         {
-                            Solid cutter = null;
-                            if (ele is EbWallHole hole) cutter = hole.GetCutSolid3D();
-                            else if (ele is EbStraightPlate plate) cutter = plate.GetCutSolid3D();
-                            else if (ele is EbLShapedPlate lPlate) cutter = lPlate.GetCutSolid3D();
+                            // 创建一个集合来接收所有需要扣减的 Solid
+                            List<Solid> cutters = new List<Solid>();
 
-                            if (cutter != null && tempSolid != null)
+                            if (ele is EbWallHole hole)
                             {
-                                Solid res = TDMath.GetSubSolid(tempSolid, cutter);
-                                if (res != null && !res.IsEmpty()) tempSolid = res;
+                                Solid hSolid = hole.GetCutSolid3D();
+                                if (hSolid != null) cutters.Add(hSolid);
+                            }
+                            else if (ele is EbStraightPlate plate)
+                            {
+                                // 使用新方法 GetCutSolids3D()
+                                cutters.AddRange(plate.GetCutSolids3D());
+                            }
+                            else if (ele is EbLShapedPlate lPlate)
+                            {
+                                // 使用新方法 GetCutSolids3D()
+                                cutters.AddRange(lPlate.GetCutSolids3D());
+                            }
+
+                            // 循环扣减集合内的所有实体（包含凹槽与所有螺栓孔洞）
+                            if (cutters.Count > 0 && tempSolid != null)
+                            {
+                                foreach (Solid cutter in cutters)
+                                {
+                                    if (cutter != null)
+                                    {
+                                        Solid res = TDMath.GetSubSolid(tempSolid, cutter);
+                                        if (res != null && !res.IsEmpty()) tempSolid = res;
+                                    }
+                                }
                             }
                         }
                     }

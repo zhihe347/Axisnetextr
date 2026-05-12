@@ -127,12 +127,25 @@ namespace Axisnetextr
                 profile.Add(new DbPt(ConPts[i].X, ConPts[i].Y, Elevation));
             }
 
+            // 1. 生成基础未开洞的楼板实体
             _solid = new Solid(profile, Thickness, new DbPt(0, 0, -1));
 
             if (_solid != null)
             {
                 _solid.id = UniqueId;
                 _solid.ele = this;
+            }
+
+            // ==========================================
+            // 2. 实体生成后，立即调用切割方法，确保每次重绘都会执行布尔运算！
+            // ==========================================
+            try
+            {
+                ApplySlabPlateCut();
+            }
+            catch (Exception)
+            {
+                // 添加 try-catch 是为了防止切割异常导致整个楼板实体丢失
             }
         }
 
@@ -200,13 +213,31 @@ namespace Axisnetextr
         #endregion
 
         // ==========================================
+        // 自动加载显示修复：在项目完全加载完毕后触发扣减
+        // ==========================================
+        public override void ProLoaded()
+        {
+            base.ProLoaded(); // 习惯性保留基类调用
+
+            // 此时文档中的所有洞口和关联构件都已加载进内存
+            // 直接调用你的强同步切割方法
+            try
+            {
+                ApplySlabPlateCut();
+            }
+            catch (Exception)
+            {
+                // 忽略可能发生的异常，防止崩溃
+            }
+        }
+        // ==========================================
         // 独立的强同步切割方法（绝不干扰点选）
         // ==========================================
         public void ApplySlabPlateCut()
         {
             if (this._solid == null || this._solid.IsEmpty()) return;
             Document doc = this.GetDocument();
-            if (doc == null || this._view == null) return;
+            if (doc == null) return;
 
             foreach (DbElement ele in doc.GetElements(this._view))
             {

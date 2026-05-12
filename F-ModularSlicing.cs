@@ -64,7 +64,7 @@ namespace Axisnetextr
             public double FinalScore { get; set; }
         }
 
-        // 🌟 修改点 1：接口增加 maxLimit 参数
+        // 接口增加 maxLimit 参数
         public interface ISlicingAlgorithm
         {
             Task<List<double>> CalculateCutsAsync(double physLen, double maxLimit, string holesJson, string seamsJson);
@@ -80,7 +80,7 @@ namespace Axisnetextr
             private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(SlicingConfig.HttpTimeoutSeconds) };
             private Dictionary<string, List<double>> _dlActionCache = new Dictionary<string, List<double>>();
 
-            // 🌟 修改点 2：将 maxLimit 打包进 JSON 传给 Python
+            // 将 maxLimit 打包进 JSON 传给 Python
             public async Task<List<double>> CalculateCutsAsync(double physLen, double maxLimit, string holesJson, string seamsJson)
             {
                 double roundedLen = Math.Round(physLen, 1);
@@ -533,7 +533,7 @@ namespace Axisnetextr
                             }
                             string seamsJsonArray = "[" + string.Join(",", localSeamFeatures.Distinct()) + "]";
 
-                            // 🌟 修改点 3：向 Python 传入 maxAllowableWidth！
+                            // 向 Python 传入 maxAllowableWidth！
                             List<double> dlActionCuts = await _algorithm.CalculateCutsAsync(physLen, maxAllowableWidth, holesJsonArray, seamsJsonArray);
 
                             List<double> compCuts = new List<double>();

@@ -26,8 +26,14 @@ namespace Axisnetextr
 
             public SlabBoltEngine(Document document, UserInterface userInterface) { doc = document; ui = userInterface; }
 
-            public string ExecuteLayout(double baseWidth, double baseHeight, double plateThick, double boltDia, double edgeDist, double defaultGap, double grooveExt, double grooveDepth)
+            public string ExecuteLayout(double baseWidth, double baseHeight, double plateThick, double boltDia, double edgeDist, int boltNum, double defaultGap, double grooveExt, double grooveDepth)
             {
+                // =====================================================================
+                //  T/CECS 1408-2023 6.6.6 第5款
+                // 强制要求预制夹心楼板预留螺栓孔距板边不宜小于 70mm
+                // =====================================================================
+                edgeDist = Math.Max(edgeDist, 70.0);
+
                 Dictionary<string, EbSlab> globalSlabs = new Dictionary<string, EbSlab>();
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
                 Dictionary<string, View> slabViews = new Dictionary<string, View>();
@@ -107,7 +113,7 @@ namespace Axisnetextr
                                 DbPt seamEnd = new DbPt(p1Start.X + dir1.X * overE, p1Start.Y + dir1.Y * overE, s1.Elevation);
 
                                 DbPt seamMid = new DbPt((seamStart.X + seamEnd.X) / 2.0, (seamStart.Y + seamEnd.Y) / 2.0, s1.Elevation);
-                                string seamKey = $"{Math.Round(seamMid.X, 0)}_{Math.Round(seamMid.Y, 0)}";
+                                string seamKey = $"{Math.Round(seamMid.X, 0)}_{Math.Round(seamMid.Y, 0)}_{Math.Round(s1.Elevation, 0)}";
                                 if (processedSeams.Contains(seamKey)) continue;
                                 processedSeams.Add(seamKey);
 
@@ -129,12 +135,61 @@ namespace Axisnetextr
                                 bool s2IsLong = Math.Abs(L2 - s2Max) < 10.0;
 
                                 bool useLongRule = s1IsLong && s2IsLong && Math.Abs(overlapLen - s1Max) < 10.0;
-                                List<double> ratios = useLongRule ? new List<double> { 1.0 / 3.0, 2.0 / 3.0 } : new List<double> { 1.0 / 4.0, 3.0 / 4.0 };
 
-                                foreach (double ratio in ratios)
+                                // =====================================================================
+                                // 智能动态间距算法与物理碰撞规避
+                                // 规范 T/CECS 1408-2023 6.6.3 和 6.6.6 要求：端距 >= 150mm，间距 <= 1500mm
+                                // =====================================================================
+                                List<double> insertDistances = new List<double>();
+
+                                // 钢板中心点到其外侧螺栓孔的纵向绝对距离
+                                double boltOffset = (baseHeight / 2.0) - edgeDist;
+                                // 为满足孔距板端>=150mm，推算出钢板【中心点】的极限最小端距
+                                double minEndDist = 150.0 + Math.Max(0, boltOffset);
+
+                                // 碰撞检测：如果首尾各放一个，两块钢板加上安全间距（50mm）是否会发生物理重叠？
+                                if (overlapLen < (minEndDist * 2) + baseHeight + 50.0)
                                 {
-                                    DbPt insertPtTop = new DbPt(seamStart.X + dir1.X * overlapLen * ratio + halfGapVec.X,
-                                                                seamStart.Y + dir1.Y * overlapLen * ratio + halfGapVec.Y,
+                                    // 极端短缝情况：空间太小不够放2个节点，强制在正中心布置 1 个节点（只要缝隙长度 > 钢板高度）
+                                    if (overlapLen >= baseHeight)
+                                    {
+                                        insertDistances.Add(overlapLen / 2.0);
+                                    }
+                                }
+                                else
+                                {
+                                    // 常规情况：根据长短边拼接原则，先计算“理想美学端距” (长边1/3，短边1/4)
+                                    double idealEndDist = useLongRule ? (overlapLen / 3.0) : (overlapLen / 4.0);
+
+                                    // 规范触底反弹：如果理想端距小于规范允许的极限距离，强制顶回极限距离
+                                    double targetEndDist = Math.Max(minEndDist, idealEndDist);
+
+                                    // 计算两端节点排好后，内部剩余的缝隙空间
+                                    double innerSpace = overlapLen - 2 * targetEndDist;
+
+                                    if (innerSpace <= 1500.0)
+                                    {
+                                        // 内部间距满足 <= 1500mm 的规范要求，正常布置首尾 2 个节点
+                                        insertDistances.Add(targetEndDist);
+                                        insertDistances.Add(overlapLen - targetEndDist);
+                                    }
+                                    else
+                                    {
+                                        // 内部间距超标！根据 1500mm 规范上限，自动计算需追加多少个节点进行均分
+                                        int numGaps = (int)Math.Ceiling(innerSpace / 1500.0);
+                                        double actualSpacing = innerSpace / numGaps;
+                                        for (int k = 0; k <= numGaps; k++)
+                                        {
+                                            insertDistances.Add(targetEndDist + k * actualSpacing);
+                                        }
+                                    }
+                                }
+
+                                // 根据上面计算出的所有安全合规的位置，精准循环插入钢板
+                                foreach (double dist in insertDistances)
+                                {
+                                    DbPt insertPtTop = new DbPt(seamStart.X + dir1.X * dist + halfGapVec.X,
+                                                                seamStart.Y + dir1.Y * dist + halfGapVec.Y,
                                                                 s1.Elevation);
                                     DbPt ptDir = new DbPt(insertPtTop.X + dir1.X, insertPtTop.Y + dir1.Y, s1.Elevation);
                                     DbPt normTop = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation + 100);
@@ -146,6 +201,7 @@ namespace Axisnetextr
                                         EdgeDist = edgeDist,
                                         BoltDiameter = boltDia,
                                         PlateThickness = plateThick,
+                                        BoltNumPerSide = boltNum,
                                         CenterGap = actualGap,
                                         GrooveExt = grooveExt,
                                         GrooveDepth = grooveDepth
@@ -174,9 +230,10 @@ namespace Axisnetextr
                                         {
                                             BaseWidth = baseWidth,
                                             BaseHeight = baseHeight,
-                                            EdgeDist = edgeDist,
+                                            EdgeDist = edgeDist, // 70mm合规值会无缝传递给底层
                                             BoltDiameter = boltDia,
                                             PlateThickness = plateThick,
+                                            BoltNumPerSide = boltNum,
                                             CenterGap = topPlate.CenterGap,
                                             GrooveExt = grooveExt,
                                             GrooveDepth = grooveDepth
@@ -203,9 +260,8 @@ namespace Axisnetextr
                     foreach (EbSlab slab in allSlabs)
                     {
                         slab.Activate();
-                        // 【彻底修复报错】：调用系统标准生命周期，不再使用被废弃的 ApplySlabPlateCut 方法
-                        slab.ElePreCut();
-                        slab.EleCut();
+                        slab.CalSolid();
+                        slab.ApplySlabPlateCut();
                     }
                 }
 

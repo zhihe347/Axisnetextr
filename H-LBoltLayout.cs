@@ -88,7 +88,19 @@ namespace Axisnetextr
                         if (rays1.Count == 0 || rays2.Count == 0) continue;
 
                         View targetV = wallViews[w1.UniqueId];
-                        List<double> zs = new List<double> { w1.BotBaseElev + (w1.TopBaseElev - w1.BotBaseElev) / 3, w1.BotBaseElev + (w1.TopBaseElev - w1.BotBaseElev) * 2 / 3 };
+
+                        // =====================================================================
+                        // 核心修改：强制对齐机制，采用“木桶效应”截取拐角两侧的最短有效高度
+                        // =====================================================================
+                        double effTop1 = w1.TopBaseElev - (w1.HasNotch ? w1.LapDepth : 0);
+                        double effTop2 = w2.TopBaseElev - (w2.HasNotch ? w2.LapDepth : 0);
+                        double effTop = Math.Min(effTop1, effTop2);
+                        double effBot = Math.Max(w1.BotBaseElev, w2.BotBaseElev);
+
+                        // 基于真实有效的高度，统一生成内外侧钢板均遵守的 Z 坐标高度阵列
+                        List<double> zs = new List<double> { effBot + (effTop - effBot) / 3.0, effBot + (effTop - effBot) * 2.0 / 3.0 };
+                        // =====================================================================
+
                         double baseElevLayer = Math.Round(w1.BotBaseElev / 100.0);
                         double t1 = w1.Thickness; double t2 = w2.Thickness;
 

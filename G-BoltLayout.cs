@@ -173,7 +173,16 @@ namespace Axisnetextr
                                     double gapS = Math.Min(p1End, p2End);
                                     double gapE = Math.Max(p1End, p2End);
 
-                                    double wallBot = w1.BotBaseElev; double wallTop = w1.TopBaseElev; double wallH = wallTop - wallBot;
+                                    // =====================================================================
+                                    // 核心修改：强制对齐机制，采用“木桶效应”截取最短有效高度
+                                    // =====================================================================
+                                    double effTop1 = w1.TopBaseElev - (w1.HasNotch ? w1.LapDepth : 0);
+                                    double effTop2 = w2.TopBaseElev - (w2.HasNotch ? w2.LapDepth : 0);
+                                    double wallTop = Math.Min(effTop1, effTop2);
+                                    double wallBot = Math.Max(w1.BotBaseElev, w2.BotBaseElev);
+                                    double wallH = wallTop - wallBot;
+                                    // =====================================================================
+
                                     EbWallHole seamHole = null;
                                     foreach (var hole in allHoles)
                                     {
@@ -231,7 +240,7 @@ namespace Axisnetextr
                 if (totalBolts > 0) foreach (EbWallPanel w in allWalls) { w.Activate(); w.ElePreCut(); w.EleCut(); w.CalSolid(); }
 
                 StringBuilder sb = new StringBuilder();
-                               sb.AppendLine($"➤ 成功排布 {totalBolts} 块直钢板。");
+                sb.AppendLine($"➤ 成功排布 {totalBolts} 块直钢板。");
                 return sb.ToString();
             }
 
