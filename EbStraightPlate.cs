@@ -84,6 +84,7 @@ namespace Axisnetextr
         [Category("3. 隐藏属性"), Browsable(false)] public double RightBolt { get { return _rightBolt; } set { _rightBolt = value; NotifyRefresh(); } }
         [Category("3. 隐藏属性"), Browsable(false)] public double GapStart { get { return _gapStart; } set { _gapStart = value; NotifyRefresh(); } }
         [Category("3. 隐藏属性"), Browsable(false)] public double GapEnd { get { return _gapEnd; } set { _gapEnd = value; NotifyRefresh(); } }
+        [Category("3. 隐藏属性"), Browsable(false)] public List<double> CustomZOffsets { get; set; } = new List<double>();
         #endregion
 
         public EbStraightPlate() { _if3D = true; this.ColorIndex = 4; }
@@ -143,7 +144,8 @@ namespace Axisnetextr
             double[] x_offs = { -LeftBolt, RightBolt };
             foreach (double x in x_offs)
             {
-                foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
+                double[] finalZOffs = (CustomZOffsets != null && CustomZOffsets.Count > 0) ? CustomZOffsets.ToArray() : new[] { -PlateHeight * 0.25, PlateHeight * 0.25 };
+                foreach (double zOff in finalZOffs)
                 {
                     DbPt hc = new DbPt(center.X + dir.X * x + norm.X * G, center.Y + dir.Y * x + norm.Y * G, center.Z + zOff);
                     List<DbPt> hProf = new List<DbPt>();
@@ -259,7 +261,8 @@ namespace Axisnetextr
 
             foreach (double x in x_offs)
             {
-                foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
+                double[] finalZOffs = (CustomZOffsets != null && CustomZOffsets.Count > 0) ? CustomZOffsets.ToArray() : new[] { -PlateHeight * 0.25, PlateHeight * 0.25 };
+                foreach (double zOff in finalZOffs)
                 {
                     DbPt hc = new DbPt(center.X + dir.X * x + norm.X * (G - T / 2.0), center.Y + dir.Y * x + norm.Y * (G - T / 2.0), center.Z + zOff);
                     List<DbPt> hProf = new List<DbPt>();

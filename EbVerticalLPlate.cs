@@ -11,31 +11,43 @@ using System.IO;
 
 namespace Axisnetextr
 {
-    /// <summary>
-    /// 【核心空间图元】：竖向 L 型夹板（墙-板协同专用）
-    /// 2D显示特性：仅显示楼板受力肢，不显示墙面肢。
-    /// </summary>
     [Serializable]
     [DbElementAttribute("竖向L型夹板", MajorType.Str, "默认", true)]
     public class EbVerticalLPlate : ApiElement
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 1; } }
+        public override int Version { get { return 7; } }
+
+        [Browsable(false)] public bool IsInitializing { get; set; } = false;
 
         private void NotifyRefresh()
         {
+            if (IsInitializing) return;
+
             if (ConPts != null && ConPts.Count >= 4)
             {
-                Activate();
-                CalSolid();
+                Activate(); CalSolid();
                 Document doc = this.GetDocument();
                 if (doc != null)
                 {
                     try
                     {
-                        // 联动触发周围构件重新扣减，解决“刷新不及时”的问题
-                        foreach (DbElement ele in doc.GetElements(this._view))
+                        var allViews = doc.GetViews(ViewFilter.FloorView);
+                        List<DbElement> globalEles = new List<DbElement>();
+                        globalEles.AddRange(doc.GetElements(this._view));
+                        if (allViews != null)
+                        {
+                            foreach (var v in allViews)
+                            {
+                                if (v.UniqueId != this._view.UniqueId)
+                                {
+                                    View actualView = doc.GetViewByUniqueId(v.UniqueId);
+                                    if (actualView != null) globalEles.AddRange(doc.GetElements(actualView));
+                                }
+                            }
+                        }
+                        foreach (DbElement ele in globalEles)
                         {
                             if (this.EleArea != null && ele.EleArea != null && this.EleArea.IfCross(ele.EleArea))
                             {
@@ -58,15 +70,17 @@ namespace Axisnetextr
         private double _plateWidth = 190.0, _wallLeg = 200.0, _slabLeg = 200.0, _thick = 6.0;
         private double _boltDia = 20.0, _edgeDist = 50.0, _gExt = 20.0, _gDepth = 20.0, _holeD = 500.0;
 
-        [Category("1. 尺寸"), DisplayName("沿缝宽(mm)")] public double PlateWidth { get { return _plateWidth; } set { _plateWidth = value; NotifyRefresh(); } }
-        [Category("1. 尺寸"), DisplayName("墙面肢长(mm)")] public double WallLegLength { get { return _wallLeg; } set { _wallLeg = value; NotifyRefresh(); } }
-        [Category("1. 尺寸"), DisplayName("楼板肢长(mm)")] public double SlabLegLength { get { return _slabLeg; } set { _slabLeg = value; NotifyRefresh(); } }
-        [Category("1. 尺寸"), DisplayName("厚度(mm)")] public double PlateThickness { get { return _thick; } set { _thick = value; NotifyRefresh(); } }
-        [Category("2. 螺栓"), DisplayName("直径(mm)")] public double BoltDiameter { get { return _boltDia; } set { _boltDia = value; NotifyRefresh(); } }
-        [Category("2. 螺栓"), DisplayName("退距(mm)")] public double EdgeDist { get { return _edgeDist; } set { _edgeDist = value; NotifyRefresh(); } }
-        [Category("3. 构造"), DisplayName("凹槽深(mm)")] public double GrooveDepth { get { return _gDepth; } set { _gDepth = value; NotifyRefresh(); } }
-        [Category("3. 构造"), DisplayName("外延宽(mm)")] public double GrooveExt { get { return _gExt; } set { _gExt = value; NotifyRefresh(); } }
-        [Category("3. 构造"), DisplayName("切削深度(mm)")] public double BoltHoleDepth { get { return _holeD; } set { _holeD = value; NotifyRefresh(); } }
+        [Category("1. 尺寸"), DisplayName("1.沿缝宽(mm)")] public double PlateWidth { get { return _plateWidth; } set { _plateWidth = value; NotifyRefresh(); } }
+        [Category("1. 尺寸"), DisplayName("2.墙面肢长(mm)")] public double WallLegLength { get { return _wallLeg; } set { _wallLeg = value; NotifyRefresh(); } }
+        [Category("1. 尺寸"), DisplayName("3.楼板肢长(mm)")] public double SlabLegLength { get { return _slabLeg; } set { _slabLeg = value; NotifyRefresh(); } }
+        [Category("1. 尺寸"), DisplayName("4.钢板厚度(mm)")] public double PlateThickness { get { return _thick; } set { _thick = value; NotifyRefresh(); } }
+        [Category("2. 螺栓"), DisplayName("1.孔洞直径(mm)")] public double BoltDiameter { get { return _boltDia; } set { _boltDia = value; NotifyRefresh(); } }
+        [Category("2. 螺栓"), DisplayName("2.边缘退距(mm)")] public double EdgeDist { get { return _edgeDist; } set { _edgeDist = value; NotifyRefresh(); } }
+        [Category("3. 构造"), DisplayName("1.外延宽(mm)")] public double GrooveExt { get { return _gExt; } set { _gExt = value; NotifyRefresh(); } }
+        [Category("3. 构造"), DisplayName("2.凹槽深度(mm)")] public double GrooveDepth { get { return _gDepth; } set { _gDepth = value; NotifyRefresh(); } }
+        [Category("3. 构造"), DisplayName("3.切削深度(mm)")] public double BoltHoleDepth { get { return _holeD; } set { _holeD = value; NotifyRefresh(); } }
+
+        [Category("3. 构造"), DisplayName("是否为平垫板")] public bool IsFlatPad { get; set; } = false;
         #endregion
 
         public EbVerticalLPlate() { _if3D = true; this.ColorIndex = 4; }
@@ -83,31 +97,34 @@ namespace Axisnetextr
             Lines.Clear(); Circles.Clear();
             if (ConPts.Count < 4) return;
 
-            // --- 核心修改：2D平面图净化逻辑 ---
-            // 仅在平面图中显示与楼板相关的动作
             DbPt C = ConPts[0];
-            DbPt dirSeam = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
-            DbPt nS = Normalize(new DbPt(ConPts[3].X - C.X, ConPts[3].Y - C.Y, ConPts[3].Z - C.Z));
-            DbPt dS = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z)); // 楼板肢延伸方向即原本的墙法向
+            DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
+            DbPt nW = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
+            DbPt vS = new DbPt(-nW.X, -nW.Y, -nW.Z);
 
-            double w = PlateWidth / 2.0;
-            // 绘制楼板上的钢板投影
-            DbPt p1 = new DbPt(C.X + dirSeam.X * w, C.Y + dirSeam.Y * w, C.Z);
-            DbPt p2 = new DbPt(C.X - dirSeam.X * w, C.Y - dirSeam.Y * w, C.Z);
-            DbPt p3 = new DbPt(p2.X - dS.X * SlabLegLength, p2.Y - dS.Y * SlabLegLength, C.Z);
-            DbPt p4 = new DbPt(p1.X - dS.X * SlabLegLength, p1.Y - dS.Y * SlabLegLength, C.Z);
+            double outS = GrooveExt;
+            double grooveHalfW = (PlateWidth + outS * 2) / 2.0;
+            double grooveLen = SlabLegLength + outS;
 
-            Lines.Add(new DbLine(p1, p2) { ColorIndex = 4 });
-            Lines.Add(new DbLine(p2, p3) { ColorIndex = 4 });
-            Lines.Add(new DbLine(p3, p4) { ColorIndex = 4 });
-            Lines.Add(new DbLine(p4, p1) { ColorIndex = 4 });
+            DbPt p1 = new DbPt(C.X + dir.X * grooveHalfW, C.Y + dir.Y * grooveHalfW, C.Z);
+            DbPt p2 = new DbPt(C.X - dir.X * grooveHalfW, C.Y - dir.Y * grooveHalfW, C.Z);
+            DbPt p3 = new DbPt(p2.X + vS.X * grooveLen, p2.Y + vS.Y * grooveLen, C.Z);
+            DbPt p4 = new DbPt(p1.X + vS.X * grooveLen, p1.Y + vS.Y * grooveLen, C.Z);
 
-            // 绘制楼板对穿孔
+            Lines.Add(new DbLine(p1, p2) { ColorIndex = 4, StyleIndex = 1 });
+            Lines.Add(new DbLine(p2, p3) { ColorIndex = 4, StyleIndex = 1 });
+            Lines.Add(new DbLine(p3, p4) { ColorIndex = 4, StyleIndex = 1 });
+            Lines.Add(new DbLine(p4, p1) { ColorIndex = 4, StyleIndex = 1 });
+
             double[] xOffs = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
+            double[] yOffs = { EdgeDist, SlabLegLength - EdgeDist };
             foreach (double x in xOffs)
             {
-                DbPt bc = new DbPt(C.X + dirSeam.X * x - dS.X * (SlabLegLength - EdgeDist), C.Y + dirSeam.Y * x - dS.Y * (SlabLegLength - EdgeDist), C.Z);
-                Circles.Add(new DbCircle(bc, BoltDiameter / 2.0) { ColorIndex = 1 });
+                foreach (double y in yOffs)
+                {
+                    DbPt bc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z);
+                    Circles.Add(new DbCircle(bc, BoltDiameter / 2.0) { ColorIndex = 1 });
+                }
             }
             EleArea = new DbEleArea(this);
         }
@@ -120,38 +137,68 @@ namespace Axisnetextr
             DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
             DbPt nW = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
             DbPt nS = Normalize(new DbPt(ConPts[3].X - C.X, ConPts[3].Y - C.Y, ConPts[3].Z - C.Z));
-            DbPt dW = new DbPt(-nS.X, -nS.Y, -nS.Z); DbPt dS = new DbPt(-nW.X, -nW.Y, -nW.Z);
+            DbPt vW = new DbPt(-nS.X, -nS.Y, -nS.Z); DbPt vS = new DbPt(-nW.X, -nW.Y, -nW.Z);
 
-            double G = GrooveDepth, E = GrooveExt, outS = 20.0, totalW = PlateWidth + 2 * E;
-            DbPt g0 = new DbPt(C.X + nW.X * G + nS.X * G, C.Y + nW.Y * G + nS.Y * G, C.Z + nW.Z * G + nS.Z * G);
-            DbPt g1 = new DbPt(C.X + nW.X * G + dW.X * (WallLegLength + E), C.Y + nW.Y * G + dW.Y * (WallLegLength + E), C.Z + nW.Z * G + dW.Z * (WallLegLength + E));
-            DbPt g2 = new DbPt(C.X - nW.X * outS + dW.X * (WallLegLength + E), C.Y - nW.Y * outS + dW.Y * (WallLegLength + E), C.Z - nW.Z * outS + dW.Z * (WallLegLength + E));
-            DbPt g3 = new DbPt(C.X - nW.X * outS - nS.X * outS, C.Y - nW.Y * outS - nS.Y * outS, C.Z - nW.Z * outS - nS.Z * outS);
-            DbPt g4 = new DbPt(C.X + dS.X * (SlabLegLength + E) - nS.X * outS, C.Y + dS.Y * (SlabLegLength + E) - nS.Y * outS, C.Z + dS.Z * (SlabLegLength + E) - nS.Z * outS);
-            DbPt g5 = new DbPt(C.X + dS.X * (SlabLegLength + E) + nS.X * G, C.Y + dS.Y * (SlabLegLength + E) + nS.Y * G, C.Z + dS.Z * (SlabLegLength + E) + nS.Z * G);
-
-            DbPt shift = new DbPt(-dir.X * totalW / 2, -dir.Y * totalW / 2, -dir.Z * totalW / 2);
-            List<DbPt> gPts = new List<DbPt>();
-            foreach (var p in new[] { g0, g1, g2, g3, g4, g5 }) gPts.Add(new DbPt(p.X + shift.X, p.Y + shift.Y, p.Z + shift.Z));
-            solids.Add(new Solid(gPts, totalW, dir));
-
-            double[] xOffs = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
+            double G = GrooveDepth, E = GrooveExt, outS = GrooveExt, extW = PlateWidth + GrooveExt * 2;
             double r = BoltDiameter / 2.0;
-            // 墙面水平深孔
-            foreach (double x in xOffs)
+            DbPt sh = new DbPt(-dir.X * extW / 2, -dir.Y * extW / 2, -dir.Z * extW / 2);
+            double[] xO = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
+            double[] sO = { EdgeDist, SlabLegLength - EdgeDist };
+
+            if (IsFlatPad)
             {
-                DbPt hc = new DbPt(C.X + dir.X * x + dW.X * (WallLegLength - EdgeDist) + nW.X * G, C.Y + dir.Y * x + dW.Y * (WallLegLength - EdgeDist) + nW.Y * G, C.Z + dir.Z * x + dW.Z * (WallLegLength - EdgeDist) + nW.Z * G);
-                List<DbPt> hProf = new List<DbPt>();
-                for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nW.X * 10 + dir.X * r * Math.Cos(a) + dW.X * r * Math.Sin(a), hc.Y - nW.Y * 10 + dir.Y * r * Math.Cos(a) + dW.Y * r * Math.Sin(a), hc.Z - nW.Z * 10 + dir.Z * r * Math.Cos(a) + dW.Z * r * Math.Sin(a))); }
-                solids.Add(new Solid(hProf, BoltHoleDepth, nW));
+                DbPt g1 = new DbPt(C.X - vS.X * outS - nS.X * outS, C.Y - vS.Y * outS - nS.Y * outS, C.Z - vS.Z * outS - nS.Z * outS);
+                DbPt g2 = new DbPt(C.X - vS.X * outS + nS.X * G, C.Y - vS.Y * outS + nS.Y * G, C.Z - vS.Z * outS + nS.Z * G);
+                DbPt g3 = new DbPt(C.X + vS.X * (SlabLegLength + E) + nS.X * G, C.Y + vS.Y * (SlabLegLength + E) + nS.Y * G, C.Z + vS.Z * (SlabLegLength + E) + nS.Z * G);
+                DbPt g4 = new DbPt(C.X + vS.X * (SlabLegLength + E) - nS.X * outS, C.Y + vS.Y * (SlabLegLength + E) - nS.Y * outS, C.Z + vS.Z * (SlabLegLength + E) - nS.Z * outS);
+
+                List<DbPt> gP = new List<DbPt>();
+                // 核心修复：平垫板开槽刀具确保 CCW 绕序 (g1 -> g4 -> g3 -> g2)
+                foreach (var p in new[] { g1, g4, g3, g2 }) gP.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
+                solids.Add(new Solid(gP, extW, dir));
+
+                foreach (double x in xO)
+                {
+                    foreach (double y in sO)
+                    {
+                        DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z + dir.Z * x + vS.Z * y);
+                        List<DbPt> hProf = new List<DbPt>();
+                        for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
+                        solids.Add(new Solid(hProf, BoltHoleDepth, nS));
+                    }
+                }
+                return solids;
             }
-            // 楼板竖向深孔
-            foreach (double x in xOffs)
+
+            DbPt L_g1 = new DbPt(C.X - nW.X * outS - nS.X * outS, C.Y - nW.Y * outS - nS.Y * outS, C.Z - nW.Z * outS - nS.Z * outS);
+            DbPt L_g2 = new DbPt(C.X + vW.X * (WallLegLength + E) - nW.X * outS, C.Y + vW.Y * (WallLegLength + E) - nW.Y * outS, C.Z + vW.Z * (WallLegLength + E) - nW.Z * outS);
+            DbPt L_g3 = new DbPt(C.X + vW.X * (WallLegLength + E) + nW.X * G, C.Y + vW.Y * (WallLegLength + E) + nW.Y * G, C.Z + vW.Z * (WallLegLength + E) + nW.Z * G);
+            DbPt L_g4 = new DbPt(C.X + nW.X * G + nS.X * G, C.Y + nW.Y * G + nS.Y * G, C.Z + nW.Z * G + nS.Z * G);
+            DbPt L_g5 = new DbPt(C.X + vS.X * (SlabLegLength + E) + nS.X * G, C.Y + vS.Y * (SlabLegLength + E) + nS.Y * G, C.Z + vS.Z * (SlabLegLength + E) + nS.Z * G);
+            DbPt L_g6 = new DbPt(C.X + vS.X * (SlabLegLength + E) - nS.X * outS, C.Y + vS.Y * (SlabLegLength + E) - nS.Y * outS, C.Z + vS.Z * (SlabLegLength + E) - nS.Z * outS);
+
+            List<DbPt> L_gP = new List<DbPt>();
+            foreach (var p in new[] { L_g4, L_g3, L_g2, L_g1, L_g6, L_g5 }) L_gP.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
+            solids.Add(new Solid(L_gP, extW, dir));
+
+            double[] lO = { EdgeDist, WallLegLength - EdgeDist };
+
+            foreach (double x in xO)
             {
-                DbPt hc = new DbPt(C.X + dir.X * x + dS.X * (SlabLegLength - EdgeDist) + nS.X * G, C.Y + dir.Y * x + dS.Y * (SlabLegLength - EdgeDist) + nS.Y * G, C.Z + dir.Z * x + dS.Z * (SlabLegLength - EdgeDist) + nS.Z * G);
-                List<DbPt> hProf = new List<DbPt>();
-                for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 10 + dir.X * r * Math.Cos(a) + dS.X * r * Math.Sin(a), hc.Y - nS.Y * 10 + dir.Y * r * Math.Cos(a) + dS.Y * r * Math.Sin(a), hc.Z - nS.Z * 10 + dir.Z * r * Math.Cos(a) + dS.Z * r * Math.Sin(a))); }
-                solids.Add(new Solid(hProf, BoltHoleDepth, nS));
+                foreach (double y in lO)
+                {
+                    DbPt hc = new DbPt(C.X + dir.X * x + vW.X * y, C.Y + dir.Y * x + vW.Y * y, C.Z + dir.Z * x + vW.Z * y);
+                    List<DbPt> hProf = new List<DbPt>();
+                    for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nW.X * 50 + dir.X * r * Math.Cos(a) + vW.X * r * Math.Sin(a), hc.Y - nW.Y * 50 + dir.Y * r * Math.Cos(a) + vW.Y * r * Math.Sin(a), hc.Z - nW.Z * 50 + dir.Z * r * Math.Cos(a) + vW.Z * r * Math.Sin(a))); }
+                    solids.Add(new Solid(hProf, BoltHoleDepth, nW));
+                }
+                foreach (double y in sO)
+                {
+                    DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z + dir.Z * x + vS.Z * y);
+                    List<DbPt> hProf = new List<DbPt>();
+                    for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
+                    solids.Add(new Solid(hProf, BoltHoleDepth, nS));
+                }
             }
             return solids;
         }
@@ -163,26 +210,108 @@ namespace Axisnetextr
             DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
             DbPt nW = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
             DbPt nS = Normalize(new DbPt(ConPts[3].X - C.X, ConPts[3].Y - C.Y, ConPts[3].Z - C.Z));
-            DbPt dW = new DbPt(-nS.X, -nS.Y, -nS.Z); DbPt dS = new DbPt(-nW.X, -nW.Y, -nW.Z);
+            DbPt vW = new DbPt(-nS.X, -nS.Y, -nS.Z); DbPt vS = new DbPt(-nW.X, -nW.Y, -nW.Z);
             double G = GrooveDepth, T = PlateThickness;
+            double r = BoltDiameter / 2.0;
+            DbPt sh = new DbPt(-dir.X * PlateWidth / 2, -dir.Y * PlateWidth / 2, -dir.Z * PlateWidth / 2);
+            double[] xO = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
+            double[] sO = { EdgeDist, SlabLegLength - EdgeDist };
 
-            DbPt p0 = new DbPt(C.X + nW.X * G + nS.X * G, C.Y + nW.Y * G + nS.Y * G, C.Z + nW.Z * G + nS.Z * G);
-            DbPt p1 = new DbPt(C.X + nW.X * G + dW.X * WallLegLength, C.Y + nW.Y * G + dW.Y * WallLegLength, C.Z + nW.Z * G + dW.Z * WallLegLength);
-            DbPt p2 = new DbPt(C.X + nW.X * (G - T) + dW.X * WallLegLength, C.Y + nW.Y * (G - T) + dW.Y * WallLegLength, C.Z + nW.Z * (G - T) + dW.Z * WallLegLength);
-            DbPt p3 = new DbPt(C.X + nW.X * (G - T) + nS.X * (G - T), C.Y + nW.Y * (G - T) + nS.Y * (G - T), C.Z + nW.Z * (G - T) + nS.Z * (G - T));
-            DbPt p4 = new DbPt(C.X + dS.X * SlabLegLength + nS.X * (G - T), C.Y + dS.Y * SlabLegLength + nS.Y * (G - T), C.Z + dS.Z * SlabLegLength + nS.Z * (G - T));
-            DbPt p5 = new DbPt(C.X + dS.X * SlabLegLength + nS.X * G, C.Y + dS.Y * SlabLegLength + nS.Y * G, C.Z + dS.Z * SlabLegLength + nS.Z * G);
+            if (IsFlatPad)
+            {
+                DbPt f1 = new DbPt(C.X + nS.X * G, C.Y + nS.Y * G, C.Z + nS.Z * G);
+                DbPt f2 = new DbPt(C.X + nS.X * (G - T), C.Y + nS.Y * (G - T), C.Z + nS.Z * (G - T));
+                DbPt f3 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * (G - T), C.Y + vS.Y * SlabLegLength + nS.Y * (G - T), C.Z + vS.Z * SlabLegLength + nS.Z * (G - T));
+                DbPt f4 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * G, C.Y + vS.Y * SlabLegLength + nS.Y * G, C.Z + vS.Z * SlabLegLength + nS.Z * G);
 
-            DbPt shift = new DbPt(-dir.X * PlateWidth / 2, -dir.Y * PlateWidth / 2, -dir.Z * PlateWidth / 2);
-            List<DbPt> profile = new List<DbPt>();
-            foreach (var p in new[] { p0, p1, p2, p3, p4, p5 }) profile.Add(new DbPt(p.X + shift.X, p.Y + shift.Y, p.Z + shift.Z));
-            Solid plate = new Solid(profile, PlateWidth, dir);
-            _solid = plate; // (此处省略螺栓孔自身扣减，逻辑与GetCutSolids一致)
+                List<DbPt> fProf = new List<DbPt>();
+                // 核心修复：平垫板自身实体确保 CCW 绕序 (f1 -> f2 -> f3 -> f4)
+                foreach (var p in new[] { f1, f2, f3, f4 }) fProf.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
+                Solid padSolid = new Solid(fProf, PlateWidth, dir);
+
+                foreach (double x in xO)
+                {
+                    foreach (double y in sO)
+                    {
+                        DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y + nS.X * G, C.Y + dir.Y * x + vS.Y * y + nS.Y * G, C.Z + dir.Z * x + vS.Z * y + nS.Z * G);
+                        List<DbPt> hProf = new List<DbPt>();
+                        for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
+                        Solid hole = new Solid(hProf, 100.0, nS);
+                        try { Solid res = TDMath.GetSubSolid(padSolid, hole); if (res != null && !res.IsEmpty()) padSolid = res; } catch { }
+                    }
+                }
+                _solid = padSolid;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+                return;
+            }
+
+            DbPt p1 = new DbPt(C.X + nW.X * G + nS.X * G, C.Y + nW.Y * G + nS.Y * G, C.Z + nW.Z * G + nS.Z * G);
+            DbPt p2 = new DbPt(C.X + vW.X * WallLegLength + nW.X * G, C.Y + vW.Y * WallLegLength + nW.Y * G, C.Z + vW.Z * WallLegLength + nW.Z * G);
+            DbPt p3 = new DbPt(C.X + vW.X * WallLegLength + nW.X * (G - T), C.Y + vW.Y * WallLegLength + nW.Y * (G - T), C.Z + vW.Z * WallLegLength + nW.Z * (G - T));
+            DbPt p4 = new DbPt(C.X + nW.X * (G - T) + nS.X * (G - T), C.Y + nW.Y * (G - T) + nS.Y * (G - T), C.Z + nW.Z * (G - T) + nS.Z * (G - T));
+            DbPt p5 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * (G - T), C.Y + vS.Y * SlabLegLength + nS.Y * (G - T), C.Z + vS.Z * SlabLegLength + nS.Z * (G - T));
+            DbPt p6 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * G, C.Y + vS.Y * SlabLegLength + nS.Y * G, C.Z + vS.Z * SlabLegLength + nS.Z * G);
+
+            List<DbPt> prof = new List<DbPt>();
+            foreach (var p in new[] { p1, p6, p5, p4, p3, p2 }) prof.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
+            Solid plateSolid = new Solid(prof, PlateWidth, dir);
+
+            double[] lO = { EdgeDist, WallLegLength - EdgeDist };
+
+            foreach (double x in xO)
+            {
+                foreach (double y in lO)
+                {
+                    DbPt hc = new DbPt(C.X + dir.X * x + vW.X * y + nW.X * G, C.Y + dir.Y * x + vW.Y * y + nW.Y * G, C.Z + dir.Z * x + vW.Z * y + nW.Z * G);
+                    List<DbPt> hProf = new List<DbPt>();
+                    for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nW.X * 50 + dir.X * r * Math.Cos(a) + vW.X * r * Math.Sin(a), hc.Y - nW.Y * 50 + dir.Y * r * Math.Cos(a) + vW.Y * r * Math.Sin(a), hc.Z - nW.Z * 50 + dir.Z * r * Math.Cos(a) + vW.Z * r * Math.Sin(a))); }
+                    Solid hole = new Solid(hProf, 100.0, nW);
+                    try { Solid res = TDMath.GetSubSolid(plateSolid, hole); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
+                }
+                foreach (double y in sO)
+                {
+                    DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y + nS.X * G, C.Y + dir.Y * x + vS.Y * y + nS.Y * G, C.Z + dir.Z * x + vS.Z * y + nS.Z * G);
+                    List<DbPt> hProf = new List<DbPt>();
+                    for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
+                    Solid hole = new Solid(hProf, 100.0, nS);
+                    try { Solid res = TDMath.GetSubSolid(plateSolid, hole); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
+                }
+            }
+
+            _solid = plateSolid;
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
-        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(PlateWidth); bw.Write(WallLegLength); bw.Write(SlabLegLength); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(GrooveDepth); bw.Write(GrooveExt); bw.Write(BoltHoleDepth); }
-        public override void DataLoad(BinaryReader br) { int v = br.ReadInt32(); if (v >= 1) { PlateWidth = br.ReadDouble(); WallLegLength = br.ReadDouble(); SlabLegLength = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); GrooveDepth = br.ReadDouble(); GrooveExt = br.ReadDouble(); BoltHoleDepth = br.ReadDouble(); } _if3D = true; }
-        public override DbElement EleCopy(bool cUid = false) { var e = new EbVerticalLPlate(); PubCopy(e); e.PlateWidth = PlateWidth; e.WallLegLength = WallLegLength; e.SlabLegLength = SlabLegLength; e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.EdgeDist = EdgeDist; e.GrooveDepth = GrooveDepth; e.GrooveExt = GrooveExt; e.BoltHoleDepth = BoltHoleDepth; if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e; }
+        public override void DataSave(BinaryWriter bw)
+        {
+            bw.Write(Version);
+            bw.Write(PlateWidth); bw.Write(WallLegLength); bw.Write(SlabLegLength);
+            bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist);
+            bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltHoleDepth);
+            bw.Write(IsFlatPad);
+        }
+
+        public override void DataLoad(BinaryReader br)
+        {
+            int v = br.ReadInt32();
+            if (v >= 1)
+            {
+                PlateWidth = br.ReadDouble(); WallLegLength = br.ReadDouble(); SlabLegLength = br.ReadDouble();
+                PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble();
+                GrooveExt = br.ReadDouble(); GrooveDepth = br.ReadDouble(); BoltHoleDepth = br.ReadDouble();
+            }
+            if (v >= 7) { IsFlatPad = br.ReadBoolean(); }
+            _if3D = true;
+        }
+
+        public override DbElement EleCopy(bool cUid = false)
+        {
+            var e = new EbVerticalLPlate(); PubCopy(e);
+            e.PlateWidth = PlateWidth; e.WallLegLength = WallLegLength; e.SlabLegLength = SlabLegLength;
+            e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.EdgeDist = EdgeDist;
+            e.GrooveExt = GrooveExt; e.GrooveDepth = GrooveDepth; e.BoltHoleDepth = BoltHoleDepth;
+            e.IsFlatPad = IsFlatPad;
+            if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e;
+        }
     }
 }

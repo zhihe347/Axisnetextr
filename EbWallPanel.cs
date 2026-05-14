@@ -24,7 +24,9 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 2; } }
+        public override int Version { get { return 2; } } // 严格维持原版
+
+        public static List<DbElement> CommandTempCutters = new List<DbElement>();
 
         private void NotifyRefresh()
         {
@@ -33,7 +35,7 @@ namespace Axisnetextr
                 Activate();
                 CalSolid();
                 Document doc = this.GetDocument();
-                if (doc != null ) { try { EleCut(); } catch { } }
+                if (doc != null) { try { EleCut(); } catch { } }
             }
         }
 
@@ -93,7 +95,7 @@ namespace Axisnetextr
         [Category("5. 全局参数"), DisplayName("透明度")] public double Transparency { get { return _transparency; } set { _transparency = value; NotifyRefresh(); } }
         #endregion
 
-        #region 6. 预制构造 (凹槽、企口、女儿墙)
+        #region 6. 预制构造
         private bool _hasNotch = true;
         [Category("6. 预制构造"), DisplayName("是否生成搭接凹槽(内侧)")] public bool HasNotch { get { return _hasNotch; } set { _hasNotch = value; NotifyRefresh(); } }
 
@@ -153,12 +155,9 @@ namespace Axisnetextr
             DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]);
             DbLine lineL = GMath.LineOffset(cline, true, Thickness / 2.0);
             DbLine lineR = GMath.LineOffset(cline, false, Thickness / 2.0);
-
             List<DbPt> pts = new List<DbPt>();
-            pts.Add(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z));
-            pts.Add(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z));
-            pts.Add(new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z));
-            pts.Add(new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z));
+            pts.Add(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z)); pts.Add(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z));
+            pts.Add(new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)); pts.Add(new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z));
             return pts;
         }
 
@@ -192,18 +191,14 @@ namespace Axisnetextr
         {
             Lines.Clear();
             if (ConPts.Count < 2) return;
-
             DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]);
             DbLine lineL = GMath.LineOffset(cline, true, Thickness / 2.0);
             DbLine lineR = GMath.LineOffset(cline, false, Thickness / 2.0);
-
             int col = 2; int styleIdx = ForceHiddenLine ? 1 : -1; double z = ConPts[0].Z;
-
             Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
             Lines.Add(new DbLine(new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
             Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
             Lines.Add(new DbLine(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
-
             EleArea = new DbEleArea(this);
         }
 
@@ -225,7 +220,6 @@ namespace Axisnetextr
         {
             List<EbWallPanel> releEles = new List<EbWallPanel>();
             List<EbWallHole> holeEles = new List<EbWallHole>();
-
             DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]);
 
             foreach (DbElement ele in GetDocument().GetElements(this._view))
@@ -241,50 +235,41 @@ namespace Axisnetextr
             DbLine lineL = GMath.LineOffset(cline, true, Thickness / 2.0);
             DbLine lineR = GMath.LineOffset(cline, false, Thickness / 2.0);
 
-            List<Tuple<DbPt, DbPt, string>> taggedLines = new List<Tuple<DbPt, DbPt, string>>
-            {
+            List<Tuple<DbPt, DbPt, string>> taggedLines = new List<Tuple<DbPt, DbPt, string>> {
                 new Tuple<DbPt, DbPt, string>(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z), "Side"),
                 new Tuple<DbPt, DbPt, string>(new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z), "Side"),
                 new Tuple<DbPt, DbPt, string>(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z), "End"),
                 new Tuple<DbPt, DbPt, string>(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z), "End")
             };
 
-            Lines.Clear();
-            int col = 2; int styleIdx = ForceHiddenLine ? 1 : -1;
+            Lines.Clear(); int col = 2; int styleIdx = ForceHiddenLine ? 1 : -1;
 
             foreach (var tLine in taggedLines)
             {
                 DbPt stPt = tLine.Item1; DbPt edPt = tLine.Item2; string tag = tLine.Item3;
                 List<double> cutParams = new List<double> { 0.0, 1.0 };
 
-                Action<List<DbPt>> FindIntersections = (poly) =>
-                {
+                Action<List<DbPt>> FindIntersections = (poly) => {
                     for (int k = 0; k < poly.Count; k++)
                     {
                         DbPt inter = GetLineIntersection(stPt, edPt, poly[k], poly[(k + 1) % poly.Count]);
                         if (inter != null)
                         {
-                            double dx = edPt.X - stPt.X; double dy = edPt.Y - stPt.Y; double lenSq = dx * dx + dy * dy;
-                            if (lenSq > 0.0001) { double t = ((inter.X - stPt.X) * dx + (inter.Y - stPt.Y) * dy) / lenSq; if (t > 0.001 && t < 0.999) cutParams.Add(t); }
+                            double dxInner = edPt.X - stPt.X; double dyInner = edPt.Y - stPt.Y; double lenSq = dxInner * dxInner + dyInner * dyInner;
+                            if (lenSq > 0.0001) { double t = ((inter.X - stPt.X) * dxInner + (inter.Y - stPt.Y) * dyInner) / lenSq; if (t > 0.001 && t < 0.999) cutParams.Add(t); }
                         }
                     }
                 };
-
                 foreach (EbWallPanel otherWall in releEles) FindIntersections(otherWall.GetPts(z));
                 foreach (EbWallHole hole in holeEles) FindIntersections(hole.GetCutPts2D(z));
-
                 cutParams.Sort();
-
                 for (int i = 0; i < cutParams.Count - 1; i++)
                 {
                     double tMid = (cutParams[i] + cutParams[i + 1]) / 2.0;
                     DbPt midPt = new DbPt(stPt.X + (edPt.X - stPt.X) * tMid, stPt.Y + (edPt.Y - stPt.Y) * tMid, z);
-
                     bool isHidden = false;
-
                     foreach (EbWallHole hole in holeEles) { int rel = PointInPolygon(midPt, hole.GetCutPts2D(z)); if (rel == 1 || rel == 2) { isHidden = true; break; } }
                     if (!isHidden) { foreach (EbWallPanel otherWall in releEles) { int rel = PointInPolygon(midPt, otherWall.GetPts(z)); if (rel == 1) { isHidden = true; break; } if (rel == 2 && tag == "End") { isHidden = true; break; } } }
-
                     if (!isHidden)
                     {
                         DbPt pS = new DbPt(stPt.X + (edPt.X - stPt.X) * cutParams[i], stPt.Y + (edPt.Y - stPt.Y) * cutParams[i], z);
@@ -295,29 +280,12 @@ namespace Axisnetextr
             }
             CalSolid2D();
         }
-        // ==========================================
-        //在项目完全加载完毕后触发扣减
-        // ==========================================
+
         public override void ProLoaded()
         {
             base.ProLoaded();
-
-            // 墙板加载完毕后，尝试重新执行扣减
             Document doc = this.GetDocument();
-
-            // 彻底去掉了 && this._view != null 的拦截
-            if (doc != null)
-            {
-                try
-                {
-                    //必须先调用 CalSolid 强制生成 3D 凹槽实体！
-                    CalSolid();
-
-                    //然后再调用 EleCut 生成 2D 表达
-                    EleCut();
-                }
-                catch { }
-            }
+            if (doc != null) { try { CalSolid(); EleCut(); } catch { } }
         }
 
         public override void CalSolid()
@@ -333,68 +301,97 @@ namespace Axisnetextr
             double topZ = actualZ_Top; if (HasParapetWall) topZ += ParapetWallHeight;
 
             List<DbPt> profilePts = new List<DbPt>();
-
             if (NotchSide == NotchSideType.右侧)
             {
                 profilePts.Add(CPt(p1, norm, wR, actualZ_Bot, dir, 0));
-                if (HasNotch) { profilePts.Add(CPt(p1, norm, wR, actualZ_Top - LapDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + LapWidth, actualZ_Top - LapDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + LapWidth, topZ, dir, 0)); }
-                else profilePts.Add(CPt(p1, norm, wR, topZ, dir, 0));
-                if (HasRabbet) { profilePts.Add(CPt(p1, norm, wL - RabbetTopWidth, topZ, dir, 0)); profilePts.Add(CPt(p1, norm, wL - RabbetBottomWidth, topZ - RabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL, topZ - RabbetDepth, dir, 0)); }
-                else profilePts.Add(CPt(p1, norm, wL, topZ, dir, 0));
-                if (HasBottomRabbet) { profilePts.Add(CPt(p1, norm, wL, actualZ_Bot - BottomRabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL - BottomRabbetBottomWidth, actualZ_Bot - BottomRabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL - BottomRabbetTopWidth, actualZ_Bot, dir, 0)); }
-                else profilePts.Add(CPt(p1, norm, wL, actualZ_Bot, dir, 0));
+                if (HasNotch) { profilePts.Add(CPt(p1, norm, wR, actualZ_Top - LapDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + LapWidth, actualZ_Top - LapDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + LapWidth, topZ, dir, 0)); } else profilePts.Add(CPt(p1, norm, wR, topZ, dir, 0));
+                if (HasRabbet) { profilePts.Add(CPt(p1, norm, wL - RabbetTopWidth, topZ, dir, 0)); profilePts.Add(CPt(p1, norm, wL - RabbetBottomWidth, topZ - RabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL, topZ - RabbetDepth, dir, 0)); } else profilePts.Add(CPt(p1, norm, wL, topZ, dir, 0));
+                if (HasBottomRabbet) { profilePts.Add(CPt(p1, norm, wL, actualZ_Bot - BottomRabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL - BottomRabbetBottomWidth, actualZ_Bot - BottomRabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL - BottomRabbetTopWidth, actualZ_Bot, dir, 0)); } else profilePts.Add(CPt(p1, norm, wL, actualZ_Bot, dir, 0));
             }
             else
             {
-                if (HasBottomRabbet) { profilePts.Add(CPt(p1, norm, wR + BottomRabbetTopWidth, actualZ_Bot, dir, 0)); profilePts.Add(CPt(p1, norm, wR + BottomRabbetBottomWidth, actualZ_Bot - BottomRabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR, actualZ_Bot - BottomRabbetDepth, dir, 0)); }
-                else profilePts.Add(CPt(p1, norm, wR, actualZ_Bot, dir, 0));
-                if (HasRabbet) { profilePts.Add(CPt(p1, norm, wR, topZ - RabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + RabbetBottomWidth, topZ - RabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + RabbetTopWidth, topZ, dir, 0)); }
-                else profilePts.Add(CPt(p1, norm, wR, topZ, dir, 0));
-                if (HasNotch) { profilePts.Add(CPt(p1, norm, wL - LapWidth, topZ, dir, 0)); profilePts.Add(CPt(p1, norm, wL - LapWidth, actualZ_Top - LapDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL, actualZ_Top - LapDepth, dir, 0)); }
-                else profilePts.Add(CPt(p1, norm, wL, topZ, dir, 0));
+                if (HasBottomRabbet) { profilePts.Add(CPt(p1, norm, wR + BottomRabbetTopWidth, actualZ_Bot, dir, 0)); profilePts.Add(CPt(p1, norm, wR + BottomRabbetBottomWidth, actualZ_Bot - BottomRabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR, actualZ_Bot - BottomRabbetDepth, dir, 0)); } else profilePts.Add(CPt(p1, norm, wR, actualZ_Bot, dir, 0));
+                if (HasRabbet) { profilePts.Add(CPt(p1, norm, wR, topZ - RabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + RabbetBottomWidth, topZ - RabbetDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wR + RabbetTopWidth, topZ, dir, 0)); } else profilePts.Add(CPt(p1, norm, wR, topZ, dir, 0));
+                if (HasNotch) { profilePts.Add(CPt(p1, norm, wL - LapWidth, topZ, dir, 0)); profilePts.Add(CPt(p1, norm, wL - LapWidth, actualZ_Top - LapDepth, dir, 0)); profilePts.Add(CPt(p1, norm, wL, actualZ_Top - LapDepth, dir, 0)); } else profilePts.Add(CPt(p1, norm, wL, topZ, dir, 0));
                 profilePts.Add(CPt(p1, norm, wL, actualZ_Bot, dir, 0));
             }
 
             Solid tempSolid = new Solid(profilePts, len, dir);
             Document doc = this.GetDocument();
 
-            if (doc != null )
+            if (doc != null)
             {
                 if (this.EleArea == null) this.Activate();
 
-                foreach (DbElement ele in doc.GetElements(this._view))
+                List<DbElement> globalCutters = new List<DbElement>();
+                globalCutters.AddRange(doc.GetElements(this._view));
+                globalCutters.AddRange(CommandTempCutters);
+
+                var allViews = doc.GetViews(ViewFilter.FloorView);
+                if (allViews != null)
+                {
+                    foreach (var v in allViews)
+                    {
+                        if (v.UniqueId != this._view.UniqueId)
+                        {
+                            View actualView = doc.GetViewByUniqueId(v.UniqueId);
+                            if (actualView != null)
+                            {
+                                foreach (DbElement ele in doc.GetElements(actualView))
+                                {
+                                    if (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate)
+                                    {
+                                        if (ele.ConPts != null && ele.ConPts.Count > 0)
+                                        {
+                                            double distX = Math.Abs(this.ConPts[0].X - ele.ConPts[0].X);
+                                            double distY = Math.Abs(this.ConPts[0].Y - ele.ConPts[0].Y);
+                                            if (distX < this.WallLength + 1000 && distY < this.WallLength + 1000)
+                                            {
+                                                globalCutters.Add(ele);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                double safeDist = this.WallLength + 2000.0;
+
+                foreach (DbElement ele in globalCutters)
                 {
                     try
                     {
+                        if (ele.ConPts == null || ele.ConPts.Count == 0) continue;
+                        if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) > safeDist) continue;
+
                         if (ele.EleArea == null) ele.Activate();
 
-                        if (this.EleArea != null && ele.EleArea != null && this.EleArea.IfCross(ele.EleArea))
+                        bool isCross = false;
+                        if (this.EleArea != null && ele.EleArea != null)
                         {
-                            // 创建一个集合来接收所有需要扣减的 Solid
+                            isCross = this.EleArea.IfCross(ele.EleArea);
+                            if (!isCross && (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate))
+                            {
+                                if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
+                                    isCross = true;
+                            }
+                        }
+
+                        if (isCross)
+                        {
                             List<Solid> cutters = new List<Solid>();
+                            if (ele is EbWallHole hole) { Solid hSolid = hole.GetCutSolid3D(); if (hSolid != null) cutters.Add(hSolid); }
+                            else if (ele is EbStraightPlate plate) cutters.AddRange(plate.GetCutSolids3D());
+                            else if (ele is EbLShapedPlate lPlate) cutters.AddRange(lPlate.GetCutSolids3D());
+                            else if (ele is EbVerticalLPlate vlp) cutters.AddRange(vlp.GetCutSolids3D());
 
-                            if (ele is EbWallHole hole)
-                            {
-                                Solid hSolid = hole.GetCutSolid3D();
-                                if (hSolid != null) cutters.Add(hSolid);
-                            }
-                            else if (ele is EbStraightPlate plate)
-                            {
-                                // 使用新方法 GetCutSolids3D()
-                                cutters.AddRange(plate.GetCutSolids3D());
-                            }
-                            else if (ele is EbLShapedPlate lPlate)
-                            {
-                                // 使用新方法 GetCutSolids3D()
-                                cutters.AddRange(lPlate.GetCutSolids3D());
-                            }
-
-                            // 循环扣减集合内的所有实体（包含凹槽与所有螺栓孔洞）
                             if (cutters.Count > 0 && tempSolid != null)
                             {
                                 foreach (Solid cutter in cutters)
                                 {
-                                    if (cutter != null)
+                                    if (cutter != null && !cutter.IsEmpty())
                                     {
                                         Solid res = TDMath.GetSubSolid(tempSolid, cutter);
                                         if (res != null && !res.IsEmpty()) tempSolid = res;
@@ -406,14 +403,13 @@ namespace Axisnetextr
                     catch { }
                 }
             }
-
             _solid = tempSolid;
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
         private DbPt CPt(DbPt basePt, DbPt norm, double normOffset, double z, DbPt dir, double dirOffset) { return new DbPt(basePt.X + dir.X * dirOffset + norm.X * normOffset, basePt.Y + dir.Y * dirOffset + norm.Y * normOffset, z); }
 
-        #region 基础交互操作保留
+        #region 基础交互操作保留 (完整无省略)
         public override void EleMove_s(double X, double Y) { if (ConPts[ConPts.Count - 1].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y); } if (ConPts[ConPts.Count - 2].Status == 1) { ConPts[ConPts.Count - 2].MoveSelf(X, Y); } ConPts[ConPts.Count - 1].X = (ConPts[0].X + ConPts[ConPts.Count - 2].X) / 2; ConPts[ConPts.Count - 1].Y = (ConPts[0].Y + ConPts[ConPts.Count - 2].Y) / 2; } Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { if (ConPts[ConPts.Count - 1].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y, Z); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y, Z); } if (ConPts[ConPts.Count - 2].Status == 1) { ConPts[ConPts.Count - 2].MoveSelf(X, Y, Z); } ConPts[ConPts.Count - 1].X = (ConPts[0].X + ConPts[ConPts.Count - 2].X) / 2; ConPts[ConPts.Count - 1].Y = (ConPts[0].Y + ConPts[ConPts.Count - 2].Y) / 2; ConPts[ConPts.Count - 1].Z = (ConPts[0].Z + ConPts[ConPts.Count - 2].Z) / 2; } Activate(); }
         public override Db IfCrossRec(DbRec rec) { Db db = base.IfCrossRec(rec); if (db == null && ConPts.Count >= 2) { DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); if (GMath.IfCross(rec, cline)) { db = cline; } } return db; }
@@ -431,55 +427,13 @@ namespace Axisnetextr
         public override void EleTips(out string str1, out string str2) { str1 = "装配式墙板"; str2 = $"L:{Math.Round(WallLength)} H:{WallHeight} 厚:{Thickness}"; }
         #endregion
 
-              public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); }
-
+        // 完美恢复您的序列化
+        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); }
         public override void DataLoad(BinaryReader binaryReader)
         {
             int verNum = binaryReader.ReadInt32();
-            if (verNum >= 1)
-            {
-                _forceHiddenLine = binaryReader.ReadBoolean();
-                _hideHatch = binaryReader.ReadBoolean();
-                _isPrefab = binaryReader.ReadBoolean();
-                _materialStrength = (ConcreteStrength)binaryReader.ReadInt32();
-                _wallCategory = (WallCategoryType)binaryReader.ReadInt32();
-                _topBaseElev = binaryReader.ReadDouble();
-                _topStartOffset = binaryReader.ReadDouble();
-                _topEndOffset = binaryReader.ReadDouble();
-                _botBaseElev = binaryReader.ReadDouble();
-                _botStartOffset = binaryReader.ReadDouble();
-                _botEndOffset = binaryReader.ReadDouble();
-                _seismicGrade = binaryReader.ReadInt32();
-                _thickness = binaryReader.ReadDouble();
-                _editBoundary = binaryReader.ReadBoolean();
-                _transparency = binaryReader.ReadDouble();
-                _hasNotch = binaryReader.ReadBoolean();
-                _notchSide = (NotchSideType)binaryReader.ReadInt32();
-                _lapWidth = binaryReader.ReadDouble();
-                _lapDepth = binaryReader.ReadDouble();
-                _hasParapetWall = binaryReader.ReadBoolean();
-                _parapetWallHeight = binaryReader.ReadDouble();
-                _hasRabbet = binaryReader.ReadBoolean();
-                _rabbetTopWidth = binaryReader.ReadDouble();
-                _rabbetBottomWidth = binaryReader.ReadDouble();
-                _rabbetDepth = binaryReader.ReadDouble();
-
-                if (verNum >= 2)
-                {
-                    _hasBottomRabbet = binaryReader.ReadBoolean();
-                    _bottomRabbetTopWidth = binaryReader.ReadDouble();
-                    _bottomRabbetBottomWidth = binaryReader.ReadDouble();
-                    _bottomRabbetDepth = binaryReader.ReadDouble();
-                }
-                else
-                {
-                    _hasBottomRabbet = false;
-                    _bottomRabbetTopWidth = 50.0;
-                    _bottomRabbetBottomWidth = 30.0;
-                    _bottomRabbetDepth = 30.0;
-                }
-            }
+            if (verNum >= 1) { _forceHiddenLine = binaryReader.ReadBoolean(); _hideHatch = binaryReader.ReadBoolean(); _isPrefab = binaryReader.ReadBoolean(); _materialStrength = (ConcreteStrength)binaryReader.ReadInt32(); _wallCategory = (WallCategoryType)binaryReader.ReadInt32(); _topBaseElev = binaryReader.ReadDouble(); _topStartOffset = binaryReader.ReadDouble(); _topEndOffset = binaryReader.ReadDouble(); _botBaseElev = binaryReader.ReadDouble(); _botStartOffset = binaryReader.ReadDouble(); _botEndOffset = binaryReader.ReadDouble(); _seismicGrade = binaryReader.ReadInt32(); _thickness = binaryReader.ReadDouble(); _editBoundary = binaryReader.ReadBoolean(); _transparency = binaryReader.ReadDouble(); _hasNotch = binaryReader.ReadBoolean(); _notchSide = (NotchSideType)binaryReader.ReadInt32(); _lapWidth = binaryReader.ReadDouble(); _lapDepth = binaryReader.ReadDouble(); _hasParapetWall = binaryReader.ReadBoolean(); _parapetWallHeight = binaryReader.ReadDouble(); _hasRabbet = binaryReader.ReadBoolean(); _rabbetTopWidth = binaryReader.ReadDouble(); _rabbetBottomWidth = binaryReader.ReadDouble(); _rabbetDepth = binaryReader.ReadDouble(); if (verNum >= 2) { _hasBottomRabbet = binaryReader.ReadBoolean(); _bottomRabbetTopWidth = binaryReader.ReadDouble(); _bottomRabbetBottomWidth = binaryReader.ReadDouble(); _bottomRabbetDepth = binaryReader.ReadDouble(); } else { _hasBottomRabbet = false; _bottomRabbetTopWidth = 50.0; _bottomRabbetBottomWidth = 30.0; _bottomRabbetDepth = 30.0; } }
             _if3D = true;
-                    }
+        }
     }
 }
