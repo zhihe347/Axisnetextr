@@ -36,6 +36,7 @@ namespace Axisnetextr
 
                 Dictionary<string, EbSlab> globalSlabs = new Dictionary<string, EbSlab>();
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
+                List<EbWallHole> globalHoles = new List<EbWallHole>();
                 Dictionary<string, View> slabViews = new Dictionary<string, View>();
 
                 Action<View> ExtractData = (v) => {
@@ -45,7 +46,8 @@ namespace Axisnetextr
                         foreach (DbElement ele in doc.GetElements(v))
                         {
                             if (ele is EbSlab slab && slab.ConPts.Count >= 4) { globalSlabs[slab.UniqueId] = slab; slabViews[slab.UniqueId] = v; }
-                            if (ele is EbWallPanel wall) { globalWalls[wall.UniqueId] = wall; }
+                            if (ele is EbWallPanel wall && wall.ConPts.Count >= 2) { globalWalls[wall.UniqueId] = wall; }
+                            if (ele is EbWallHole hole && hole.ConPts.Count >= 2) { globalHoles.Add(hole); }
                         }
                     }
                     catch { }
@@ -192,36 +194,57 @@ namespace Axisnetextr
                                                                 seamStart.Y + dir1.Y * dist + halfGapVec.Y,
                                                                 s1.Elevation);
                                     DbPt ptDir = new DbPt(insertPtTop.X + dir1.X, insertPtTop.Y + dir1.Y, s1.Elevation);
-                                    DbPt normTop = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation + 100);
 
-                                    EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop)
-                                    {
-                                        BaseWidth = baseWidth,
-                                        BaseHeight = baseHeight,
-                                        EdgeDist = edgeDist,
-                                        BoltDiameter = boltDia,
-                                        PlateThickness = plateThick,
-                                        BoltNumPerSide = boltNum,
-                                        CenterGap = actualGap,
-                                        GrooveExt = grooveExt,
-                                        GrooveDepth = grooveDepth
-                                    };
+                                    // --- 探测环境：判断该点位上下墙体和门洞情况 ---
+                                    bool hasLowerWall = false;
+                                    bool hasUpperWall = false;
+                                    bool isDoorHole = false;
+                                    double wallThick = 0;
 
-                                    bool hasWallBelow = false;
                                     foreach (EbWallPanel wall in allWalls)
                                     {
-                                        if (IsPointInWallArea(insertPtTop, wall) && Math.Abs(wall.TopBaseElev - s1.Elevation) < 300.0)
+                                        if (IsPointInWallArea(insertPtTop, wall))
                                         {
-                                            topPlate.CenterGap = wall.Thickness;
-                                            hasWallBelow = true;
-                                            break;
+                                            if (Math.Abs(wall.TopBaseElev - s1.Elevation) < 300.0) { hasLowerWall = true; wallThick = wall.Thickness; }
+                                            if (Math.Abs(wall.BotBaseElev - s1.Elevation) < 300.0)
+                                            {
+                                                hasUpperWall = true;
+                                                foreach (EbWallHole hole in globalHoles)
+                                                    if (GMath.Distance2D(hole.ConPts[0], wall.ConPts[0]) < wall.WallLength + 100 && IsPointInHoleProjection(insertPtTop, hole, wall))
+                                                        if (hole.IsDoor && Math.Abs(hole.ConPts[0].Z - s1.Elevation) <= 300.0) isDoorHole = true;
+                                            }
                                         }
                                     }
 
-                                    platesToAddByView[targetView].Add(topPlate);
-                                    totalPlates++;
+                                    // --- 四种决策逻辑 ---
+                                    bool addTop = false;
+                                    bool addBot = false;
 
-                                    if (!hasWallBelow)
+                                    if (!hasLowerWall) { addTop = true; addBot = true; } // 情况4：纯悬空，上下都布
+                                    else if (hasUpperWall && !isDoorHole) { addTop = false; addBot = false; } // 情况1：上方实墙 → 跳过，交给第10步
+                                    else if ((hasUpperWall && isDoorHole) || !hasUpperWall) { addTop = true; addBot = false; } // 情况2&3：门洞或顶层 → 只布上层
+
+                                    // --- 执行布置 ---
+                                    if (addTop)
+                                    {
+                                        DbPt normTop = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation + 100);
+                                        EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop)
+                                        {
+                                            BaseWidth = baseWidth,
+                                            BaseHeight = baseHeight,
+                                            EdgeDist = edgeDist,
+                                            BoltDiameter = boltDia,
+                                            PlateThickness = plateThick,
+                                            BoltNumPerSide = boltNum,
+                                            CenterGap = hasLowerWall ? wallThick : actualGap,
+                                            GrooveExt = grooveExt,
+                                            GrooveDepth = grooveDepth
+                                        };
+                                        platesToAddByView[targetView].Add(topPlate);
+                                        totalPlates++;
+                                    }
+
+                                    if (addBot)
                                     {
                                         DbPt insertPtBot = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation - s1.Thickness);
                                         DbPt normBot = new DbPt(insertPtBot.X, insertPtBot.Y, s1.Elevation - s1.Thickness - 100);
@@ -230,11 +253,11 @@ namespace Axisnetextr
                                         {
                                             BaseWidth = baseWidth,
                                             BaseHeight = baseHeight,
-                                            EdgeDist = edgeDist, // 70mm合规值会无缝传递给底层
+                                            EdgeDist = edgeDist,
                                             BoltDiameter = boltDia,
                                             PlateThickness = plateThick,
                                             BoltNumPerSide = boltNum,
-                                            CenterGap = topPlate.CenterGap,
+                                            CenterGap = actualGap,
                                             GrooveExt = grooveExt,
                                             GrooveDepth = grooveDepth
                                         };
@@ -279,6 +302,26 @@ namespace Axisnetextr
                 double proj = (pt.X - wSt.X) * dir.X + (pt.Y - wSt.Y) * dir.Y;
                 double dist = Math.Abs((pt.X - wSt.X) * cross.X + (pt.Y - wSt.Y) * cross.Y);
                 return (proj >= -50 && proj <= length + 50) && (dist <= wall.Thickness / 2.0 + 20.0);
+            }
+
+            private bool IsPointInHoleProjection(DbPt pt, EbWallHole hole, EbWallPanel wall)
+            {
+                if (hole.ConPts.Count < 2 || wall.ConPts.Count < 2) return false;
+                DbPt w1 = wall.ConPts[0];
+                DbPt w2 = wall.ConPts[1];
+                double wdx = w2.X - w1.X;
+                double wdy = w2.Y - w1.Y;
+                double wlen = Math.Sqrt(wdx * wdx + wdy * wdy);
+                if (wlen < 0.001) return false;
+                DbPt wallDir = new DbPt(wdx / wlen, wdy / wlen, 0);
+
+                double hProj0 = (hole.ConPts[0].X - w1.X) * wallDir.X + (hole.ConPts[0].Y - w1.Y) * wallDir.Y;
+                double hProj1 = (hole.ConPts[1].X - w1.X) * wallDir.X + (hole.ConPts[1].Y - w1.Y) * wallDir.Y;
+                double ptProj = (pt.X - w1.X) * wallDir.X + (pt.Y - w1.Y) * wallDir.Y;
+
+                double hMin = Math.Min(hProj0, hProj1) - 50.0;
+                double hMax = Math.Max(hProj0, hProj1) + 50.0;
+                return ptProj >= hMin && ptProj <= hMax;
             }
         }
     }

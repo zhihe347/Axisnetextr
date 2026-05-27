@@ -131,15 +131,16 @@ namespace Axisnetextr
                 foreach (DbElement txtEle in texts)
                 {
                     string markStr = txtEle.Texts[0].TextStr.ToUpper().Replace(" ", "").Replace("-", "");
-                    var match = System.Text.RegularExpressions.Regex.Match(markStr, @"(\d{4})");
+                    var match = System.Text.RegularExpressions.Regex.Match(markStr, @"([A-Z]+)(\d{4})");
 
                     if (!match.Success)
                     {
                         continue;
                     }
-
+                    string sizeStr = match.Groups[2].Value;
                     double width = double.Parse(match.Value.Substring(0, 2)) * 100.0;
                     double height = double.Parse(match.Value.Substring(2, 2)) * 100.0;
+
 
                     //注入当前楼层的绝对高程 floorBotElev
                     DbPt txtPt = new DbPt((txtEle.EleArea.MinX + txtEle.EleArea.MaxX) / 2.0 + shiftX,
