@@ -102,28 +102,47 @@ namespace Axisnetextr
             DbPt nW = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
             DbPt vS = new DbPt(-nW.X, -nW.Y, -nW.Z);
 
-            double outS = GrooveExt;
-            double grooveHalfW = (PlateWidth + outS * 2) / 2.0;
-            double grooveLen = SlabLegLength + outS;
+            // --- 钢板本体轮廓（仅楼板肢，对标EbSlabPlate ColorIndex=4）---
+            double halfW = PlateWidth / 2.0;
+            DbPt b1 = new DbPt(C.X + dir.X * halfW, C.Y + dir.Y * halfW, C.Z);
+            DbPt b2 = new DbPt(C.X - dir.X * halfW, C.Y - dir.Y * halfW, C.Z);
+            DbPt b3 = new DbPt(b2.X + vS.X * SlabLegLength, b2.Y + vS.Y * SlabLegLength, C.Z);
+            DbPt b4 = new DbPt(b1.X + vS.X * SlabLegLength, b1.Y + vS.Y * SlabLegLength, C.Z);
 
-            DbPt p1 = new DbPt(C.X + dir.X * grooveHalfW, C.Y + dir.Y * grooveHalfW, C.Z);
-            DbPt p2 = new DbPt(C.X - dir.X * grooveHalfW, C.Y - dir.Y * grooveHalfW, C.Z);
-            DbPt p3 = new DbPt(p2.X + vS.X * grooveLen, p2.Y + vS.Y * grooveLen, C.Z);
-            DbPt p4 = new DbPt(p1.X + vS.X * grooveLen, p1.Y + vS.Y * grooveLen, C.Z);
+            Lines.Add(new DbLine(b1, b2) { ColorIndex = 4 });
+            Lines.Add(new DbLine(b2, b3) { ColorIndex = 4 });
+            Lines.Add(new DbLine(b3, b4) { ColorIndex = 4 });
+            Lines.Add(new DbLine(b4, b1) { ColorIndex = 4 });
 
-            Lines.Add(new DbLine(p1, p2) { ColorIndex = 4, StyleIndex = 1 });
-            Lines.Add(new DbLine(p2, p3) { ColorIndex = 4, StyleIndex = 1 });
-            Lines.Add(new DbLine(p3, p4) { ColorIndex = 4, StyleIndex = 1 });
-            Lines.Add(new DbLine(p4, p1) { ColorIndex = 4, StyleIndex = 1 });
+            // --- 凹槽轮廓（对标EbSlabPlate ColorIndex=3）---
+            double gHalfW = halfW + GrooveExt;
+            double gLen = SlabLegLength + GrooveExt;
+            DbPt g1 = new DbPt(C.X + dir.X * gHalfW, C.Y + dir.Y * gHalfW, C.Z);
+            DbPt g2 = new DbPt(C.X - dir.X * gHalfW, C.Y - dir.Y * gHalfW, C.Z);
+            DbPt g3 = new DbPt(g2.X + vS.X * gLen, g2.Y + vS.Y * gLen, C.Z);
+            DbPt g4 = new DbPt(g1.X + vS.X * gLen, g1.Y + vS.Y * gLen, C.Z);
 
+            Lines.Add(new DbLine(g1, g2) { ColorIndex = 3 });
+            Lines.Add(new DbLine(g2, g3) { ColorIndex = 3 });
+            Lines.Add(new DbLine(g3, g4) { ColorIndex = 3 });
+            Lines.Add(new DbLine(g4, g1) { ColorIndex = 3 });
+
+            // --- 螺栓孔 + 十字线（对标EbSlabPlate ColorIndex=1）---
+            double bRad = BoltDiameter / 2.0;
+            double crossLen = bRad + 2.0;
             double[] xOffs = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
             double[] yOffs = { EdgeDist, SlabLegLength - EdgeDist };
+
             foreach (double x in xOffs)
             {
                 foreach (double y in yOffs)
                 {
                     DbPt bc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z);
-                    Circles.Add(new DbCircle(bc, BoltDiameter / 2.0) { ColorIndex = 1 });
+                    Circles.Add(new DbCircle(bc, bRad) { ColorIndex = 1 });
+                    Lines.Add(new DbLine(new DbPt(bc.X - dir.X * crossLen, bc.Y - dir.Y * crossLen, C.Z),
+                                         new DbPt(bc.X + dir.X * crossLen, bc.Y + dir.Y * crossLen, C.Z)) { ColorIndex = 1 });
+                    Lines.Add(new DbLine(new DbPt(bc.X - vS.X * crossLen, bc.Y - vS.Y * crossLen, C.Z),
+                                         new DbPt(bc.X + vS.X * crossLen, bc.Y + vS.Y * crossLen, C.Z)) { ColorIndex = 1 });
                 }
             }
             EleArea = new DbEleArea(this);

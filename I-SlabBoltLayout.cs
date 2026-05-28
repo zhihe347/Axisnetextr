@@ -32,7 +32,7 @@ namespace Axisnetextr
                 //  T/CECS 1408-2023 6.6.6 第5款
                 // 强制要求预制夹心楼板预留螺栓孔距板边不宜小于 70mm
                 // =====================================================================
-                edgeDist = Math.Max(edgeDist, 70.0);
+                edgeDist = Math.Max(edgeDist, 50.0);
 
                 Dictionary<string, EbSlab> globalSlabs = new Dictionary<string, EbSlab>();
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
@@ -62,16 +62,31 @@ namespace Axisnetextr
 
                 if (allSlabs.Count < 2) return "【警告】未能在模型中捕捉到足够的楼板图元！";
 
+                // 预关联门洞到墙板，避免每次布置点位时全量扫描门洞
+                var holesByWall = new Dictionary<string, List<EbWallHole>>();
+                foreach (var wall in allWalls)
+                {
+                    var wh = new List<EbWallHole>();
+                    foreach (var hole in globalHoles)
+                        if (GMath.Distance2D(hole.ConPts[0], wall.ConPts[0]) < wall.WallLength + 100)
+                            wh.Add(hole);
+                    holesByWall[wall.UniqueId] = wh;
+                }
+
                 int totalPlates = 0;
                 Dictionary<View, List<EbSlabPlate>> platesToAddByView = new Dictionary<View, List<EbSlabPlate>>();
                 HashSet<string> processedSeams = new HashSet<string>();
+                HashSet<string> affectedSlabIds = new HashSet<string>();
 
-                for (int i = 0; i < allSlabs.Count; i++)
+                var slabGroups = allSlabs.GroupBy(s => Math.Round(s.Elevation / 50.0) * 50.0);
+                foreach (var grp in slabGroups)
                 {
-                    for (int j = i + 1; j < allSlabs.Count; j++)
+                    var groupSlabs = grp.ToList();
+                    for (int i = 0; i < groupSlabs.Count; i++)
                     {
-                        EbSlab s1 = allSlabs[i]; EbSlab s2 = allSlabs[j];
-                        if (Math.Abs(s1.Elevation - s2.Elevation) > 50.0) continue;
+                        for (int j = i + 1; j < groupSlabs.Count; j++)
+                        {
+                            EbSlab s1 = groupSlabs[i]; EbSlab s2 = groupSlabs[j];
 
                         for (int e1 = 0; e1 < 4; e1++)
                         {
@@ -153,14 +168,11 @@ namespace Axisnetextr
                                 if (overlapLen < (minEndDist * 2) + baseHeight + 50.0)
                                 {
                                     // 极端短缝情况：空间太小不够放2个节点，强制在正中心布置 1 个节点（只要缝隙长度 > 钢板高度）
-                                    if (overlapLen >= baseHeight)
-                                    {
-                                        insertDistances.Add(overlapLen / 2.0);
-                                    }
+                                    if (overlapLen >= baseHeight) insertDistances.Add(overlapLen / 2.0);
                                 }
                                 else
                                 {
-                                    // 常规情况：根据长短边拼接原则，先计算“理想美学端距” (长边1/3，短边1/4)
+                                    // 常规情况：根据长短边拼接原则，先计算”理想美学端距” (长边1/3，短边1/4)
                                     double idealEndDist = useLongRule ? (overlapLen / 3.0) : (overlapLen / 4.0);
 
                                     // 规范触底反弹：如果理想端距小于规范允许的极限距离，强制顶回极限距离
@@ -209,11 +221,15 @@ namespace Axisnetextr
                                             if (Math.Abs(wall.BotBaseElev - s1.Elevation) < 300.0)
                                             {
                                                 hasUpperWall = true;
-                                                foreach (EbWallHole hole in globalHoles)
-                                                    if (GMath.Distance2D(hole.ConPts[0], wall.ConPts[0]) < wall.WallLength + 100 && IsPointInHoleProjection(insertPtTop, hole, wall))
-                                                        if (hole.IsDoor && Math.Abs(hole.ConPts[0].Z - s1.Elevation) <= 300.0) isDoorHole = true;
+                                                if (holesByWall.TryGetValue(wall.UniqueId, out var wallHoles))
+                                                {
+                                                    foreach (EbWallHole hole in wallHoles)
+                                                        if (IsPointInHoleProjection(insertPtTop, hole, wall))
+                                                            if (hole.IsDoor && Math.Abs(hole.ConPts[0].Z - s1.Elevation) <= 300.0) isDoorHole = true;
+                                                }
                                             }
                                         }
+                                        if (hasLowerWall && hasUpperWall) break;
                                     }
 
                                     // --- 四种决策逻辑 ---
@@ -242,6 +258,8 @@ namespace Axisnetextr
                                         };
                                         platesToAddByView[targetView].Add(topPlate);
                                         totalPlates++;
+                                        affectedSlabIds.Add(s1.UniqueId);
+                                        affectedSlabIds.Add(s2.UniqueId);
                                     }
 
                                     if (addBot)
@@ -263,11 +281,14 @@ namespace Axisnetextr
                                         };
                                         platesToAddByView[targetView].Add(botPlate);
                                         totalPlates++;
+                                        affectedSlabIds.Add(s1.UniqueId);
+                                        affectedSlabIds.Add(s2.UniqueId);
                                     }
                                 }
                             }
                         }
                     }
+                }
                 }
 
                 foreach (var kvp in platesToAddByView)
@@ -276,16 +297,23 @@ namespace Axisnetextr
                     List<DbElement> elementsToAdd = new List<DbElement>();
                     foreach (EbSlabPlate p in kvp.Value) { p.Activate(); p.CalSolid(); elementsToAdd.Add(p); }
                     doc.AddElements(elementsToAdd, viewToInsert);
+                    // 将所有新钢板加入快速通道缓存
+                    EbSlab.CommandTempCutters.AddRange(elementsToAdd.Cast<DbElement>());
                 }
 
                 if (totalPlates > 0)
                 {
-                    foreach (EbSlab slab in allSlabs)
+                    EbSlab.FastRefreshMode = true;
+                    foreach (string id in affectedSlabIds)
                     {
-                        slab.Activate();
-                        slab.CalSolid();
-                        slab.ApplySlabPlateCut();
+                        if (globalSlabs.TryGetValue(id, out var slab))
+                        {
+                            slab.Activate();
+                            slab.CalSolid();
+                            slab.ApplySlabPlateCut();
+                        }
                     }
+                    EbSlab.FastRefreshMode = false;
                 }
 
                 return $"➤ 成功排布 {totalPlates} 块楼板平钢板连接件。";

@@ -27,6 +27,7 @@ namespace Axisnetextr
         public override int Version { get { return 2; } } // 严格维持原版
 
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
+        public static bool FastRefreshMode = false;
 
         private void NotifyRefresh()
         {
@@ -327,6 +328,8 @@ namespace Axisnetextr
                 globalCutters.AddRange(doc.GetElements(this._view));
                 globalCutters.AddRange(CommandTempCutters);
 
+                if (!FastRefreshMode)
+                {
                 var allViews = doc.GetViews(ViewFilter.FloorView);
                 if (allViews != null)
                 {
@@ -356,6 +359,7 @@ namespace Axisnetextr
                         }
                     }
                 }
+                } // FastRefreshMode
 
                 double safeDist = this.WallLength + 2000.0;
 

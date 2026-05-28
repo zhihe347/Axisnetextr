@@ -20,7 +20,10 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 7; } }
+        public override int Version { get { return 8; } }
+
+        [Browsable(false)]
+        public bool Suppress2D { get; set; } = false;
 
         private void NotifyRefresh()
         {
@@ -166,6 +169,7 @@ namespace Axisnetextr
         {
             Lines.Clear(); Circles.Clear();
             if (ConPts.Count < 3) return;
+            if (Suppress2D) { EleArea = new DbEleArea(this); return; }
 
             DbPt center = ConPts[0];
             DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - ConPts[0].X, ConPts[1].Y - ConPts[0].Y, 0));
@@ -187,10 +191,10 @@ namespace Axisnetextr
             DbPt e1 = new DbPt(center.X + dir.X * (RightW + E), center.Y + dir.Y * (RightW + E), z);
             DbPt e2 = new DbPt(e1.X + norm.X * G, e1.Y + norm.Y * G, z);
 
-            Lines.Add(new DbLine(e0, e3) { ColorIndex = 2 });
-            Lines.Add(new DbLine(e3, p3) { ColorIndex = 2 });
-            Lines.Add(new DbLine(e1, e2) { ColorIndex = 2 });
-            Lines.Add(new DbLine(e2, p2) { ColorIndex = 2 });
+            Lines.Add(new DbLine(e0, e3) { ColorIndex = 3 });
+            Lines.Add(new DbLine(e3, p3) { ColorIndex = 3 });
+            Lines.Add(new DbLine(e1, e2) { ColorIndex = 3 });
+            Lines.Add(new DbLine(e2, p2) { ColorIndex = 3 });
 
             Action<DbPt, DbPt, double, double> DrawSegmentedInnerEdge = (st, ed, gStartProj, gEndProj) => {
                 double proj_st = (st.X - center.X) * dir.X + (st.Y - center.Y) * dir.Y;
@@ -290,6 +294,7 @@ namespace Axisnetextr
             bw.Write(BoltDiameter); bw.Write(GrooveExtension); bw.Write(GrooveDepth);
             bw.Write(LeftW); bw.Write(RightW); bw.Write(LeftBolt); bw.Write(RightBolt);
             bw.Write(GapStart); bw.Write(GapEnd);
+            bw.Write(Suppress2D);
         }
 
         public override void DataLoad(BinaryReader br)
@@ -302,6 +307,7 @@ namespace Axisnetextr
                 LeftW = br.ReadDouble(); RightW = br.ReadDouble();
                 LeftBolt = br.ReadDouble(); RightBolt = br.ReadDouble();
                 GapStart = br.ReadDouble(); GapEnd = br.ReadDouble();
+                if (ver >= 8) { Suppress2D = br.ReadBoolean(); }
             }
             else
             {
@@ -340,6 +346,7 @@ namespace Axisnetextr
             ele.BoltDiameter = BoltDiameter; ele.GrooveExtension = GrooveExtension; ele.GrooveDepth = GrooveDepth;
             ele.LeftW = LeftW; ele.RightW = RightW; ele.LeftBolt = LeftBolt; ele.RightBolt = RightBolt;
             ele.GapStart = GapStart; ele.GapEnd = GapEnd;
+            ele.Suppress2D = this.Suppress2D;
             if (changeUid) ele.UniqueId = Guid.NewGuid().ToString();
             return ele;
         }

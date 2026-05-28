@@ -23,6 +23,8 @@ namespace Axisnetextr
 
         // 提速补丁：临时缓存
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
+        // 快速通道：跳过跨视图扫描（批量刷新时启用）
+        public static bool FastRefreshMode = false;
 
         private void NotifyRefresh() { if (ConPts != null && ConPts.Count >= 4) { Activate(); CalSolid(); } }
 
@@ -99,23 +101,26 @@ namespace Axisnetextr
             double maxSlabDim = GMath.Distance2D(this.ConPts[0], this.ConPts[2]);
             double safeDist = maxSlabDim + 2000.0;
 
-            var allViews = doc.GetViews(ViewFilter.FloorView);
-            if (allViews != null)
+            if (!FastRefreshMode)
             {
-                foreach (var v in allViews)
+                var allViews = doc.GetViews(ViewFilter.FloorView);
+                if (allViews != null)
                 {
-                    if (v.UniqueId != this._view.UniqueId)
+                    foreach (var v in allViews)
                     {
-                        View actualView = doc.GetViewByUniqueId(v.UniqueId);
-                        if (actualView != null)
+                        if (v.UniqueId != this._view.UniqueId)
                         {
-                            foreach (DbElement ele in doc.GetElements(actualView))
+                            View actualView = doc.GetViewByUniqueId(v.UniqueId);
+                            if (actualView != null)
                             {
-                                if (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate)
+                                foreach (DbElement ele in doc.GetElements(actualView))
                                 {
-                                    if (ele.ConPts != null && ele.ConPts.Count > 0 && GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
+                                    if (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate)
                                     {
-                                        globalCutters.Add(ele);
+                                        if (ele.ConPts != null && ele.ConPts.Count > 0 && GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
+                                        {
+                                            globalCutters.Add(ele);
+                                        }
                                     }
                                 }
                             }

@@ -1,4 +1,5 @@
 ﻿using EBAPI.Core;
+using EBAPI.Enums;
 using GuiDB;
 using System;
 using System.Collections.Generic;
@@ -162,15 +163,38 @@ namespace Axisnetextr
                 using (new Transaction("清理图元"))
                 {
                     TransManager.TransClose = true;
-                    List<DbElement> list = new List<DbElement>();
-                    // 获取当前视图所有平钢板图元并删除
-                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D)) if (ele is EbSlabPlate) list.Add(ele);
-                    foreach (var ele in list) doc.RemoveElement(ele);
+                    List<DbElement> platesToRemove = new List<DbElement>();
+                    HashSet<string> affectedSlabIds = new HashSet<string>();
 
-                    // 恢复楼板原始形状，移除裁剪效果
-                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
+                    // 遍历所有视图（与布置逻辑一致），收集所有平钢板图元
+                    var allViews = new List<View> { doc.ActiveView2D };
+                    var floorViews = doc.GetViews(ViewFilter.FloorView);
+                    if (floorViews != null) foreach (var fvEle in floorViews) allViews.Add(doc.GetViewByUniqueId(fvEle.UniqueId));
+
+                    foreach (var view in allViews)
                     {
-                        if (ele is EbSlab s) { s.Activate(); s.CalSolid(); }
+                        if (view == null) continue;
+                        foreach (DbElement ele in doc.GetElements(view))
+                        {
+                            if (ele is EbSlabPlate) platesToRemove.Add(ele);
+                            if (ele is EbSlab slab) affectedSlabIds.Add(slab.UniqueId);
+                        }
+                    }
+
+                    // 删除所有平钢板
+                    foreach (var ele in platesToRemove) doc.RemoveElement(ele);
+
+                    // 重新遍历，刷新所有楼板恢复原始形状
+                    foreach (var view in allViews)
+                    {
+                        if (view == null) continue;
+                        foreach (DbElement ele in doc.GetElements(view))
+                        {
+                            if (ele is EbSlab s && affectedSlabIds.Contains(s.UniqueId))
+                            {
+                                s.Activate(); s.CalSolid();
+                            }
+                        }
                     }
 
                     // 重置计算书显示

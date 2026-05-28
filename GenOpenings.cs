@@ -138,8 +138,8 @@ namespace Axisnetextr
                         continue;
                     }
                     string sizeStr = match.Groups[2].Value;
-                    double width = double.Parse(match.Value.Substring(0, 2)) * 100.0;
-                    double height = double.Parse(match.Value.Substring(2, 2)) * 100.0;
+                    double width = double.Parse(sizeStr.Substring(0, 2)) * 100.0;
+                    double height = double.Parse(sizeStr.Substring(2, 2)) * 100.0;
 
 
                     //注入当前楼层的绝对高程 floorBotElev

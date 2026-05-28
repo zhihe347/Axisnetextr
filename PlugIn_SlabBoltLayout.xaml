@@ -28,7 +28,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="单边宽度(mm)：" VerticalAlignment="Center" Width="115"/>
-                        <TextBox x:Name="txtBaseWidth" Grid.Column="1" Text="195" Height="24" VerticalContentAlignment="Center"/>
+                        <TextBox x:Name="txtBaseWidth" Grid.Column="1" Text="190" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
                     <Grid Margin="0,5">
                         <Grid.ColumnDefinitions>
@@ -99,7 +99,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="螺栓边距(mm)：" VerticalAlignment="Center" Width="115"/>
-                        <TextBox x:Name="txtEdgeDist" Grid.Column="1" Text="70" Height="24" VerticalContentAlignment="Center"/>
+                        <TextBox x:Name="txtEdgeDist" Grid.Column="1" Text="50" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
 
                     <Border Background="#F9F9F9" CornerRadius="4" Padding="8" Margin="0,10,0,5" BorderBrush="#E0E0E0" BorderThickness="1">

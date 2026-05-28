@@ -133,6 +133,7 @@
       <DependentUpon>FloorManagerWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="G-BoltLayout.cs" />
+    <Compile Include="GenerateDataset.cs" />
     <Compile Include="GenOpenings.cs" />
     <Compile Include="H-LBoltLayout.cs" />
     <Compile Include="I-SlabBoltLayout.cs" />
@@ -167,6 +168,8 @@
     </Compile>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="SlabManager.cs" />
+    <Compile Include="WallStateData.cs" />
+    <Compile Include="WallStateExtractor.cs" />
   </ItemGroup>
   <ItemGroup>
     <Page Include="FloorManagerWindow.xaml">
