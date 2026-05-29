@@ -289,6 +289,7 @@ namespace Axisnetextr
                         }
                     }
                 }
+
                 }
 
                 foreach (var kvp in platesToAddByView)

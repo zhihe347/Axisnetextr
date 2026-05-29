@@ -204,20 +204,6 @@ namespace Axisnetextr
                                 }
                             }
                         }
-                        // 下层墙门洞也加入排除区
-                        foreach (EbWallHole hole in allHoles)
-                        {
-                            if (!hole.IsDoor) continue;
-                            if (Math.Abs(hole.ConPts[0].Z - lowWall.BotBaseElev) > 500.0) continue;
-                            if (GMath.Distance2D(hole.ConPts[0], lowWall.ConPts[0]) > lowWall.WallLength + 100) continue;
-                            double hProj0 = (hole.ConPts[0].X - L1.X) * dirW.X + (hole.ConPts[0].Y - L1.Y) * dirW.Y;
-                            double hProj1 = (hole.ConPts[1].X - L1.X) * dirW.X + (hole.ConPts[1].Y - L1.Y) * dirW.Y;
-                            double hMin = Math.Min(hProj0, hProj1);
-                            double hMax = Math.Max(hProj0, hProj1);
-                            if (hMin > 10 && hMax < wLen - 10)
-                                exclusionZones.Add(new Tuple<double, double>(hMin - 50.0, hMax + 50.0));
-                        }
-
                         // 上层墙板拼缝排除区
                         exclusionZones.AddRange(upperSeamZones);
 
@@ -238,6 +224,40 @@ namespace Axisnetextr
                             validSegs = nextSegs;
                         }
 
+                        // --- 短墙/全排除回退：有效段总长不足时，强制墙中点1个连接 ---
+                        double totalValidLen = 0;
+                        foreach (var seg in validSegs) totalValidLen += seg.Item2 - seg.Item1;
+                        bool hasValidSeg = totalValidLen >= lW + leg;
+                        if (!hasValidSeg && wLen >= lW + leg)
+                        {
+                            double midOff = wLen / 2.0;
+                            if (midOff >= 50 && midOff <= wLen - 50)
+                            {
+                                DbPt midPt = new DbPt(L1.X + dirW.X * midOff, L1.Y + dirW.Y * midOff, 0);
+                                EbSlab midI = GetSlabAt(nearSlabs, midPt, nInner, lowWall.Thickness);
+                                EbSlab midO = GetSlabAt(nearSlabs, midPt, nOuter, lowWall.Thickness);
+                                EbSlab midRef = midI ?? midO;
+                                if (midRef != null)
+                                {
+                                    string midK = Math.Round(midPt.X, 0).ToString() + "_" + Math.Round(midPt.Y, 0).ToString() + "_" + Math.Round(midRef.Elevation, 0).ToString();
+                                    if (!done.Contains(midK))
+                                    {
+                                        done.Add(midK);
+                                        double midST = midRef.Thickness, midEL = midRef.Elevation;
+                                        DbPt midInner = new DbPt(midPt.X + nInner.X * (lowWall.Thickness / 2.0), midPt.Y + nInner.Y * (lowWall.Thickness / 2.0), 0);
+                                        DbPt midOuter = new DbPt(midPt.X + nOuter.X * (lowWall.Thickness / 2.0), midPt.Y + nOuter.Y * (lowWall.Thickness / 2.0), 0);
+                                        View midTV = vMap[lowWall.UniqueId];
+                                        affectedWalls.Add(lowWall.UniqueId);
+                                        if (upWall != null) affectedWalls.Add(upWall.UniqueId);
+                                        if (midI != null) { affectedSlabs.Add(midI.UniqueId); if (upWall != null) AddL(midTV, midInner, dirW, nOuter, nInner, midEL, midST, lW, leg, thick, boltD, gE, gD, holeD); else AddBottomLAndTopPad(midTV, midInner, dirW, nOuter, nInner, midEL, midST, lW, leg, thick, boltD, edge, gE, gD, holeD); }
+                                        if (midO != null) { affectedSlabs.Add(midO.UniqueId); if (upWall != null) AddL(midTV, midOuter, dirW, nInner, nOuter, midEL, midST, lW, leg, thick, boltD, gE, gD, holeD); else AddBottomLAndTopPad(midTV, midOuter, dirW, nInner, nOuter, midEL, midST, lW, leg, thick, boltD, edge, gE, gD, holeD); }
+                                        count++;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
                         // 三点探测判断是否为内墙（25%/50%/75%位置），取多数
                         int innerHits = 0, outerHits = 0;
                         foreach (double ratio in new[] { 0.25, 0.5, 0.75 })
@@ -248,35 +268,63 @@ namespace Axisnetextr
                         }
                         bool isDoubleSided = innerHits >= 2 && outerHits >= 2;
 
-                        // 顶层内墙：上方无墙，Step9已布平钢板，在此只布下侧L板对齐
+                        // 顶层内墙：上方无墙，Step9已布平钢板，此处对齐布置下侧L板（2D不显示，仅3D受力）
                         if (isDoubleSided && upWall == null)
                         {
                             foreach (var seg in validSegs)
                             {
                                 double segSt = seg.Item1, segEd = seg.Item2, segLen = segEd - segSt;
                                 if (segLen < lW + leg) continue;
-                                var spOffs = FindSlabPlatesInRange(segSt, segEd, L1, dirW);
-                                if (spOffs.Count == 0) spOffs.Add(segSt + segLen / 2.0);
-                                foreach (double off in spOffs)
+                                var spList = FindSlabPlatesInRange(segSt, segEd, L1, dirW);
+                                if (spList.Count == 0)
                                 {
-                                    if (off < 50 || off > wLen - 50) continue;
-                                    DbPt tpW = new DbPt(L1.X + dirW.X * off, L1.Y + dirW.Y * off, 0);
+                                    // 回退：段中点（墙内表面 + 下L上垫板）
+                                    double midOff = segSt + segLen / 2.0;
+                                    if (midOff >= 50 && midOff <= wLen - 50)
+                                    {
+                                        DbPt midW = new DbPt(L1.X + dirW.X * midOff, L1.Y + dirW.Y * midOff, 0);
+                                        EbSlab msI = GetSlabAt(nearSlabs, midW, nInner, lowWall.Thickness);
+                                        EbSlab msO = GetSlabAt(nearSlabs, midW, nOuter, lowWall.Thickness);
+                                        if (msI != null || msO != null)
+                                        {
+                                            EbSlab mS = msI ?? msO;
+                                            string mK = Math.Round(midW.X, 0).ToString() + "_" + Math.Round(midW.Y, 0).ToString() + "_" + Math.Round(mS.Elevation, 0).ToString();
+                                            if (!done.Contains(mK))
+                                            {
+                                                done.Add(mK);
+                                                double mST = mS.Thickness, mEL = mS.Elevation;
+                                                DbPt mI = new DbPt(midW.X + nInner.X * (lowWall.Thickness / 2.0), midW.Y + nInner.Y * (lowWall.Thickness / 2.0), 0);
+                                                DbPt mO = new DbPt(midW.X + nOuter.X * (lowWall.Thickness / 2.0), midW.Y + nOuter.Y * (lowWall.Thickness / 2.0), 0);
+                                                View mTV = vMap[lowWall.UniqueId];
+                                                affectedWalls.Add(lowWall.UniqueId);
+                                                if (msI != null) { affectedSlabs.Add(msI.UniqueId); AddBottomLAndTopPad(mTV, mI, dirW, nOuter, nInner, mEL, mST, lW, leg, thick, boltD, edge, gE, gD, holeD); }
+                                                if (msO != null) { affectedSlabs.Add(msO.UniqueId); AddBottomLAndTopPad(mTV, mO, dirW, nInner, nOuter, mEL, mST, lW, leg, thick, boltD, edge, gE, gD, holeD); }
+                                                count++;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                                foreach (EbSlabPlate sp in spList)
+                                {
+                                    // Step9平钢板中心投影到墙方向，确定沿墙位置
+                                    double spProj = (sp.ConPts[0].X - L1.X) * dirW.X + (sp.ConPts[0].Y - L1.Y) * dirW.Y;
+                                    if (spProj < 50 || spProj > wLen - 50) continue;
+                                    DbPt tpW = new DbPt(L1.X + dirW.X * spProj, L1.Y + dirW.Y * spProj, 0);
                                     EbSlab tsI = GetSlabAt(nearSlabs, tpW, nInner, lowWall.Thickness);
                                     EbSlab tsO = GetSlabAt(nearSlabs, tpW, nOuter, lowWall.Thickness);
                                     if (tsI == null && tsO == null) continue;
                                     EbSlab trS = tsI ?? tsO;
-                                    char sep = '_';
-                                    string tK = Math.Round(tpW.X, 0).ToString() + sep + Math.Round(tpW.Y, 0).ToString() + sep + Math.Round(trS.Elevation, 0).ToString();
+                                    string tK = Math.Round(tpW.X, 0).ToString() + "_" + Math.Round(tpW.Y, 0).ToString() + "_" + Math.Round(trS.Elevation, 0).ToString();
                                     if (done.Contains(tK)) continue; done.Add(tK);
                                     double tST = trS.Thickness, tEL = trS.Elevation;
+                                    // L板拐角落在墙内表面（tpW + 墙厚/2偏移），2D不显示（Step9平钢板已显示）
                                     DbPt tpI = new DbPt(tpW.X + nInner.X * (lowWall.Thickness / 2.0), tpW.Y + nInner.Y * (lowWall.Thickness / 2.0), 0);
                                     DbPt tpO = new DbPt(tpW.X + nOuter.X * (lowWall.Thickness / 2.0), tpW.Y + nOuter.Y * (lowWall.Thickness / 2.0), 0);
                                     View tTV = vMap[lowWall.UniqueId];
                                     affectedWalls.Add(lowWall.UniqueId);
-                                    if (tsI != null) affectedSlabs.Add(tsI.UniqueId);
-                                    if (tsO != null) affectedSlabs.Add(tsO.UniqueId);
-                                    if (tsI != null) AddLowerLOnly(tTV, tpI, dirW, nOuter, nInner, tEL, tST, lW, leg, thick, boltD, gE, gD, holeD);
-                                    if (tsO != null) AddLowerLOnly(tTV, tpO, dirW, nInner, nOuter, tEL, tST, lW, leg, thick, boltD, gE, gD, holeD);
+                                    if (tsI != null) { affectedSlabs.Add(tsI.UniqueId); AddLowerLOnlySuppressed(tTV, tpI, dirW, nOuter, nInner, tEL, tST, lW, leg, thick, boltD, gE, gD, holeD); }
+                                    if (tsO != null) { affectedSlabs.Add(tsO.UniqueId); AddLowerLOnlySuppressed(tTV, tpO, dirW, nInner, nOuter, tEL, tST, lW, leg, thick, boltD, gE, gD, holeD); }
                                     count++;
                                 }
                             }
@@ -462,25 +510,56 @@ namespace Axisnetextr
                                 count++;
                             }
 
-                            // --- 门洞区域：下侧L板（对齐Step9平钢板位置）---
+                            // --- 门洞区域：下侧L板（对齐Step9平钢板沿墙投影位置，L板拐角落在墙内表面）---
                             foreach (var dz in doorZones)
                             {
                                 double doorSt = dz.Item1, doorEd = dz.Item2;
                                 if (doorEd - doorSt < strW + 100.0) continue;
-                                var doorOffs = FindSlabPlatesInRange(doorSt, doorEd, L1, dirW);
-                                if (doorOffs.Count == 0) doorOffs.Add(doorSt + (doorEd - doorSt) / 2.0);
-                                foreach (double doff in doorOffs)
+                                var doorPlates = FindSlabPlatesInRange(doorSt, doorEd, L1, dirW);
+                                if (doorPlates.Count == 0)
                                 {
-                                    if (doff < 50 || doff > wLen - 50) continue;
-                                    DbPt dpW = new DbPt(L1.X + dirW.X * doff, L1.Y + dirW.Y * doff, 0);
+                                    // 回退：门洞中点
+                                    double midD = doorSt + (doorEd - doorSt) / 2.0;
+                                    if (midD >= 50 && midD <= wLen - 50)
+                                    {
+                                        DbPt midW = new DbPt(L1.X + dirW.X * midD, L1.Y + dirW.Y * midD, 0);
+                                        EbSlab dmI = GetSlabAt(nearSlabs, midW, nInner, lowWall.Thickness);
+                                        EbSlab dmO = GetSlabAt(nearSlabs, midW, nOuter, lowWall.Thickness);
+                                        if (dmI != null || dmO != null)
+                                        {
+                                            EbSlab dmS = dmI ?? dmO;
+                                            string dmK = Math.Round(midW.X, 0).ToString() + "_" + Math.Round(midW.Y, 0).ToString() + "_" + Math.Round(dmS.Elevation, 0).ToString();
+                                            if (!done.Contains(dmK))
+                                            {
+                                                done.Add(dmK);
+                                                double dmST = dmS.Thickness, dmEL = dmS.Elevation;
+                                                DbPt dmI2 = new DbPt(midW.X + nInner.X * (lowWall.Thickness / 2.0), midW.Y + nInner.Y * (lowWall.Thickness / 2.0), 0);
+                                                DbPt dmO2 = new DbPt(midW.X + nOuter.X * (lowWall.Thickness / 2.0), midW.Y + nOuter.Y * (lowWall.Thickness / 2.0), 0);
+                                                View dmTV = vMap[lowWall.UniqueId];
+                                                affectedWalls.Add(lowWall.UniqueId);
+                                                if (upWall != null) affectedWalls.Add(upWall.UniqueId);
+                                                if (dmI != null) { affectedSlabs.Add(dmI.UniqueId); AddLowerLOnlySuppressed(dmTV, dmI2, dirW, nOuter, nInner, dmEL, dmST, lW, leg, thick, boltD, gE, gD, holeD); }
+                                                if (dmO != null) { affectedSlabs.Add(dmO.UniqueId); AddLowerLOnlySuppressed(dmTV, dmO2, dirW, nInner, nOuter, dmEL, dmST, lW, leg, thick, boltD, gE, gD, holeD); }
+                                                count++;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                                foreach (EbSlabPlate sp in doorPlates)
+                                {
+                                    // 用Step9平钢板中心投影到墙方向，确定沿墙位置
+                                    double spProj = (sp.ConPts[0].X - L1.X) * dirW.X + (sp.ConPts[0].Y - L1.Y) * dirW.Y;
+                                    if (spProj < 50 || spProj > wLen - 50) continue;
+                                    DbPt dpW = new DbPt(L1.X + dirW.X * spProj, L1.Y + dirW.Y * spProj, 0);
                                     EbSlab dsI = GetSlabAt(nearSlabs, dpW, nInner, lowWall.Thickness);
                                     EbSlab dsO = GetSlabAt(nearSlabs, dpW, nOuter, lowWall.Thickness);
                                     if (dsI == null && dsO == null) continue;
                                     EbSlab drS = dsI ?? dsO;
-                                    char sep = '_';
-                                    string dK = Math.Round(dpW.X, 0).ToString() + sep + Math.Round(dpW.Y, 0).ToString() + sep + Math.Round(drS.Elevation, 0).ToString();
+                                    string dK = Math.Round(dpW.X, 0).ToString() + "_" + Math.Round(dpW.Y, 0).ToString() + "_" + Math.Round(drS.Elevation, 0).ToString();
                                     if (done.Contains(dK)) continue; done.Add(dK);
                                     double dST = drS.Thickness, dEL = drS.Elevation;
+                                    // L板拐角落在墙内表面：墙中线投影点 + 墙厚/2偏移到墙面，2D不显示（Step9平钢板已显示）
                                     DbPt dpI = new DbPt(dpW.X + nInner.X * (lowWall.Thickness / 2.0), dpW.Y + nInner.Y * (lowWall.Thickness / 2.0), 0);
                                     DbPt dpO = new DbPt(dpW.X + nOuter.X * (lowWall.Thickness / 2.0), dpW.Y + nOuter.Y * (lowWall.Thickness / 2.0), 0);
                                     View dTV = vMap[lowWall.UniqueId];
@@ -488,8 +567,8 @@ namespace Axisnetextr
                                     if (upWall != null) affectedWalls.Add(upWall.UniqueId);
                                     if (dsI != null) affectedSlabs.Add(dsI.UniqueId);
                                     if (dsO != null) affectedSlabs.Add(dsO.UniqueId);
-                                    if (dsI != null) AddLowerLOnly(dTV, dpI, dirW, nOuter, nInner, dEL, dST, lW, leg, thick, boltD, gE, gD, holeD);
-                                    if (dsO != null) AddLowerLOnly(dTV, dpO, dirW, nInner, nOuter, dEL, dST, lW, leg, thick, boltD, gE, gD, holeD);
+                                    if (dsI != null) AddLowerLOnlySuppressed(dTV, dpI, dirW, nOuter, nInner, dEL, dST, lW, leg, thick, boltD, gE, gD, holeD);
+                                    if (dsO != null) AddLowerLOnlySuppressed(dTV, dpO, dirW, nInner, nOuter, dEL, dST, lW, leg, thick, boltD, gE, gD, holeD);
                                     count++;
                                 }
                             }
@@ -565,6 +644,19 @@ namespace Axisnetextr
                 RegisterTempCutter(low);
             }
 
+            // 顶层内墙/门洞对齐：下侧L板，2D不显示（Step9平钢板已负责2D）
+            private void AddLowerLOnlySuppressed(View v, DbPt p, DbPt dW, DbPt nO, DbPt nI, double elev, double sT, double w, double l, double t, double b, double gE, double gD, double h)
+            {
+                EbVerticalLPlate low = new EbVerticalLPlate(new DbPt(p.X, p.Y, elev - sT), new DbPt(p.X + dW.X, p.Y + dW.Y, elev - sT), new DbPt(p.X + nO.X, p.Y + nO.Y, elev - sT), new DbPt(p.X, p.Y, elev - sT + 1));
+                low.IsInitializing = true;
+                low.PlateWidth = w; low.WallLegLength = l; low.SlabLegLength = l; low.PlateThickness = t; low.BoltDiameter = b; low.GrooveExt = gE; low.GrooveDepth = gD; low.BoltHoleDepth = h;
+                low.Suppress2D = true;
+                low.IsInitializing = false;
+                low.Activate(); low.CalSolid();
+                doc.AddElement(low, v);
+                RegisterTempCutter(low);
+            }
+
             private void AddBottomLAndTopPad(View v, DbPt p, DbPt dW, DbPt nIntoWall, DbPt nIntoRoom, double elev, double sT, double w, double l, double t, double b, double edge, double gE, double gD, double h)
             {
                 EbVerticalLPlate lpB = new EbVerticalLPlate(new DbPt(p.X, p.Y, elev - sT), new DbPt(p.X + dW.X, p.Y + dW.Y, elev - sT), new DbPt(p.X + nIntoWall.X, p.Y + nIntoWall.Y, elev - sT), new DbPt(p.X, p.Y, elev - sT + 1));
@@ -602,31 +694,33 @@ namespace Axisnetextr
                 doc.AddElement(spO, v); RegisterTempCutter(spO);
             }
 
-            // ===== 查找Step9平钢板在墙上的投影偏移 =====
-            private List<double> FindSlabPlatesInRange(double rangeSt, double rangeEd, DbPt L1, DbPt dirW)
+            // ===== 查找Step9平钢板在墙上的投影范围（去重，返回图元引用以保证2D精确对齐）=====
+            private List<EbSlabPlate> FindSlabPlatesInRange(double rangeSt, double rangeEd, DbPt L1, DbPt dirW)
             {
-                List<double> result = new List<double>();
-                foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
+                HashSet<string> seen = new HashSet<string>();
+                List<Tuple<double, EbSlabPlate>> pairs = new List<Tuple<double, EbSlabPlate>>();
+
+                void Scan(View v)
                 {
-                    if (!(ele is EbSlabPlate sp) || sp.ConPts.Count < 3) continue;
-                    double proj = (sp.ConPts[0].X - L1.X) * dirW.X + (sp.ConPts[0].Y - L1.Y) * dirW.Y;
-                    if (proj > rangeSt && proj < rangeEd) result.Add(proj);
+                    if (v == null) return;
+                    foreach (DbElement ele in doc.GetElements(v))
+                    {
+                        if (!(ele is EbSlabPlate sp) || sp.ConPts.Count < 3) continue;
+                        if (!seen.Add(sp.UniqueId)) continue; // 跨视图去重
+                        double proj = (sp.ConPts[0].X - L1.X) * dirW.X + (sp.ConPts[0].Y - L1.Y) * dirW.Y;
+                        if (proj > rangeSt && proj < rangeEd)
+                            pairs.Add(new Tuple<double, EbSlabPlate>(proj, sp));
+                    }
                 }
+
+                Scan(doc.ActiveView2D);
                 var floorViews = doc.GetViews(ViewFilter.FloorView);
                 if (floorViews != null)
                     foreach (var fv in floorViews)
-                    {
-                        View v = doc.GetViewByUniqueId(fv.UniqueId);
-                        if (v == null) continue;
-                        foreach (DbElement ele in doc.GetElements(v))
-                        {
-                            if (!(ele is EbSlabPlate sp) || sp.ConPts.Count < 3) continue;
-                            double proj = (sp.ConPts[0].X - L1.X) * dirW.X + (sp.ConPts[0].Y - L1.Y) * dirW.Y;
-                            if (proj > rangeSt && proj < rangeEd) result.Add(proj);
-                        }
-                    }
-                result.Sort();
-                return result;
+                        Scan(doc.GetViewByUniqueId(fv.UniqueId));
+
+                pairs.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+                return pairs.Select(p => p.Item2).ToList();
             }
 
             // ==========================================

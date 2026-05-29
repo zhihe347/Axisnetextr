@@ -17,7 +17,7 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 7; } }
+        public override int Version { get { return 8; } }
 
         [Browsable(false)] public bool IsInitializing { get; set; } = false;
 
@@ -81,6 +81,7 @@ namespace Axisnetextr
         [Category("3. 构造"), DisplayName("3.切削深度(mm)")] public double BoltHoleDepth { get { return _holeD; } set { _holeD = value; NotifyRefresh(); } }
 
         [Category("3. 构造"), DisplayName("是否为平垫板")] public bool IsFlatPad { get; set; } = false;
+        [Browsable(false)] public bool Suppress2D { get; set; } = false;
         #endregion
 
         public EbVerticalLPlate() { _if3D = true; this.ColorIndex = 4; }
@@ -96,6 +97,7 @@ namespace Axisnetextr
         {
             Lines.Clear(); Circles.Clear();
             if (ConPts.Count < 4) return;
+            if (Suppress2D) { EleArea = new DbEleArea(this); return; }
 
             DbPt C = ConPts[0];
             DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
@@ -308,6 +310,7 @@ namespace Axisnetextr
             bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist);
             bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltHoleDepth);
             bw.Write(IsFlatPad);
+            bw.Write(Suppress2D);
         }
 
         public override void DataLoad(BinaryReader br)
@@ -320,6 +323,7 @@ namespace Axisnetextr
                 GrooveExt = br.ReadDouble(); GrooveDepth = br.ReadDouble(); BoltHoleDepth = br.ReadDouble();
             }
             if (v >= 7) { IsFlatPad = br.ReadBoolean(); }
+            if (v >= 8) { Suppress2D = br.ReadBoolean(); }
             _if3D = true;
         }
 
@@ -330,6 +334,7 @@ namespace Axisnetextr
             e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.EdgeDist = EdgeDist;
             e.GrooveExt = GrooveExt; e.GrooveDepth = GrooveDepth; e.BoltHoleDepth = BoltHoleDepth;
             e.IsFlatPad = IsFlatPad;
+            e.Suppress2D = Suppress2D;
             if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e;
         }
     }

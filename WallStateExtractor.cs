@@ -52,14 +52,23 @@ namespace Axisnetextr
                     DbPt holeMid = new DbPt((hole.ConPts[0].X + hole.ConPts[1].X) / 2.0, (hole.ConPts[0].Y + hole.ConPts[1].Y) / 2.0, hole.ConPts[0].Z);
                     double holeProj = ProjectLength(startPt, wDir, holeMid);
 
-                    // 1. 物理空洞区 (绝对无法切分，标记 -1)
+                    // 1. 物理空洞区 (大部分区域绝对无法切分，标记 -1)
                     double hStart = holeProj - (hole.OpeningWidth / 2.0);
                     double hEnd = holeProj + (hole.OpeningWidth / 2.0);
+                    double hCenter = holeProj; // 🌟 锁定门窗正中线
 
                     int hStartIndex = Math.Max(0, (int)(hStart / RESOLUTION));
                     int hEndIndex = Math.Min(pixelCount - 1, (int)(hEnd / RESOLUTION));
+                    int hCenterIndex = Math.Min(pixelCount - 1, Math.Max(0, (int)(hCenter / RESOLUTION)));
 
+                    // 先把整个门窗区域铺满地雷 (-1)
                     for (int i = hStartIndex; i <= hEndIndex; i++) { stateData.channel_holes[i] = -1; }
+
+                    // 🌟 然后在正中心开辟一条安全且鼓励切分的黄金通道 (标记为 3)
+                    // 为了容差，可以允许中线左右各 10mm (即 1 个像素) 的偏差
+                    stateData.channel_holes[hCenterIndex] = 3;
+                    if (hCenterIndex > 0) stateData.channel_holes[hCenterIndex - 1] = 3;
+                    if (hCenterIndex < pixelCount - 1) stateData.channel_holes[hCenterIndex + 1] = 3;
 
                     // 2. 角部应力集中与吊钉干涉区 (基于 45° 扩散经验值，暂定两侧各扩宽 400mm，标记 -2)
                     double stressZoneWidth = 400.0;
