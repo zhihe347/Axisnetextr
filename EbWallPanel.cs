@@ -24,7 +24,7 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 2; } } // 严格维持原版
+        public override int Version { get { return 3; } }
 
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
         public static bool FastRefreshMode = false;
@@ -75,7 +75,33 @@ namespace Axisnetextr
         [Category("2. 几何数据"), DisplayName("底部终点偏移(mm)")] public double BotEndOffset { get { return _botEndOffset; } set { _botEndOffset = value; NotifyRefresh(); } }
 
         private int _seismicGrade = 3;
-        [Category("2. 几何数据"), DisplayName("抗震等级")] public int SeismicGrade { get { return _seismicGrade; } set { _seismicGrade = value; NotifyRefresh(); } }
+        [Category("2. 几何数据"), DisplayName("抗震等级")] public int SeismicGrade { get { return _seismicGrade; } set { _seismicGrade = value; ApplySeismicDefaults(); NotifyRefresh(); } }
+
+        private void ApplySeismicDefaults()
+        {
+            // GB 50011-2010 剪力墙分布筋最小配筋率 + 边缘构件要求
+            switch (_seismicGrade)
+            {
+                case 1: // 一级
+                    _vertRebarDia = 14.0; _vertRebarSpacing = 200.0;   // ρ≈0.38%
+                    _horizRebarDia = 12.0; _horizRebarSpacing = 200.0; // ρ≈0.28%
+                    _boundaryRebarDia = 20.0; _boundaryRebarCount = 6; // 6φ20, ρ≈1.18%
+                    _stirrupDia = 10.0; _stirrupSpacing = 100.0;
+                    break;
+                case 2: // 二级
+                    _vertRebarDia = 12.0; _vertRebarSpacing = 200.0;   // ρ≈0.28%
+                    _horizRebarDia = 10.0; _horizRebarSpacing = 200.0; // ρ≈0.20%
+                    _boundaryRebarDia = 18.0; _boundaryRebarCount = 6; // 6φ18, ρ≈0.95%
+                    _stirrupDia = 8.0; _stirrupSpacing = 100.0;
+                    break;
+                default: // 三级/四级
+                    _vertRebarDia = 12.0; _vertRebarSpacing = 200.0;   // ρ≈0.28%
+                    _horizRebarDia = 10.0; _horizRebarSpacing = 200.0; // ρ≈0.20%
+                    _boundaryRebarDia = 18.0; _boundaryRebarCount = 6; // 6φ18, ρ≈0.95%
+                    _stirrupDia = 8.0; _stirrupSpacing = 150.0;
+                    break;
+            }
+        }
 
         private double _thickness = 200.0;
         [Category("3. 截面尺寸"), DisplayName("1.宽度/厚度(mm)")] public double Thickness { get { return _thickness; } set { _thickness = value; NotifyRefresh(); } }
@@ -138,6 +164,36 @@ namespace Axisnetextr
 
         private double _bottomRabbetDepth = 30.0;
         [Category("6. 预制构造"), DisplayName("底部企口高度(mm)")] public double BottomRabbetDepth { get { return _bottomRabbetDepth; } set { _bottomRabbetDepth = value; NotifyRefresh(); } }
+        #endregion
+
+        #region 7. 配筋设计
+        // --- 竖向分布筋 ---
+        private double _vertRebarDia = 12.0;
+        [Category("7. 配筋设计"), DisplayName("竖向分布筋直径(mm)")] public double VerticalRebarDia { get { return _vertRebarDia; } set { _vertRebarDia = value; NotifyRefresh(); } }
+
+        private double _vertRebarSpacing = 200.0;
+        [Category("7. 配筋设计"), DisplayName("竖向分布筋间距(mm)")] public double VerticalRebarSpacing { get { return _vertRebarSpacing; } set { _vertRebarSpacing = value; NotifyRefresh(); } }
+
+        // --- 水平分布筋 ---
+        private double _horizRebarDia = 10.0;
+        [Category("7. 配筋设计"), DisplayName("水平分布筋直径(mm)")] public double HorizontalRebarDia { get { return _horizRebarDia; } set { _horizRebarDia = value; NotifyRefresh(); } }
+
+        private double _horizRebarSpacing = 200.0;
+        [Category("7. 配筋设计"), DisplayName("水平分布筋间距(mm)")] public double HorizontalRebarSpacing { get { return _horizRebarSpacing; } set { _horizRebarSpacing = value; NotifyRefresh(); } }
+
+        // --- 边缘构件 ---
+        private double _boundaryRebarDia = 18.0;
+        [Category("7. 配筋设计"), DisplayName("边缘构件纵筋直径(mm)")] public double BoundaryRebarDia { get { return _boundaryRebarDia; } set { _boundaryRebarDia = value; NotifyRefresh(); } }
+
+        private int _boundaryRebarCount = 6;
+        [Category("7. 配筋设计"), DisplayName("边缘构件纵筋根数")] public int BoundaryRebarCount { get { return _boundaryRebarCount; } set { _boundaryRebarCount = value; NotifyRefresh(); } }
+
+        // --- 箍筋 ---
+        private double _stirrupDia = 8.0;
+        [Category("7. 配筋设计"), DisplayName("箍筋直径(mm)")] public double StirrupDia { get { return _stirrupDia; } set { _stirrupDia = value; NotifyRefresh(); } }
+
+        private double _stirrupSpacing = 100.0;
+        [Category("7. 配筋设计"), DisplayName("箍筋间距(mm)")] public double StirrupSpacing { get { return _stirrupSpacing; } set { _stirrupSpacing = value; NotifyRefresh(); } }
         #endregion
 
         public EbWallPanel() { _if3D = true; }
@@ -427,16 +483,17 @@ namespace Axisnetextr
         public override bool EleMergeWithEle(DbElement ele) { if (!(ele is EbWallPanel) || ConPts.Count < 2 || ele.ConPts.Count < 2) return false; List<DbLine> lines = new List<DbLine>(); lines.Add(new DbLine(ConPts[0], ConPts[ConPts.Count - 2])); lines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); GMath.LineMergeAll(lines); if (lines.Count == 1) { this.SetConPtAt(0, lines[0].PtSt); this.SetConPtAt(1, lines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(lines[0].PtSt, lines[0].PtEnd)); GetDocument().RemoveElement(ele); return true; } return false; }
         public override bool EleBreakWithPt(DbPt pt1, DbPt pt2) { if (ConPts.Count < 2) return false; DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); DbPt ft1 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt1); DbPt ft2 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt2); DbPt ptEnd = ConPts[ConPts.Count - 2].EleCopy(); if (GMath.Distance2D(ConPts[0], ft1) <= GMath.Distance2D(ConPts[0], ft2)) { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft1); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft1)); EbWallPanel wallPanel = new EbWallPanel(ft2, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } else { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft2); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft2)); EbWallPanel wallPanel = new EbWallPanel(ft1, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; }
 
-        public override DbElement EleCopy(bool changeUid = false) { EbWallPanel ele = new EbWallPanel(); PubCopy(ele); ele.ForceHiddenLine = this.ForceHiddenLine; ele.HideHatch = this.HideHatch; ele.IsPrefab = this.IsPrefab; ele.MaterialStrength = this.MaterialStrength; ele.WallCategory = this.WallCategory; ele.TopBaseElev = this.TopBaseElev; ele.TopStartOffset = this.TopStartOffset; ele.TopEndOffset = this.TopEndOffset; ele.BotBaseElev = this.BotBaseElev; ele.BotStartOffset = this.BotStartOffset; ele.BotEndOffset = this.BotEndOffset; ele.SeismicGrade = this.SeismicGrade; ele.Thickness = this.Thickness; ele.EditBoundary = this.EditBoundary; ele.Transparency = this.Transparency; ele.HasNotch = this.HasNotch; ele.NotchSide = this.NotchSide; ele.LapWidth = this.LapWidth; ele.LapDepth = this.LapDepth; ele.HasParapetWall = this.HasParapetWall; ele.ParapetWallHeight = this.ParapetWallHeight; ele.HasRabbet = this.HasRabbet; ele.RabbetTopWidth = this.RabbetTopWidth; ele.RabbetBottomWidth = this.RabbetBottomWidth; ele.RabbetDepth = this.RabbetDepth; ele.HasBottomRabbet = this.HasBottomRabbet; ele.BottomRabbetTopWidth = this.BottomRabbetTopWidth; ele.BottomRabbetBottomWidth = this.BottomRabbetBottomWidth; ele.BottomRabbetDepth = this.BottomRabbetDepth; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
+        public override DbElement EleCopy(bool changeUid = false) { EbWallPanel ele = new EbWallPanel(); PubCopy(ele); ele.ForceHiddenLine = this.ForceHiddenLine; ele.HideHatch = this.HideHatch; ele.IsPrefab = this.IsPrefab; ele.MaterialStrength = this.MaterialStrength; ele.WallCategory = this.WallCategory; ele.TopBaseElev = this.TopBaseElev; ele.TopStartOffset = this.TopStartOffset; ele.TopEndOffset = this.TopEndOffset; ele.BotBaseElev = this.BotBaseElev; ele.BotStartOffset = this.BotStartOffset; ele.BotEndOffset = this.BotEndOffset; ele.SeismicGrade = this.SeismicGrade; ele.Thickness = this.Thickness; ele.EditBoundary = this.EditBoundary; ele.Transparency = this.Transparency; ele.HasNotch = this.HasNotch; ele.NotchSide = this.NotchSide; ele.LapWidth = this.LapWidth; ele.LapDepth = this.LapDepth; ele.HasParapetWall = this.HasParapetWall; ele.ParapetWallHeight = this.ParapetWallHeight; ele.HasRabbet = this.HasRabbet; ele.RabbetTopWidth = this.RabbetTopWidth; ele.RabbetBottomWidth = this.RabbetBottomWidth; ele.RabbetDepth = this.RabbetDepth; ele.HasBottomRabbet = this.HasBottomRabbet; ele.BottomRabbetTopWidth = this.BottomRabbetTopWidth; ele.BottomRabbetBottomWidth = this.BottomRabbetBottomWidth; ele.BottomRabbetDepth = this.BottomRabbetDepth; ele.VerticalRebarDia = this.VerticalRebarDia; ele.VerticalRebarSpacing = this.VerticalRebarSpacing; ele.HorizontalRebarDia = this.HorizontalRebarDia; ele.HorizontalRebarSpacing = this.HorizontalRebarSpacing; ele.BoundaryRebarDia = this.BoundaryRebarDia; ele.BoundaryRebarCount = this.BoundaryRebarCount; ele.StirrupDia = this.StirrupDia; ele.StirrupSpacing = this.StirrupSpacing; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleTips(out string str1, out string str2) { str1 = "装配式墙板"; str2 = $"L:{Math.Round(WallLength)} H:{WallHeight} 厚:{Thickness}"; }
         #endregion
 
         // 完美恢复您的序列化
-        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); }
+        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); binaryWriter.Write(VerticalRebarDia); binaryWriter.Write(VerticalRebarSpacing); binaryWriter.Write(HorizontalRebarDia); binaryWriter.Write(HorizontalRebarSpacing); binaryWriter.Write(BoundaryRebarDia); binaryWriter.Write(BoundaryRebarCount); binaryWriter.Write(StirrupDia); binaryWriter.Write(StirrupSpacing); }
         public override void DataLoad(BinaryReader binaryReader)
         {
             int verNum = binaryReader.ReadInt32();
             if (verNum >= 1) { _forceHiddenLine = binaryReader.ReadBoolean(); _hideHatch = binaryReader.ReadBoolean(); _isPrefab = binaryReader.ReadBoolean(); _materialStrength = (ConcreteStrength)binaryReader.ReadInt32(); _wallCategory = (WallCategoryType)binaryReader.ReadInt32(); _topBaseElev = binaryReader.ReadDouble(); _topStartOffset = binaryReader.ReadDouble(); _topEndOffset = binaryReader.ReadDouble(); _botBaseElev = binaryReader.ReadDouble(); _botStartOffset = binaryReader.ReadDouble(); _botEndOffset = binaryReader.ReadDouble(); _seismicGrade = binaryReader.ReadInt32(); _thickness = binaryReader.ReadDouble(); _editBoundary = binaryReader.ReadBoolean(); _transparency = binaryReader.ReadDouble(); _hasNotch = binaryReader.ReadBoolean(); _notchSide = (NotchSideType)binaryReader.ReadInt32(); _lapWidth = binaryReader.ReadDouble(); _lapDepth = binaryReader.ReadDouble(); _hasParapetWall = binaryReader.ReadBoolean(); _parapetWallHeight = binaryReader.ReadDouble(); _hasRabbet = binaryReader.ReadBoolean(); _rabbetTopWidth = binaryReader.ReadDouble(); _rabbetBottomWidth = binaryReader.ReadDouble(); _rabbetDepth = binaryReader.ReadDouble(); if (verNum >= 2) { _hasBottomRabbet = binaryReader.ReadBoolean(); _bottomRabbetTopWidth = binaryReader.ReadDouble(); _bottomRabbetBottomWidth = binaryReader.ReadDouble(); _bottomRabbetDepth = binaryReader.ReadDouble(); } else { _hasBottomRabbet = false; _bottomRabbetTopWidth = 50.0; _bottomRabbetBottomWidth = 30.0; _bottomRabbetDepth = 30.0; } }
+            if (verNum >= 3) { _vertRebarDia = binaryReader.ReadDouble(); _vertRebarSpacing = binaryReader.ReadDouble(); _horizRebarDia = binaryReader.ReadDouble(); _horizRebarSpacing = binaryReader.ReadDouble(); _boundaryRebarDia = binaryReader.ReadDouble(); _boundaryRebarCount = binaryReader.ReadInt32(); _stirrupDia = binaryReader.ReadDouble(); _stirrupSpacing = binaryReader.ReadDouble(); }
             _if3D = true;
         }
     }

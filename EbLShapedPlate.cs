@@ -19,8 +19,12 @@ namespace Axisnetextr
         public override DbElementType LinkElementType() { return null; }
         public override int Version { get { return 21; } }
 
+        [Browsable(false)]
+        public bool IsInitializing { get; set; } = false;
+
         private void NotifyRefresh()
         {
+            if (IsInitializing) return;
             if (ConPts != null && ConPts.Count >= 5)
             {
                 Activate();
@@ -305,6 +309,7 @@ namespace Axisnetextr
         public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(Leg1Length); bw.Write(Leg2Length); bw.Write(CornerOffset1); bw.Write(CornerOffset2); bw.Write(Gap1Start); bw.Write(Gap1End); bw.Write(Gap2Start); bw.Write(Gap2End); bw.Write(PlateHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(GrooveExtension); bw.Write(GrooveDepth); }
         public override void DataLoad(BinaryReader br)
         {
+            IsInitializing = true;
             int ver = br.ReadInt32();
             if (ver >= 21)
             {
@@ -320,23 +325,27 @@ namespace Axisnetextr
             {
                 Activate();
                 CalSolid();
+            }
+            IsInitializing = false;
+        }
 
-                try
+        public override void ProLoaded()
+        {
+            base.ProLoaded();
+            if (ConPts == null || ConPts.Count < 5) return;
+            try
+            {
+                Document doc = this.GetDocument();
+                if (doc != null && this._view != null)
                 {
-                    Document doc = this.GetDocument();
-                    if (doc != null && this._view != null)
+                    foreach (DbElement ele in doc.GetElements(this._view))
                     {
-                        foreach (DbElement ele in doc.GetElements(this._view))
-                        {
-                            if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
-                            {
-                                wall.CalSolid();
-                            }
-                        }
+                        if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
+                            wall.CalSolid();
                     }
                 }
-                catch { }
             }
+            catch { }
         }
 
         public override DbElement EleCopy(bool cUid = false) { var e = new EbLShapedPlate(); PubCopy(e); e.Leg1Length = Leg1Length; e.Leg2Length = Leg2Length; e.CornerOffset1 = CornerOffset1; e.CornerOffset2 = CornerOffset2; e.Gap1Start = Gap1Start; e.Gap1End = Gap1End; e.Gap2Start = Gap2Start; e.Gap2End = Gap2End; e.PlateHeight = PlateHeight; e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.GrooveExtension = GrooveExtension; e.GrooveDepth = GrooveDepth; if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e; }

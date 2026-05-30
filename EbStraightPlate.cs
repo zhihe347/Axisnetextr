@@ -25,8 +25,12 @@ namespace Axisnetextr
         [Browsable(false)]
         public bool Suppress2D { get; set; } = false;
 
+        [Browsable(false)]
+        public bool IsInitializing { get; set; } = false;
+
         private void NotifyRefresh()
         {
+            if (IsInitializing) return;
             if (ConPts != null && ConPts.Count >= 3)
             {
                 Activate();
@@ -299,6 +303,7 @@ namespace Axisnetextr
 
         public override void DataLoad(BinaryReader br)
         {
+            IsInitializing = true;
             int ver = br.ReadInt32();
             if (ver >= 7)
             {
@@ -319,23 +324,27 @@ namespace Axisnetextr
             {
                 Activate(); // 恢复面积
                 CalSolid(); // 恢复实体
+            }
+            IsInitializing = false;
+        }
 
-                try
+        public override void ProLoaded()
+        {
+            base.ProLoaded();
+            if (ConPts == null || ConPts.Count < 3) return;
+            try
+            {
+                Document doc = this.GetDocument();
+                if (doc != null && this._view != null)
                 {
-                    Document doc = this.GetDocument();
-                    if (doc != null && this._view != null)
+                    foreach (DbElement ele in doc.GetElements(this._view))
                     {
-                        foreach (DbElement ele in doc.GetElements(this._view))
-                        {
-                            if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
-                            {
-                                wall.CalSolid();
-                            }
-                        }
+                        if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
+                            wall.CalSolid();
                     }
                 }
-                catch { }
             }
+            catch { }
         }
 
         public override DbElement EleCopy(bool changeUid = false)

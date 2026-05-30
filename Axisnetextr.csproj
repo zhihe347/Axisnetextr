@@ -138,6 +138,7 @@
     <Compile Include="H-LBoltLayout.cs" />
     <Compile Include="I-SlabBoltLayout.cs" />
     <Compile Include="J-WallSlabJoint.cs" />
+    <Compile Include="K-OpenSeesExport.cs" />
     <Compile Include="MyDemoAxis.cs" />
     <Compile Include="PlugIn_Arch_Axis.xaml.cs">
       <DependentUpon>PlugIn_Arch_Axis.xaml</DependentUpon>

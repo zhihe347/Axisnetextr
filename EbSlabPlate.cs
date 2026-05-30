@@ -21,8 +21,12 @@ namespace Axisnetextr
         public override DbElementType LinkElementType() { return null; }
         public override int Version { get { return 4; } } // 版本号升级至 4，以存储螺栓数量参数
 
+        [Browsable(false)]
+        public bool IsInitializing { get; set; } = false;
+
         private void NotifyRefresh()
         {
+            if (IsInitializing) return;
             if (ConPts != null && ConPts.Count >= 3)
             {
                 Activate();
@@ -372,7 +376,7 @@ namespace Axisnetextr
 
         #region 数据存取
         public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(BaseWidth); bw.Write(BaseHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(CenterGap); bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltNumPerSide); }
-        public override void DataLoad(BinaryReader br) { int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } if (ver >= 4) { BoltNumPerSide = br.ReadInt32(); } }
+        public override void DataLoad(BinaryReader br) { IsInitializing = true; int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } if (ver >= 4) { BoltNumPerSide = br.ReadInt32(); } IsInitializing = false; }
         public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; ele.BoltNumPerSide = BoltNumPerSide; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleMove_s(double X, double Y) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y); Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y, Z); Activate(); }

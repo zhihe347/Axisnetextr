@@ -248,8 +248,12 @@ namespace Axisnetextr
             binaryWriter.Write(WallThickness);
         }
 
+        [Browsable(false)]
+        public bool IsInitializing { get; set; } = false;
+
         public override void DataLoad(BinaryReader binaryReader)
         {
+            IsInitializing = true;
             int ver = binaryReader.ReadInt32();
             if (ver >= 1)
             {
@@ -265,24 +269,27 @@ namespace Axisnetextr
             {
                 Activate();
                 CalSolid();
+            }
+            IsInitializing = false;
+        }
 
-                                try
+        public override void ProLoaded()
+        {
+            base.ProLoaded();
+            if (ConPts == null || ConPts.Count < 2) return;
+            try
+            {
+                Document doc = this.GetDocument();
+                if (doc != null && this._view != null)
                 {
-                    Document doc = this.GetDocument();
-                    if (doc != null && this._view != null)
+                    foreach (DbElement ele in doc.GetElements(this._view))
                     {
-                        foreach (DbElement ele in doc.GetElements(this._view))
-                        {
-                            // 遍历周围，如果碰到墙板，且跟自己挨着
-                            if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
-                            {
-                                wall.CalSolid(); // 墙板：重新算一下实体，把我挖掉！
-                            }
-                        }
+                        if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
+                            wall.CalSolid();
                     }
                 }
-                catch { }
-                          }
+            }
+            catch { }
         }
 
         public override DbElement EleCopy(bool changeUid = false)

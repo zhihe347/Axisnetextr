@@ -19,14 +19,15 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 2; } } // 恢复原版版本号
+        public override int Version { get { return 3; } }
 
         // 提速补丁：临时缓存
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
         // 快速通道：跳过跨视图扫描（批量刷新时启用）
         public static bool FastRefreshMode = false;
 
-        private void NotifyRefresh() { if (ConPts != null && ConPts.Count >= 4) { Activate(); CalSolid(); } }
+        [Browsable(false)] public bool IsInitializing { get; set; } = false;
+        private void NotifyRefresh() { if (IsInitializing) return; if (ConPts != null && ConPts.Count >= 4) { Activate(); CalSolid(); } }
 
         #region 1. 楼板核心参数定义
         private double _thickness = 130.0;
@@ -40,6 +41,32 @@ namespace Axisnetextr
 
         private bool _isPrefab = true;
         [Category("2. 材料属性"), DisplayName("是否为预制板")] public bool IsPrefab { get { return _isPrefab; } set { _isPrefab = value; NotifyRefresh(); } }
+        #endregion
+
+        #region 3. 配筋设计
+        // --- 上层X向 ---
+        private double _topRebarDiaX = 10.0;
+        [Category("3. 配筋设计"), DisplayName("上层X向筋直径(mm)")] public double TopRebarDiaX { get { return _topRebarDiaX; } set { _topRebarDiaX = value; NotifyRefresh(); } }
+        private double _topRebarSpacingX = 200.0;
+        [Category("3. 配筋设计"), DisplayName("上层X向筋间距(mm)")] public double TopRebarSpacingX { get { return _topRebarSpacingX; } set { _topRebarSpacingX = value; NotifyRefresh(); } }
+
+        // --- 上层Y向 ---
+        private double _topRebarDiaY = 10.0;
+        [Category("3. 配筋设计"), DisplayName("上层Y向筋直径(mm)")] public double TopRebarDiaY { get { return _topRebarDiaY; } set { _topRebarDiaY = value; NotifyRefresh(); } }
+        private double _topRebarSpacingY = 200.0;
+        [Category("3. 配筋设计"), DisplayName("上层Y向筋间距(mm)")] public double TopRebarSpacingY { get { return _topRebarSpacingY; } set { _topRebarSpacingY = value; NotifyRefresh(); } }
+
+        // --- 下层X向 ---
+        private double _botRebarDiaX = 10.0;
+        [Category("3. 配筋设计"), DisplayName("下层X向筋直径(mm)")] public double BotRebarDiaX { get { return _botRebarDiaX; } set { _botRebarDiaX = value; NotifyRefresh(); } }
+        private double _botRebarSpacingX = 200.0;
+        [Category("3. 配筋设计"), DisplayName("下层X向筋间距(mm)")] public double BotRebarSpacingX { get { return _botRebarSpacingX; } set { _botRebarSpacingX = value; NotifyRefresh(); } }
+
+        // --- 下层Y向 ---
+        private double _botRebarDiaY = 10.0;
+        [Category("3. 配筋设计"), DisplayName("下层Y向筋直径(mm)")] public double BotRebarDiaY { get { return _botRebarDiaY; } set { _botRebarDiaY = value; NotifyRefresh(); } }
+        private double _botRebarSpacingY = 200.0;
+        [Category("3. 配筋设计"), DisplayName("下层Y向筋间距(mm)")] public double BotRebarSpacingY { get { return _botRebarSpacingY; } set { _botRebarSpacingY = value; NotifyRefresh(); } }
         #endregion
 
         public EbSlab() { _if3D = true; }
@@ -77,9 +104,9 @@ namespace Axisnetextr
         }
 
         #region 数据序列化与交互操作
-        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(Thickness); binaryWriter.Write(Elevation); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write(IsPrefab); }
-        public override void DataLoad(BinaryReader binaryReader) { int ver = binaryReader.ReadInt32(); if (ver >= 1) { Thickness = binaryReader.ReadDouble(); Elevation = binaryReader.ReadDouble(); MaterialStrength = (ConcreteStrength)binaryReader.ReadInt32(); IsPrefab = binaryReader.ReadBoolean(); } }
-        public override DbElement EleCopy(bool changeUid = false) { EbSlab ele = new EbSlab(); PubCopy(ele); ele.Thickness = this.Thickness; ele.Elevation = this.Elevation; ele.MaterialStrength = this.MaterialStrength; ele.IsPrefab = this.IsPrefab; if (changeUid) { ele.UniqueId = Guid.NewGuid().ToString(); } return ele; }
+        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(Thickness); binaryWriter.Write(Elevation); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write(IsPrefab); binaryWriter.Write(TopRebarDiaX); binaryWriter.Write(TopRebarSpacingX); binaryWriter.Write(TopRebarDiaY); binaryWriter.Write(TopRebarSpacingY); binaryWriter.Write(BotRebarDiaX); binaryWriter.Write(BotRebarSpacingX); binaryWriter.Write(BotRebarDiaY); binaryWriter.Write(BotRebarSpacingY); }
+        public override void DataLoad(BinaryReader binaryReader) { IsInitializing = true; int ver = binaryReader.ReadInt32(); if (ver >= 1) { Thickness = binaryReader.ReadDouble(); Elevation = binaryReader.ReadDouble(); MaterialStrength = (ConcreteStrength)binaryReader.ReadInt32(); IsPrefab = binaryReader.ReadBoolean(); } if (ver >= 3) { _topRebarDiaX = binaryReader.ReadDouble(); _topRebarSpacingX = binaryReader.ReadDouble(); _topRebarDiaY = binaryReader.ReadDouble(); _topRebarSpacingY = binaryReader.ReadDouble(); _botRebarDiaX = binaryReader.ReadDouble(); _botRebarSpacingX = binaryReader.ReadDouble(); _botRebarDiaY = binaryReader.ReadDouble(); _botRebarSpacingY = binaryReader.ReadDouble(); } IsInitializing = false; }
+        public override DbElement EleCopy(bool changeUid = false) { EbSlab ele = new EbSlab(); PubCopy(ele); ele.Thickness = this.Thickness; ele.Elevation = this.Elevation; ele.MaterialStrength = this.MaterialStrength; ele.IsPrefab = this.IsPrefab; ele.TopRebarDiaX = this.TopRebarDiaX; ele.TopRebarSpacingX = this.TopRebarSpacingX; ele.TopRebarDiaY = this.TopRebarDiaY; ele.TopRebarSpacingY = this.TopRebarSpacingY; ele.BotRebarDiaX = this.BotRebarDiaX; ele.BotRebarSpacingX = this.BotRebarSpacingX; ele.BotRebarDiaY = this.BotRebarDiaY; ele.BotRebarSpacingY = this.BotRebarSpacingY; if (changeUid) { ele.UniqueId = Guid.NewGuid().ToString(); } return ele; }
         public override void EleTips(out string str1, out string str2) { str1 = IsPrefab ? "预制楼板" : "现浇楼板"; str2 = $"厚度:{Thickness}mm 顶标高:{Elevation}mm"; }
         public override void EleMove_s(double X, double Y) { foreach (var pt in ConPts) { pt.MoveSelf(X, Y); } NotifyRefresh(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (var pt in ConPts) { pt.MoveSelf(X, Y, Z); } NotifyRefresh(); }

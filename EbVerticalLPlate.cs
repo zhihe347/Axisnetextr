@@ -315,6 +315,7 @@ namespace Axisnetextr
 
         public override void DataLoad(BinaryReader br)
         {
+            IsInitializing = true;
             int v = br.ReadInt32();
             if (v >= 1)
             {
@@ -325,6 +326,7 @@ namespace Axisnetextr
             if (v >= 7) { IsFlatPad = br.ReadBoolean(); }
             if (v >= 8) { Suppress2D = br.ReadBoolean(); }
             _if3D = true;
+            IsInitializing = false;
         }
 
         public override DbElement EleCopy(bool cUid = false)
