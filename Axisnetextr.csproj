@@ -167,6 +167,9 @@
     <Compile Include="PlugIn_WallSlabJoint.xaml.cs">
       <DependentUpon>PlugIn_WallSlabJoint.xaml</DependentUpon>
     </Compile>
+    <Compile Include="StructuralAnalysisWindow.xaml.cs">
+      <DependentUpon>StructuralAnalysisWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="SlabManager.cs" />
     <Compile Include="WallStateData.cs" />
@@ -210,6 +213,10 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="PlugIn_WallSlabJoint.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="StructuralAnalysisWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
