@@ -24,6 +24,10 @@ namespace Axisnetextr
         private List<EbVerticalLPlate> lPlates = new List<EbVerticalLPlate>();
         private List<EbSlabPlate> slabPlates = new List<EbSlabPlate>();
         private List<EbStraightPlate> straightPlates = new List<EbStraightPlate>();
+        private List<EbLShapedPlate> lShapedPlates = new List<EbLShapedPlate>();
+        private List<EbWallHole> wallHoles = new List<EbWallHole>();
+        private Dictionary<string, int[]> wallNodes = new Dictionary<string, int[]>(); // wall.UniqueId → [nBS,nBE,nTE,nTS]
+        private Dictionary<string, int[]> slabNodes = new Dictionary<string, int[]>(); // slab.UniqueId → [n1,n2,n3,n4]
         private Dictionary<ConcreteStrength, int> concMat = new Dictionary<ConcreteStrength, int>();
         private int steelMatTag = 0; // 钢筋 Steel02 材料标签
         private Dictionary<ConcreteStrength, int> concNDMat = new Dictionary<ConcreteStrength, int>(); // nDMaterial标签
@@ -42,20 +46,28 @@ namespace Axisnetextr
         public int LPlateCount { get { return lPlates.Count; } }
         public int SlabPlateCount { get { return slabPlates.Count; } }
         public int StraightPlateCount { get { return straightPlates.Count; } }
+        public int LShapedPlateCount { get { return lShapedPlates.Count; } }
         public int BoltSpringCount = 0;
         public int SkippedL = 0, SkippedS = 0, SkippedSt = 0;
         public double AvgStiffnessEta = 0;
-        public List<double[]> WallGeomData = new List<double[]>(); // 每片墙: [x1,y1,x2,y2,zBot,zTop]
+        public List<double[]> WallGeomData = new List<double[]>(); // 每片墙: [x1,y1,x2,y2,zBot,zTop, nx,ny,hT, extStart,extEnd]
         public List<double[]> SlabGeomData = new List<double[]>(); // 每块楼板: [x1,y1,x2,y2,x3,y3,x4,y4,z]
+        public Dictionary<int, double[]> NodePositions = new Dictionary<int, double[]>(); // nodeId→[x,y,z]
+        public List<double[]> SpringGeomData = new List<double[]>(); // [x,y,z,type, dx,dy,dz] type:0=L板(墙-楼板) 1=平钢板(楼板-楼板) 2=直钢板(墙-墙) 3=L型钢板(墙-墙转角)
+        public List<double[]> HoleData = new List<double[]>(); // [wallIdx, holeCx, holeCy, holeCz, halfLen, halfH, wallAngle]
 
         private class SpringData
         {
-            public int n1, n2, nW, nS;
+            public int n1, n2;
+            public int[] elem1Nodes;                 // n1 rigidLink到的4个壳节点
+            public int[] elem2Nodes;                 // n2 rigidLink到的4个壳节点
             public double Fa, Da, Fc, Dc, Fd, Dd, Vu;
             public bool isShearOnly;
-            public bool useOrient;                  // 是否使用局部坐标系
-            public double ox1, oy1, oz1;            // 局部 x' (法向=轴向拉压)
-            public double ox2, oy2, oz2;            // 局部 y' (沿墙=剪切)
+            public bool useOrient;
+            public double ox1, oy1, oz1, ox2, oy2, oz2;
+            public double bx, by, bz;
+            public bool isLShaped;
+            public double ax1, ay1, az1, ax2, ay2, az2, ax3, ay3, az3;
         }
         private List<SpringData> springPairs = new List<SpringData>();
         private List<global::System.Tuple<int, double, double, double>> dualNodes = new List<global::System.Tuple<int, double, double, double>>();
@@ -66,6 +78,7 @@ namespace Axisnetextr
         {
             int id = nodeId++;
             dualNodes.Add(new global::System.Tuple<int, double, double, double>(id, x, y, z));
+            NodePositions[id] = new[] { x, y, z };
             return id;
         }
 
@@ -78,6 +91,8 @@ namespace Axisnetextr
             if (walls.Count == 0 && slabs.Count == 0) return "";
 
             tcl.Clear(); nodeMap.Clear(); concMat.Clear(); concNDMat.Clear(); secCache.Clear(); gravityLoads.Clear(); WallNodeMap.Clear();
+            NodePositions.Clear(); SpringGeomData.Clear(); WallGeomData.Clear(); SlabGeomData.Clear();
+            wallNodes.Clear(); slabNodes.Clear(); wallSubdiv.Clear(); slabSubdiv.Clear();
             nodeId = 1; matId = 1; secId = 1; eleId = 1; BoltSpringCount = 0;
 
             Header();
@@ -102,6 +117,7 @@ namespace Axisnetextr
         private void ScanElements()
         {
             walls.Clear(); slabs.Clear(); lPlates.Clear(); slabPlates.Clear(); straightPlates.Clear();
+            lShapedPlates.Clear(); wallHoles.Clear();
             var seenIds = new HashSet<string>();
 
             Action<View> scan = (v) => {
@@ -114,6 +130,8 @@ namespace Axisnetextr
                     if (ele is EbVerticalLPlate lp && lp.ConPts.Count >= 4) lPlates.Add(lp);
                     if (ele is EbSlabPlate sp && sp.ConPts.Count >= 3) slabPlates.Add(sp);
                     if (ele is EbStraightPlate stp && stp.ConPts.Count >= 3) straightPlates.Add(stp);
+                    if (ele is EbLShapedPlate lsp && lsp.ConPts.Count >= 5) lShapedPlates.Add(lsp);
+                    if (ele is EbWallHole hole && hole.ConPts.Count >= 2) wallHoles.Add(hole);
                 }
             };
 
@@ -130,7 +148,7 @@ namespace Axisnetextr
             tcl.Add("# EasyBIM -> OpenSEES");
             tcl.Add("# " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             tcl.Add("# 墙板:" + walls.Count + " 楼板:" + slabs.Count);
-            tcl.Add("# L板:" + lPlates.Count + " 平钢板:" + slabPlates.Count + " 直钢板:" + straightPlates.Count);
+            tcl.Add("# L板:" + lPlates.Count + " 平钢板:" + slabPlates.Count + " 直钢板:" + straightPlates.Count + " L型钢板:" + lShapedPlates.Count);
             tcl.Add("# 单位: N, mm, MPa");
             tcl.Add("# =================================================================");
             tcl.Add("");
@@ -201,6 +219,7 @@ namespace Axisnetextr
             {
                 id = nodeId++;
                 nodeMap[key] = id;
+                NodePositions[id] = new[] { x, y, z };
             }
             return id;
         }
@@ -216,14 +235,21 @@ namespace Axisnetextr
                 double zB = wall.BotBaseElev, zT = wall.TopBaseElev;
                 DbPt wS = wall.ConPts[0];
                 DbPt wE = wall.ConPts[wall.ConPts.Count - 2];
-                Node(wS.X, wS.Y, zB); Node(wE.X, wE.Y, zB);
-                Node(wE.X, wE.Y, zT); Node(wS.X, wS.Y, zT);
+                int nBS = Node(wS.X, wS.Y, zB);
+                int nBE = Node(wE.X, wE.Y, zB);
+                int nTE = Node(wE.X, wE.Y, zT);
+                int nTS = Node(wS.X, wS.Y, zT);
+                wallNodes[wall.UniqueId] = new[] { nBS, nBE, nTE, nTS };
             }
             foreach (var slab in slabs)
             {
                 if (slab.ConPts.Count < 4) continue;
                 double z = slab.Elevation;
-                for (int i = 0; i < 4; i++) Node(slab.ConPts[i].X, slab.ConPts[i].Y, z);
+                int n0 = Node(slab.ConPts[0].X, slab.ConPts[0].Y, z);
+                int n1 = Node(slab.ConPts[1].X, slab.ConPts[1].Y, z);
+                int n2 = Node(slab.ConPts[2].X, slab.ConPts[2].Y, z);
+                int n3 = Node(slab.ConPts[3].X, slab.ConPts[3].Y, z);
+                slabNodes[slab.UniqueId] = new[] { n0, n1, n2, n3 };
             }
 
             // --- 预生成弹簧节点对 (投影法: 找板所属墙/楼板, 不依赖角部节点距离) ---
@@ -253,27 +279,24 @@ namespace Axisnetextr
             {
                 if (lp.ConPts.Count < 4 || lp.Suppress2D) continue;
                 double cx=lp.ConPts[0].X,cy=lp.ConPts[0].Y,cz=lp.ConPts[0].Z;
-                // 找最近墙: 投影到中心线, 找最近端点
-                int nW=0; double bestWD=double.MaxValue;
+                int[] wNodes=null; double bestWD=double.MaxValue;
                 foreach(var w in walls){
                     if(w.ConPts.Count<2)continue;
                     double zT=w.TopBaseElev,zB=w.BotBaseElev;
                     if(cz<zB-500||cz>zT+500)continue;
                     var r=nearestOnSeg(cx,cy,w.ConPts[0].X,w.ConPts[0].Y,w.ConPts[w.ConPts.Count-2].X,w.ConPts[w.ConPts.Count-2].Y);
-                    if(r.Item3<bestWD){bestWD=r.Item3; nW=Node(w.ConPts[0].X,w.ConPts[0].Y,zT);}
+                    if(r.Item3<bestWD){bestWD=r.Item3; wNodes=wallNodes[w.UniqueId];}
                 }
-                // 找最近楼板
-                int nS=0; double bestSD=double.MaxValue;
+                int[] sNodes=null; double bestSD=double.MaxValue;
                 foreach(var sl in slabs){
                     if(sl.ConPts.Count<4)continue;
                     if(Math.Abs(sl.Elevation-cz)>800)continue;
                     if(!pointInPoly(cx,cy,sl.ConPts))continue;
                     double dz=Math.Min(Math.Abs(sl.ConPts[0].X-cx)+Math.Abs(sl.ConPts[0].Y-cy), Math.Abs(sl.ConPts[2].X-cx)+Math.Abs(sl.ConPts[2].Y-cy));
-                    if(dz<bestSD){bestSD=dz; nS=Node(sl.ConPts[0].X,sl.ConPts[0].Y,sl.Elevation);}
+                    if(dz<bestSD){bestSD=dz; sNodes=slabNodes[sl.UniqueId];}
                 }
-                if(nW==0||nS==0||nW==nS){skippedL++; continue;}
+                if(wNodes==null||sNodes==null){skippedL++; continue;}
                 int n1=Node(cx,cy,cz);int n2=NewDualNode(cx,cy,cz);
-                // 局部坐标系: x'=法向(拉压), y'=沿墙(剪切), z'=竖向(剪切)
                 double dwx=lp.ConPts[1].X-cx, dwy=lp.ConPts[1].Y-cy;
                 double dwL=Math.Sqrt(dwx*dwx+dwy*dwy); if(dwL>0.01){dwx/=dwL;dwy/=dwL;}
                 double nwx=lp.ConPts[2].X-cx, nwy=lp.ConPts[2].Y-cy;
@@ -283,15 +306,15 @@ namespace Axisnetextr
                 var bb=CalcTensileBackbone(tpL,pwL,bdL,nbL,npL,lpDL,fc2,ft2);
                 double Fa=bb[0],Da=bb[1],Fc=bb[3],Dc=bb[4],Fd=bb[5],Dd=bb[6];
                 double Vu=CalcShearCapacity(tpL,pwL,bdL,nbL,npL,lpDL,ft2,100,140);
-                springPairs.Add(new SpringData{n1=n1,n2=n2,nW=nW,nS=nS,Fa=Fa,Da=Da,Fc=Fc,Dc=Dc,Fd=Fd,Dd=Dd,Vu=Vu,isShearOnly=false,
-                    useOrient=true, ox1=nwx,oy1=nwy,oz1=0, ox2=dwx,oy2=dwy,oz2=0});
+                springPairs.Add(new SpringData{n1=n1,n2=n2,elem1Nodes=wNodes,elem2Nodes=sNodes,Fa=Fa,Da=Da,Fc=Fc,Dc=Dc,Fd=Fd,Dd=Dd,Vu=Vu,isShearOnly=false,
+                    useOrient=true, ox1=nwx,oy1=nwy,oz1=0, ox2=dwx,oy2=dwy,oz2=0, bx=nwx,by=nwy,bz=0,
+                    ax1=nwx,ay1=nwy,az1=0, ax2=dwx,ay2=dwy,az2=0, ax3=0,ay3=0,az3=1});
             }
             foreach (var sp in slabPlates)
             {
                 if(sp.ConPts.Count<3)continue;
                 double cx=sp.ConPts[0].X,cy=sp.ConPts[0].Y,cz=sp.ConPts[0].Z;
-                // 平钢板连接相邻楼板, 找最近两块楼板
-                int nS1=0,nS2=0;double bestD1=double.MaxValue,bestD2=double.MaxValue;
+                int[] sNodes1=null,sNodes2=null;double bestD1=double.MaxValue,bestD2=double.MaxValue;
                 string sid1="",sid2="";
                 foreach(var sl in slabs){
                     if(sl.ConPts.Count<4)continue;
@@ -301,53 +324,225 @@ namespace Axisnetextr
                                  Math.Abs(sl.ConPts[1].X-cx)+Math.Abs(sl.ConPts[1].Y-cy)),
                         Math.Min(Math.Abs(sl.ConPts[2].X-cx)+Math.Abs(sl.ConPts[2].Y-cy),
                                  Math.Abs(sl.ConPts[3].X-cx)+Math.Abs(sl.ConPts[3].Y-cy)));
-                    int nid=Node(sl.ConPts[0].X,sl.ConPts[0].Y,sl.Elevation);
+                    int[] ns=slabNodes[sl.UniqueId];
                     string sid=sl.UniqueId;
-                    if(dz<bestD1){bestD2=bestD1;nS2=nS1;sid2=sid1;bestD1=dz;nS1=nid;sid1=sid;}
-                    else if(dz<bestD2&&sid!=sid1){bestD2=dz;nS2=nid;sid2=sid;}
+                    if(dz<bestD1){bestD2=bestD1;sNodes2=sNodes1;sid2=sid1;bestD1=dz;sNodes1=ns;sid1=sid;}
+                    else if(dz<bestD2&&sid!=sid1){bestD2=dz;sNodes2=ns;sid2=sid;}
                 }
-                if(nS1==0||nS2==0||nS1==nS2){skippedS++;continue;}
+                if(sNodes1==null||sNodes2==null){skippedS++;continue;}
                 int n1=Node(cx,cy,cz);int n2=NewDualNode(cx,cy,cz);
                 double tpS=sp.PlateThickness,pwS=sp.BaseHeight,bdS=sp.BoltDiameter;
                 int nbS=sp.BoltNumPerSide*2,npS=2;double lpDS=sp.BaseWidth-2*sp.EdgeDist;
                 var bb2=CalcTensileBackbone(tpS,pwS,bdS,nbS,npS,lpDS,fc2,ft2);
                 double Fa2=bb2[0],Da2=bb2[1],Fc2=bb2[3],Dc2=bb2[4],Fd2=bb2[5],Dd2=bb2[6];
                 double Vu2=CalcShearCapacity(tpS,pwS,bdS,nbS,npS,lpDS,ft2,100,140);
-                springPairs.Add(new SpringData{n1=n1,n2=n2,nW=nS1,nS=nS2,Fa=Fa2,Da=Da2,Fc=Fc2,Dc=Dc2,Fd=Fd2,Dd=Dd2,Vu=Vu2,isShearOnly=false});
+                springPairs.Add(new SpringData{n1=n1,n2=n2,elem1Nodes=sNodes1,elem2Nodes=sNodes2,Fa=Fa2,Da=Da2,Fc=Fc2,Dc=Dc2,Fd=Fd2,Dd=Dd2,Vu=Vu2,isShearOnly=false,
+                    bx=0,by=0,bz=1, ax1=0,ay1=0,az1=1, ax2=1,ay2=0,az2=0, ax3=0,ay3=1,az3=0});
             }
             foreach (var stp in straightPlates)
             {
                 if(stp.ConPts.Count<3)continue;
                 double cx=stp.ConPts[0].X,cy=stp.ConPts[0].Y,cz=stp.ConPts[0].Z;
-                int nW1=0,nW2=0;double bestD1=double.MaxValue,bestD2=double.MaxValue;
+                int[] wNodes1=null,wNodes2=null;double bestD1=double.MaxValue,bestD2=double.MaxValue;
                 foreach(var wa in walls){
                     if(wa.ConPts.Count<2)continue;
                     double zT=wa.TopBaseElev,zB=wa.BotBaseElev;
                     if(cz<zB-500||cz>zT+500)continue;
                     var r=nearestOnSeg(cx,cy,wa.ConPts[0].X,wa.ConPts[0].Y,wa.ConPts[wa.ConPts.Count-2].X,wa.ConPts[wa.ConPts.Count-2].Y);
-                    int nid=Node(wa.ConPts[0].X,wa.ConPts[0].Y,zT);
-                    if(r.Item3<bestD1){bestD2=bestD1;nW2=nW1;bestD1=r.Item3;nW1=nid;}
-                    else if(r.Item3<bestD2&&nid!=nW1){bestD2=r.Item3;nW2=nid;}
+                    int[] ns=wallNodes[wa.UniqueId];
+                    if(r.Item3<bestD1){bestD2=bestD1;wNodes2=wNodes1;bestD1=r.Item3;wNodes1=ns;}
+                    else if(r.Item3<bestD2&&ns!=wNodes1){bestD2=r.Item3;wNodes2=ns;}
                 }
-                if(nW1==0||nW2==0||nW1==nW2){skippedSt++;continue;}
+                if(wNodes1==null||wNodes2==null){skippedSt++;continue;}
                 int n1=Node(cx,cy,cz);int n2=NewDualNode(cx,cy,cz);
+                double sdx=stp.ConPts[1].X-cx, sdy=stp.ConPts[1].Y-cy;
+                double sL=Math.Sqrt(sdx*sdx+sdy*sdy); if(sL>0.01){sdx/=sL;sdy/=sL;}
+                double stBx=-sdy, stBy=sdx;
                 double tpSt=stp.PlateThickness,pwSt=stp.PlateHeight,bdSt=stp.BoltDiameter;
                 int nbSt=4,npSt=2;double lpDSt=90;
                 var bb3=CalcTensileBackbone(tpSt,pwSt,bdSt,nbSt,npSt,lpDSt,fc2,ft2);
                 double Fa3=bb3[0],Da3=bb3[1],Fc3=bb3[3],Dc3=bb3[4],Fd3=bb3[5],Dd3=bb3[6];
                 double Vu3=CalcShearCapacity(tpSt,pwSt,bdSt,nbSt,npSt,lpDSt,ft2,100,140);
-                springPairs.Add(new SpringData{n1=n1,n2=n2,nW=nW1,nS=nW2,Fa=Fa3,Da=Da3,Fc=Fc3,Dc=Dc3,Fd=Fd3,Dd=Dd3,Vu=Vu3,isShearOnly=true});
+                springPairs.Add(new SpringData{n1=n1,n2=n2,elem1Nodes=wNodes1,elem2Nodes=wNodes2,Fa=Fa3,Da=Da3,Fc=Fc3,Dc=Dc3,Fd=Fd3,Dd=Dd3,Vu=Vu3,isShearOnly=true,
+                    bx=stBx,by=stBy,bz=0, ax1=stBx,ay1=stBy,az1=0, ax2=sdx,ay2=sdy,az2=0, ax3=0,ay3=0,az3=1});
+            }
+            int skippedLs = 0;
+            foreach (var lsp in lShapedPlates)
+            {
+                if (lsp.ConPts.Count < 5) continue;
+                double cx = lsp.ConPts[0].X, cy = lsp.ConPts[0].Y, cz = lsp.ConPts[0].Z;
+                int[] lsWNodes1=null,lsWNodes2=null; double bestD1=double.MaxValue,bestD2=double.MaxValue;
+                foreach (var w in walls)
+                {
+                    if (w.ConPts.Count < 2) continue;
+                    double zT = w.TopBaseElev, zB = w.BotBaseElev;
+                    if (cz < zB - 500 || cz > zT + 500) continue;
+                    var r = nearestOnSeg(cx, cy, w.ConPts[0].X, w.ConPts[0].Y, w.ConPts[w.ConPts.Count - 2].X, w.ConPts[w.ConPts.Count - 2].Y);
+                    int[] ns=wallNodes[w.UniqueId];
+                    if (r.Item3 < bestD1) { bestD2 = bestD1; lsWNodes2 = lsWNodes1; bestD1 = r.Item3; lsWNodes1 = ns; }
+                    else if (r.Item3 < bestD2 && ns != lsWNodes1) { bestD2 = r.Item3; lsWNodes2 = ns; }
+                }
+                if (lsWNodes1 == null || lsWNodes2 == null) { skippedLs++; continue; }
+                int n1 = Node(cx, cy, cz); int n2 = NewDualNode(cx, cy, cz);
+                // 螺栓对穿方向: 两腿法向量的平均方向(角平分线)
+                double n1x = lsp.ConPts[2].X - cx, n1y = lsp.ConPts[2].Y - cy;
+                double n1L = Math.Sqrt(n1x * n1x + n1y * n1y); if (n1L > 0.01) { n1x /= n1L; n1y /= n1L; }
+                double n2x = lsp.ConPts[4].X - cx, n2y = lsp.ConPts[4].Y - cy;
+                double n2L = Math.Sqrt(n2x * n2x + n2y * n2y); if (n2L > 0.01) { n2x /= n2L; n2y /= n2L; }
+                double lsBx = n1x + n2x, lsBy = n1y + n2y;
+                double lsBL = Math.Sqrt(lsBx * lsBx + lsBy * lsBy); if (lsBL > 0.01) { lsBx /= lsBL; lsBy /= lsBL; }
+                double tpLs = lsp.PlateThickness, pwLs = lsp.PlateHeight, bdLs = lsp.BoltDiameter;
+                int nbLs = 4, npLs = 2; double lpDLs = 90;
+                var bb4 = CalcTensileBackbone(tpLs, pwLs, bdLs, nbLs, npLs, lpDLs, fc2, ft2);
+                double Fa4 = bb4[0], Da4 = bb4[1], Fc4 = bb4[3], Dc4 = bb4[4], Fd4 = bb4[5], Dd4 = bb4[6];
+                double Vu4 = CalcShearCapacity(tpLs, pwLs, bdLs, nbLs, npLs, lpDLs, ft2, 100, 140);
+                springPairs.Add(new SpringData { n1 = n1, n2 = n2, elem1Nodes = lsWNodes1, elem2Nodes = lsWNodes2, Fa = Fa4, Da = Da4, Fc = Fc4, Dc = Dc4, Fd = Fd4, Dd = Dd4, Vu = Vu4, isShearOnly = true,
+                    bx = lsBx, by = lsBy, bz = 0, isLShaped = true,
+                    ax1 = lsBx, ay1 = lsBy, az1 = 0, ax2 = -lsBy, ay2 = lsBx, az2 = 0, ax3 = 0, ay3 = 0, az3 = 1 });
             }
             SkippedL = skippedL; SkippedS = skippedS; SkippedSt = skippedSt;
-            tcl.Add(string.Format("# 弹簧预生成: L板跳过{0} 平钢板跳过{1} 直钢板跳过{2}", skippedL, skippedS, skippedSt));
+            tcl.Add(string.Format("# 弹簧预生成: L板跳过{0} 平钢板跳过{1} 直钢板跳过{2} L型钢板跳过{3}", skippedL, skippedS, skippedSt, skippedLs));
+
+            // 收集弹簧几何数据 [x,y,z,type,halfGap, ax1..az3]  14个值
+            SpringGeomData.Clear();
+            foreach (var sd in springPairs)
+            {
+                if (!NodePositions.TryGetValue(sd.n1, out var p1)) continue;
+                int type = sd.isLShaped ? 3 : (sd.isShearOnly ? 2 : (sd.useOrient ? 0 : 1));
+                double hg = type == 1 ? 75 : 100;
+                SpringGeomData.Add(new[] { p1[0], p1[1], p1[2], (double)type, hg,
+                    sd.ax1, sd.ay1, sd.az1, sd.ax2, sd.ay2, sd.az2, sd.ax3, sd.ay3, sd.az3 });
+            }
+
+            // 收集洞口数据 [wallIdx, t0, t1, zBot, zTop] — 用洞口两端点直接匹配
+            HoleData.Clear();
+            for (int hi = 0; hi < wallHoles.Count; hi++)
+            {
+                var hole = wallHoles[hi];
+                if (hole.ConPts.Count < 2) continue;
+                double hx1 = hole.ConPts[0].X, hy1 = hole.ConPts[0].Y;
+                double hx2 = hole.ConPts[1].X, hy2 = hole.ConPts[1].Y;
+                int bestWi = -1; double bestSum = double.MaxValue;
+                for (int wi = 0; wi < walls.Count; wi++)
+                {
+                    var w = walls[wi];
+                    if (w.ConPts.Count < 2) continue;
+                    // Z高程检查: 洞口Z应接近墙底标高(洞口ConPts Z=楼层底标高)
+                    double wzB = w.BotBaseElev, wzT = w.TopBaseElev;
+                    double hz = hole.ConPts[0].Z;
+                    if (Math.Abs(hz - wzB) > 100) continue; // 洞口Z必须≈墙底Z, 容差100mm
+                    double wx1 = w.ConPts[0].X, wy1 = w.ConPts[0].Y;
+                    double wx2 = w.ConPts[w.ConPts.Count - 2].X, wy2 = w.ConPts[w.ConPts.Count - 2].Y;
+                    double wdx = wx2 - wx1, wdy = wy2 - wy1;
+                    double wLenSq = wdx * wdx + wdy * wdy;
+                    if (wLenSq < 10000) continue;
+                    double t1 = ((hx1 - wx1) * wdx + (hy1 - wy1) * wdy) / wLenSq;
+                    double t2 = ((hx2 - wx1) * wdx + (hy2 - wy1) * wdy) / wLenSq;
+                    if (t1 < -0.02 || t1 > 1.02 || t2 < -0.02 || t2 > 1.02) continue;
+                    double px1 = wx1 + t1 * wdx, py1 = wy1 + t1 * wdy;
+                    double px2 = wx1 + t2 * wdx, py2 = wy1 + t2 * wdy;
+                    double d1 = Math.Sqrt((hx1 - px1) * (hx1 - px1) + (hy1 - py1) * (hy1 - py1));
+                    double d2 = Math.Sqrt((hx2 - px2) * (hx2 - px2) + (hy2 - py2) * (hy2 - py2));
+                    if (d1 > 100 || d2 > 100) continue;
+                    double sum = d1 + d2;
+                    if (sum < bestSum) { bestSum = sum; bestWi = wi; }
+                }
+                if (bestWi < 0) continue;
+                var bw = walls[bestWi];
+                double bdx = bw.ConPts[bw.ConPts.Count - 2].X - bw.ConPts[0].X;
+                double bdy = bw.ConPts[bw.ConPts.Count - 2].Y - bw.ConPts[0].Y;
+                double bLenSq = bdx * bdx + bdy * bdy;
+                double ht0 = ((hx1 - bw.ConPts[0].X) * bdx + (hy1 - bw.ConPts[0].Y) * bdy) / bLenSq;
+                double ht1 = ((hx2 - bw.ConPts[0].X) * bdx + (hy2 - bw.ConPts[0].Y) * bdy) / bLenSq;
+                if (ht0 > ht1) { var tmp = ht0; ht0 = ht1; ht1 = tmp; }
+                ht0 = Math.Max(0, ht0); ht1 = Math.Min(1, ht1);
+                double zB = bw.BotBaseElev, zT = bw.TopBaseElev;
+                double hZBot = hole.SillHeight > 0 ? zB + hole.SillHeight : zB;
+                double hZTop = hZBot + hole.OpeningHeight;
+                if (hZTop > zT) hZTop = zT;
+                if (ht1 - ht0 < 0.01 || hZTop - hZBot < 50) continue;
+                HoleData.Add(new[] { (double)bestWi, ht0, ht1, hZBot, hZTop });
+            }
+
+            // 收集每片墙上的弹簧位置, 用于壳单元剖分(必须在节点输出前!)
+            wallSubdiv.Clear();
+            foreach (var wall in walls)
+            {
+                if (wall.ConPts.Count < 2) continue;
+                double zB = wall.BotBaseElev, zT = wall.TopBaseElev;
+                var pts = new List<global::System.Tuple<double, int, int, int>>();
+                foreach (var sd in springPairs)
+                {
+                    int[] springNode = null;
+                    if (MatchNodes(sd.elem1Nodes, wallNodes[wall.UniqueId])) springNode = new[] { sd.n1, sd.elem1Nodes[0] };
+                    else if (sd.elem2Nodes != null && MatchNodes(sd.elem2Nodes, wallNodes[wall.UniqueId])) springNode = new[] { sd.n2, sd.elem2Nodes[0] };
+                    if (springNode == null) continue;
+                    if (!NodePositions.TryGetValue(springNode[0], out var spPos)) continue;
+                    double wx1 = wall.ConPts[0].X, wy1 = wall.ConPts[0].Y;
+                    double wx2 = wall.ConPts[wall.ConPts.Count - 2].X, wy2 = wall.ConPts[wall.ConPts.Count - 2].Y;
+                    double wdx = wx2 - wx1, wdy = wy2 - wy1;
+                    double wLenSq = wdx * wdx + wdy * wdy;
+                    if (wLenSq < 10) continue;
+                    double t = ((spPos[0] - wx1) * wdx + (spPos[1] - wy1) * wdy) / wLenSq;
+                    if (t < -0.02 || t > 1.02) continue;
+                    int nBot = Node(spPos[0], spPos[1], zB);
+                    int nTop = springNode[0];
+                    pts.Add(new global::System.Tuple<double, int, int, int>(t, nBot, nTop, springNode[0]));
+                }
+                pts.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+                var merged = new List<global::System.Tuple<double, int, int, int>>();
+                foreach (var p in pts)
+                {
+                    if (merged.Count == 0 || p.Item1 - merged[merged.Count - 1].Item1 > 0.01)
+                        merged.Add(p);
+                }
+                if (merged.Count > 0)
+                    wallSubdiv[wall.UniqueId] = merged;
+            }
+
+            // 收集楼板上的弹簧位置, 用于壳单元剖分
+            slabSubdiv.Clear();
+            foreach (var sl in slabs)
+            {
+                if (sl.ConPts.Count < 4) continue;
+                var pts = new List<global::System.Tuple<int, double, double>>();
+                foreach (var sd in springPairs)
+                {
+                    int[] sn = null;
+                    if (MatchNodes(sd.elem1Nodes, slabNodes[sl.UniqueId])) sn = new[] { sd.n1 };
+                    else if (sd.elem2Nodes != null && MatchNodes(sd.elem2Nodes, slabNodes[sl.UniqueId])) sn = new[] { sd.n2 };
+                    if (sn == null) continue;
+                    if (!NodePositions.TryGetValue(sn[0], out var spPos)) continue;
+                    pts.Add(new global::System.Tuple<int, double, double>(sn[0], spPos[0], spPos[1]));
+                }
+                if (pts.Count > 0)
+                    slabSubdiv[sl.UniqueId] = pts;
+            }
 
             foreach (var kvp in nodeMap.OrderBy(k => k.Value))
             {
                 string[] p = kvp.Key.Split('_');
                 tcl.Add(string.Format("node {0}  {1}  {2}  {3};", kvp.Value, p[0], p[1], p[2]));
             }
+            // 双节点也要输出(壳剖分可能引用)
+            foreach (var dn in dualNodes)
+                tcl.Add(string.Format("node {0}  {1:F1}  {2:F1}  {3:F1};", dn.Item1, dn.Item2, dn.Item3, dn.Item4));
             tcl.Add("");
         }
+
+        private static bool MatchNodes(int[] n1, int[] n2)
+        {
+            if (n1 == null || n2 == null || n1.Length < 4 || n2.Length < 4) return false;
+            var s = new HashSet<int>(n2);
+            return s.Contains(n1[0]) && s.Contains(n1[1]) && s.Contains(n1[2]) && s.Contains(n1[3]);
+        }
+
+        // wall.UniqueId → [(t, nBot, nTop, nSpring), ...] sorted by t
+        private Dictionary<string, List<global::System.Tuple<double, int, int, int>>> wallSubdiv
+            = new Dictionary<string, List<global::System.Tuple<double, int, int, int>>>();
+        // slab.UniqueId → [(springNodeId, px, py), ...]
+        private Dictionary<string, List<global::System.Tuple<int, double, double>>> slabSubdiv
+            = new Dictionary<string, List<global::System.Tuple<int, double, double>>>();
 
         // ========== 截面（墙7层含钢筋+楼板7层含PlateRebar）==========
         private void WriteSections()
@@ -387,10 +582,10 @@ namespace Axisnetextr
             }
         }
 
-        // ========== 墙板（竖向壳，4节点沿墙中线：底1,底2,顶2,顶1）==========
+        // ========== 墙板（竖向壳，弹簧位置剖分节点插入→多段壳）==========
         private void WriteWalls()
         {
-            tcl.Add("# --- 墙板 ShellMITC4 (竖向) ---");
+            tcl.Add("# --- 墙板 ShellMITC4 (钢板位置剖分) ---");
             foreach (var wall in walls)
             {
                 if (wall.ConPts.Count < 2) continue;
@@ -401,13 +596,45 @@ namespace Axisnetextr
                 if (H < 10) continue;
                 if (H > MaxWallHeight) MaxWallHeight = H;
 
-                int n1 = Node(wS.X, wS.Y, zB); // 底-起点
-                int n2 = Node(wE.X, wE.Y, zB); // 底-终点
-                int n3 = Node(wE.X, wE.Y, zT); // 顶-终点
-                int n4 = Node(wS.X, wS.Y, zT); // 顶-起点
+                int nBS = Node(wS.X, wS.Y, zB);
+                int nTS = Node(wS.X, wS.Y, zT);
+                int nBE = Node(wE.X, wE.Y, zB);
+                int nTE = Node(wE.X, wE.Y, zT);
 
-                WallNodeMap[wall.UniqueId] = new[] { n1, n2, n3, n4 };
-                WallGeomData.Add(new[] { wS.X, wS.Y, wE.X, wE.Y, zB, zT });
+                WallNodeMap[wall.UniqueId] = new[] { nBS, nBE, nTE, nTS };
+                double wdx=wE.X-wS.X, wdy=wE.Y-wS.Y, wlen=Math.Sqrt(wdx*wdx+wdy*wdy);
+                double nx=wlen>1?-wdy/wlen:0, ny=wlen>1?wdx/wlen:1;
+                double hT=wall.Thickness/2.0;
+                double extDistS=0, extDistE=0;
+                foreach(var w2 in walls){
+                    if(w2.UniqueId==wall.UniqueId||w2.ConPts.Count<2)continue;
+                    double w2x1=w2.ConPts[0].X,w2y1=w2.ConPts[0].Y;
+                    double w2x2=w2.ConPts[w2.ConPts.Count-2].X,w2y2=w2.ConPts[w2.ConPts.Count-2].Y;
+                    double w2dx=w2x2-w2x1,w2dy=w2y2-w2y1;
+                    double w2len=Math.Sqrt(w2dx*w2dx+w2dy*w2dy);
+                    if(w2len<10)continue;
+                    double dot=Math.Abs(wdx*w2dx+wdy*w2dy)/(wlen*w2len);
+                    if(dot>0.1)continue;
+                    double n2x=-w2dy/w2len, n2y=w2dx/w2len;
+                    double hT2=w2.Thickness/2.0;
+                    double projS=((wS.X-w2x1)*w2dx+(wS.Y-w2y1)*w2dy)/w2len;
+                    if(projS>-50&&projS<w2len+50){
+                        double projX=w2x1+projS*w2dx/w2len, projY=w2y1+projS*w2dy/w2len;
+                        double sign=((wS.X-projX)*n2x+(wS.Y-projY)*n2y)>0?1:-1;
+                        double faceX=projX+sign*hT2*n2x, faceY=projY+sign*hT2*n2y;
+                        double dist=(faceX-wS.X)*nx+(faceY-wS.Y)*ny;
+                        if(dist>0)extDistS=Math.Max(extDistS,Math.Min(dist,hT*1.5));
+                    }
+                    double projE=((wE.X-w2x1)*w2dx+(wE.Y-w2y1)*w2dy)/w2len;
+                    if(projE>-50&&projE<w2len+50){
+                        double projX=w2x1+projE*w2dx/w2len, projY=w2y1+projE*w2dy/w2len;
+                        double sign=((wE.X-projX)*n2x+(wE.Y-projY)*n2y)>0?1:-1;
+                        double faceX=projX+sign*hT2*n2x, faceY=projY+sign*hT2*n2y;
+                        double dist=(faceX-wE.X)*nx+(faceY-wE.Y)*ny;
+                        if(dist>0)extDistE=Math.Max(extDistE,Math.Min(dist,hT*1.5));
+                    }
+                }
+                WallGeomData.Add(new[] { wS.X, wS.Y, wE.X, wE.Y, zB, zT, nx, ny, hT, extDistS, extDistE });
 
                 string key = string.Format("wall_{0}_{1}_V{2}@{3}_H{4}@{5}",
                     (int)wall.Thickness, (int)wall.MaterialStrength,
@@ -416,16 +643,45 @@ namespace Axisnetextr
                 secCache.TryGetValue(key, out int sid);
                 if (sid == 0) sid = 1;
 
-                int e = eleId++;
-                tcl.Add(string.Format("element ShellMITC4 {0}  {1} {2} {3} {4}  {5};  # 墙 L={6} H={7} t={8}",
-                    e, n1, n2, n3, n4, sid, (int)wall.WallLength, (int)H, (int)wall.Thickness));
-
-                // 自重: t×L×H × ρg → 均分4节点
-                double w = wall.Thickness * wall.WallLength * H * 2.354e-5;
-                foreach (int n in new[] { n1, n2, n3, n4 })
+                // 剖分壳单元: 有弹簧位置→多段, 无→一段
+                if (zB < 500 && wallSubdiv.TryGetValue(wall.UniqueId, out var divs) && divs.Count > 0)
                 {
-                    if (!gravityLoads.ContainsKey(n)) gravityLoads[n] = 0;
-                    gravityLoads[n] += w / 4.0;
+                    var allNodes = new List<int[]>();
+                    allNodes.Add(new[] { nBS, nTS });
+                    foreach (var d in divs) allNodes.Add(new[] { d.Item2, d.Item3 });
+                    allNodes.Add(new[] { nBE, nTE });
+                    double totalLen = wall.WallLength;
+                    for (int i = 0; i < allNodes.Count - 1; i++)
+                    {
+                        double segFrac;
+                        if (allNodes.Count == 2) segFrac = 1.0;
+                        else if (i == 0) segFrac = divs[0].Item1;
+                        else if (i == allNodes.Count - 2) segFrac = 1.0 - divs[divs.Count - 1].Item1;
+                        else segFrac = divs[i].Item1 - divs[i - 1].Item1;
+                        int e = eleId++;
+                        tcl.Add(string.Format("element ShellMITC4 {0}  {1} {2} {3} {4}  {5};  # 墙段{6}/{7}",
+                            e, allNodes[i][0], allNodes[i + 1][0], allNodes[i + 1][1], allNodes[i][1], sid,
+                            i + 1, allNodes.Count - 1));
+                        segFrac = Math.Max(0.01, Math.Min(1.0, segFrac));
+                        double segW = wall.Thickness * totalLen * H * 2.354e-5 * segFrac;
+                        foreach (int n in new[] { allNodes[i][0], allNodes[i + 1][0], allNodes[i + 1][1], allNodes[i][1] })
+                        {
+                            if (!gravityLoads.ContainsKey(n)) gravityLoads[n] = 0;
+                            gravityLoads[n] += segW / 4.0;
+                        }
+                    }
+                }
+                else
+                {
+                    int e = eleId++;
+                    tcl.Add(string.Format("element ShellMITC4 {0}  {1} {2} {3} {4}  {5};  # 墙 L={6} H={7} t={8}",
+                        e, nBS, nBE, nTE, nTS, sid, (int)wall.WallLength, (int)H, (int)wall.Thickness));
+                    double w = wall.Thickness * wall.WallLength * H * 2.354e-5;
+                    foreach (int n in new[] { nBS, nBE, nTE, nTS })
+                    {
+                        if (!gravityLoads.ContainsKey(n)) gravityLoads[n] = 0;
+                        gravityLoads[n] += w / 4.0;
+                    }
                 }
             }
             tcl.Add("");
@@ -475,16 +731,36 @@ namespace Axisnetextr
                     slab.ConPts[1].X, slab.ConPts[1].Y, slab.ConPts[2].X, slab.ConPts[2].Y,
                     slab.ConPts[3].X, slab.ConPts[3].Y, slab.Elevation });
 
-                int e = eleId++;
-                tcl.Add(string.Format("element ShellMITC4 {0}  {1} {2} {3} {4}  {5};  # 楼板 t={6}",
-                    e, n[0], n[1], n[2], n[3], ss, (int)slab.Thickness));
-
-                double area = PolygonArea(slab.ConPts);
-                double w = area * slab.Thickness * 2.354e-5;
-                for (int i = 0; i < 4; i++)
+                // 剖分: 单弹簧→4 MITC3三角, 多弹簧或无→原MITC4
+                if (slabSubdiv.TryGetValue(slab.UniqueId, out var sdivs) && sdivs.Count == 1)
                 {
-                    if (!gravityLoads.ContainsKey(n[i])) gravityLoads[n[i]] = 0;
-                    gravityLoads[n[i]] += w / 4.0;
+                    int P = sdivs[0].Item1;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        int e = eleId++;
+                        tcl.Add(string.Format("element ShellMITC3 {0}  {1} {2} {3}  {4};  # 楼板三角{5}/4",
+                            e, P, n[i], n[(i + 1) % 4], ss, i + 1));
+                    }
+                    double area = PolygonArea(slab.ConPts);
+                    double w = area * slab.Thickness * 2.354e-5 / 5.0;
+                    foreach (int nd in new[] { n[0], n[1], n[2], n[3], P })
+                    {
+                        if (!gravityLoads.ContainsKey(nd)) gravityLoads[nd] = 0;
+                        gravityLoads[nd] += w;
+                    }
+                }
+                else
+                {
+                    int e = eleId++;
+                    tcl.Add(string.Format("element ShellMITC4 {0}  {1} {2} {3} {4}  {5};  # 楼板 t={6}",
+                        e, n[0], n[1], n[2], n[3], ss, (int)slab.Thickness));
+                    double area = PolygonArea(slab.ConPts);
+                    double w = area * slab.Thickness * 2.354e-5;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if (!gravityLoads.ContainsKey(n[i])) gravityLoads[n[i]] = 0;
+                        gravityLoads[n[i]] += w / 4.0;
+                    }
                 }
             }
             tcl.Add("");
@@ -552,9 +828,12 @@ namespace Axisnetextr
                     }
                 }
             }
-            // 多层: 上层墙底直连下层墙顶 (绕过楼板约束链冲突)
+            // 多层: 上层墙底直连下层墙顶 —— 调试开关
+            bool ENABLE_UPPER_WALL = true; // 第2步: 原始角节点逻辑, 不加剖分节点
             int upperWallConnected = 0;
-            var upperWallDone = new HashSet<int>(); // 追踪已被equalDOF覆盖的上层墙底节点
+            var upperWallDone = new HashSet<int>();
+            if (ENABLE_UPPER_WALL)
+            {
             // 收集所有下层墙顶节点
             var lowerWallTopNodes = new List<global::System.Tuple<double, double, double, int>>();
             foreach (var wall in walls)
@@ -571,15 +850,25 @@ namespace Axisnetextr
                 double zB = wall.BotBaseElev;
                 if (zB < 500) continue; // 跳过基底墙
                 DbPt wS = wall.ConPts[0], wE = wall.ConPts[wall.ConPts.Count - 2];
-                int[] wbNodes = { Node(wS.X, wS.Y, zB), Node(wE.X, wE.Y, zB) };
-                foreach (int wbN in wbNodes)
+                double wdx = wE.X - wS.X, wdy = wE.Y - wS.Y;
+                // 角部+剖分中间底部节点
+                var botNodes = new List<global::System.Tuple<int, double, double>>();
+                botNodes.Add(new global::System.Tuple<int, double, double>(Node(wS.X, wS.Y, zB), wS.X, wS.Y));
+                botNodes.Add(new global::System.Tuple<int, double, double>(Node(wE.X, wE.Y, zB), wE.X, wE.Y));
+                if (wallSubdiv.TryGetValue(wall.UniqueId, out var divs))
+                    foreach (var d in divs)
+                    {
+                        double px = wS.X + d.Item1 * wdx, py = wS.Y + d.Item1 * wdy;
+                        botNodes.Add(new global::System.Tuple<int, double, double>(d.Item2, px, py));
+                    }
+                foreach (var bn in botNodes)
                 {
-                    // 找同标高最近的下层墙顶节点
+                    int wbN = bn.Item1; double bx = bn.Item2, by = bn.Item3;
                     double bestD = 500 * 500; int bestWT = 0;
                     foreach (var wt in lowerWallTopNodes)
                     {
                         if (Math.Abs(wt.Item3 - zB) > 500) continue;
-                        double dx = wt.Item1 - wS.X, dy = wt.Item2 - wS.Y;
+                        double dx = wt.Item1 - bx, dy = wt.Item2 - by;
                         double d2 = dx * dx + dy * dy;
                         if (d2 < bestD && wt.Item4 != wbN) { bestD = d2; bestWT = wt.Item4; }
                     }
@@ -591,7 +880,7 @@ namespace Axisnetextr
                     }
                 }
             }
-            // 多层: 未被equalDOF覆盖的上层墙底节点全约束XYZ (楼板刚性隔板假定)
+            // 多层: 未被equalDOF覆盖的上层墙底节点全约束XYZ (含剖分中间节点)
             int safetyFixed = 0;
             var safetyDone = new HashSet<int>();
             foreach (var wall in walls)
@@ -601,9 +890,12 @@ namespace Axisnetextr
                 if (zB < 500) continue;
                 int nBS = Node(wall.ConPts[0].X, wall.ConPts[0].Y, zB);
                 int nBE = Node(wall.ConPts[wall.ConPts.Count-2].X, wall.ConPts[wall.ConPts.Count-2].Y, zB);
-                foreach (int n in new[]{nBS, nBE})
+                var allBotNodes = new List<int> { nBS, nBE };
+                if (wallSubdiv.TryGetValue(wall.UniqueId, out var sdivs))
+                    foreach (var d in sdivs) allBotNodes.Add(d.Item2);
+                foreach (int n in allBotNodes)
                 {
-                    if (upperWallDone.Contains(n)) continue; // 已由equalDOF覆盖
+                    if (upperWallDone.Contains(n)) continue;
                     if (safetyDone.Add(n))
                     {
                         tcl.Add(string.Format("fix {0}  1 1 1 0 0 0;  # 上层墙底全约束(刚性楼板)", n));
@@ -613,6 +905,7 @@ namespace Axisnetextr
             }
             if (safetyFixed > 0)
                 tcl.Add(string.Format("# 上层墙底全约束: {0}个", safetyFixed));
+            } // END ENABLE_UPPER_WALL
             // 未连接的楼板节点：至少固定一个角XYZ，其余Z向约束
             int zFixed = 0;
             foreach (var slab in slabs)
@@ -724,23 +1017,20 @@ namespace Axisnetextr
 
         private void WriteSprings()
         {
-            tcl.Add("# --- 螺栓连接节点弹簧 (论文1: 每板位双节点+equalDOF+zeroLength L=0) ---");
-
-            foreach (var dn in dualNodes)
-                tcl.Add(string.Format("node {0}  {1:F1}  {2:F1}  {3:F1};", dn.Item1, dn.Item2, dn.Item3, dn.Item4));
-            tcl.Add("");
+            tcl.Add("# --- 螺栓连接弹簧 (壳节点直连, 仅非墙侧加equalDOF) ---");
 
             if (eleStartSpring == 0) eleStartSpring = eleId;
             BoltSpringCount = 0;
             var fixedRot = new HashSet<int>();
             foreach (var sd in springPairs)
             {
-                int n1 = sd.n1, n2 = sd.n2, nW = sd.nW, nS = sd.nS;
+                int n1 = sd.n1, n2 = sd.n2;
+                int c1 = sd.elem1Nodes[0], c2 = sd.elem2Nodes[0];
                 double Fa = sd.Fa, Da = sd.Da, Fc = sd.Fc, Dc = sd.Dc, Fd = sd.Fd, Dd = sd.Dd, Vu = sd.Vu;
                 bool isShearOnly = sd.isShearOnly;
 
-                tcl.Add(string.Format("equalDOF {0} {1}  1 2 3;  # 弹簧→结构节点1", nW, n1));
-                tcl.Add(string.Format("equalDOF {0} {1}  1 2 3;  # 弹簧→结构节点2", nS, n2));
+                tcl.Add(string.Format("equalDOF {0} {1}  1 2 3;  # n1→角节点", c1, n1));
+                tcl.Add(string.Format("equalDOF {0} {1}  1 2 3;  # n2→角节点", c2, n2));
                 if (fixedRot.Add(n1)) tcl.Add(string.Format("fix {0}  0 0 0 1 1 1;", n1));
                 if (fixedRot.Add(n2)) tcl.Add(string.Format("fix {0}  0 0 0 1 1 1;", n2));
                 AddHystereticSpring(n1, n2, Fa, Da, Fc, Dc, Fd, Dd, Vu, isShearOnly,
@@ -1038,27 +1328,19 @@ namespace Axisnetextr
                 tcl.Add("");
             }
 
+            int totalNodes = nodeId - 1;
+
             tcl.Add("# --- 分析设置 ---");
-            tcl.Add("constraints Plain;");
+            tcl.Add("constraints Transformation;");
             tcl.Add("numberer RCM;");
             tcl.Add("system UmfPack;");
             tcl.Add("test NormDispIncr 1.0e-6 30 0;");
             tcl.Add("algorithm Newton;");
             tcl.Add("integrator LoadControl 0.1;");
             tcl.Add("analysis Static;");
-            tcl.Add("");
-            tcl.Add("# --- 运行静力分析 (10步 = 全部荷载) ---");
             tcl.Add("set ok [analyze 10];");
-            tcl.Add("if {$ok != 0} {");
-            tcl.Add("  puts \"WARNING: 分析未收敛, 尝试ModifiedNewton...\";");
-            tcl.Add("  test NormDispIncr 1.0e-4 100 0;");
-            tcl.Add("  algorithm ModifiedNewton;");
-            tcl.Add("  set ok [analyze 10];");
-            tcl.Add("}");
             tcl.Add("");
 
-            // 模态分析
-            int totalNodes = nodeId - 1;
             tcl.Add("# --- 模态分析 (6阶) ---");
             tcl.Add("set lambda [eigen 6];");
             tcl.Add("set pi 3.14159265359;");
@@ -1071,7 +1353,6 @@ namespace Axisnetextr
             tcl.Add(string.Format("for {{set i 1}} {{$i <= 6}} {{incr i}} {{"));
             tcl.Add(string.Format("  recorder Node -file eigen_mode$i.txt -nodeRange 1 {0} -dof 1 2 3 \"eigen $i\";", totalNodes));
             tcl.Add("}");
-            tcl.Add("set okEigen [analyze 1];");
             tcl.Add("modalProperties 6;");
             tcl.Add("");
 
@@ -1151,12 +1432,16 @@ namespace Axisnetextr
         public string RebarSuggestion = "";
 
         // 建筑几何 (用于振型可视化)
-        public List<double[]> WallGeom = new List<double[]>(); // 每片墙: [x1,y1, x2,y2, zBot, zTop]
+        public List<double[]> WallGeom = new List<double[]>(); // 每片墙: [x1,y1, x2,y2, zBot, zTop, nx, ny, hT, extS, extE]
         public List<int[]> WallNodes = new List<int[]>();     // 每片墙: [nBotS,nBotE,nTopE,nTopS] 对应节点ID
         public List<double[]> SlabGeom = new List<double[]>(); // 每块楼板: [x1,y1, x2,y2, x3,y3, x4,y4, z]
 
         // 文件
-        public string TclPath = "", LogPath = "", Html3DPath = "";
+        public string TclPath = "", LogPath = "", Html3DPath = "", AnalysisModelHtmlPath = "";
+
+        // 分析模型演示
+        public List<double[]> SpringGeom = new List<double[]>(); // [x,y,z,type,halfGap, ax1..az3] 14值
+        public List<double[]> HoleData = new List<double[]>();   // [wallIdx, t0, t1, zBot, zTop]
     }
 
     // ================================================================
@@ -1230,12 +1515,20 @@ namespace Axisnetextr
                 for (int i = 0; i < exporter.WallGeomData.Count; i++)
                 {
                     var w = exporter.WallGeomData[i];
-                    data.WallGeom.Add(new[] { w[0], w[1], w[2], w[3], w[4], w[5] });
+                    data.WallGeom.Add(new[] { w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10] });
                 }
                 foreach (var wn in exporter.WallNodeMap.Values)
                     data.WallNodes.Add(new[] { wn[0], wn[1], wn[2], wn[3] });
                 foreach (var sg in exporter.SlabGeomData)
                     data.SlabGeom.Add(new[] { sg[0], sg[1], sg[2], sg[3], sg[4], sg[5], sg[6], sg[7], sg[8] });
+                foreach (var sp in exporter.SpringGeomData)
+                    data.SpringGeom.Add(new[] { sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], sp[6], sp[7], sp[8], sp[9], sp[10], sp[11], sp[12], sp[13] });
+                foreach (var h in exporter.HoleData)
+                    data.HoleData.Add(new[] { h[0], h[1], h[2], h[3], h[4] });
+
+                // 生成分析模型3D演示 (不依赖求解结果)
+                GenerateAnalysisModelViewer(workDir, data);
+                data.AnalysisModelHtmlPath = Path.Combine(workDir, "analysis_model_3d.html");
 
                 // 2. 找 OpenSEES
                 string exe = FindOpenSees();
@@ -1646,7 +1939,7 @@ namespace Axisnetextr
             sb.Append("];");
 
             // Three.js场景 — 建筑Z轴→Three.js Y轴(上), 建筑XY→Three.js XZ(水平面)
-            sb.Append("var sc=new THREE.Scene();sc.background=new THREE.Color(0x1b1b2e);");
+            sb.Append("var sc=new THREE.Scene();sc.background=new THREE.Color(0xf8f9fa);"); // 白色背景,统一风格
             sb.Append("sc.fog=new THREE.Fog(0x1b1b2e,30000,70000);");
             sb.Append("var cam=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,200,150000);");
             sb.Append("cam.position.set(18000,14000,16000);");
@@ -1658,10 +1951,10 @@ namespace Axisnetextr
             sb.Append("ctrl.target.set(0,2000,0);ctrl.update();");
 
             // 灯光
-            sb.Append("sc.add(new THREE.AmbientLight(0x8899bb,0.5));");
-            sb.Append("var dl=new THREE.DirectionalLight(0xffeedd,2.5);dl.position.set(20000,30000,15000);sc.add(dl);");
-            sb.Append("var dl2=new THREE.DirectionalLight(0xaaccff,0.7);dl2.position.set(-15000,8000,-10000);sc.add(dl2);");
-            sb.Append("sc.add(new THREE.GridHelper(24000,24,0x556688,0x333355));");
+            sb.Append("sc.add(new THREE.AmbientLight(0xffffff,0.7));");
+            sb.Append("var dl=new THREE.DirectionalLight(0xffffff,1.8);dl.position.set(20000,30000,15000);sc.add(dl);");
+            sb.Append("var dl2=new THREE.DirectionalLight(0xddeeff,0.6);dl2.position.set(-15000,8000,-10000);sc.add(dl2);");
+            sb.Append("sc.add(new THREE.GridHelper(24000,24,0xcccccc,0xe8e8e8));");
 
             // 色标: 蓝(0)→青→绿→黄→红(1)
             sb.Append("function dispColor(v){v=Math.max(0,Math.min(1,v));");
@@ -1672,8 +1965,8 @@ namespace Axisnetextr
 
             // 墙+楼板
             sb.Append("var gU=new THREE.Group(),gD=new THREE.Group();sc.add(gU);sc.add(gD);");
-            sb.Append("var matWall=new THREE.MeshStandardMaterial({color:0xc8cdd4,roughness:0.5,metalness:0.1,transparent:true,opacity:0.5,depthWrite:true});");
-            sb.Append("var matEdge=new THREE.LineBasicMaterial({color:0x444455});");
+            sb.Append("var matWall=new THREE.MeshStandardMaterial({color:0xbcc6d0,roughness:0.5,metalness:0.05,side:THREE.DoubleSide,transparent:true,opacity:0.45,depthWrite:false});");
+            sb.Append("var matEdge=new THREE.LineBasicMaterial({color:0x889999,transparent:true,opacity:0.5});");
             sb.Append("var allDefs=[];");
 
             // 墙体
@@ -1682,18 +1975,18 @@ namespace Axisnetextr
             sb.Append("var mx=(x1+x2)/2,mz=-(y1+y2)/2,dx=x2-x1,dz=-(y2-y1);");
             sb.Append("var len=Math.sqrt(dx*dx+dz*dz),h=zt-zb;if(len<10||h<10)return;");
             sb.Append("var ang=Math.atan2(dz,dx);");
-            sb.Append("var geo=new THREE.BoxGeometry(len,h,200,2,2,1);");
+            sb.Append("var geo=new THREE.BoxGeometry(len,h,5,1,1,1);"); // 薄壳面(5mm厚)
             sb.Append("var m1=new THREE.Mesh(geo,matWall);m1.position.set(mx,(zb+zt)/2,mz);m1.rotation.y=-ang;gU.add(m1);");
             sb.Append("var e1=new THREE.LineSegments(new THREE.EdgesGeometry(geo),matEdge);e1.position.copy(m1.position);e1.rotation.y=-ang;gU.add(e1);");
 
             // 变形墙(带顶点颜色云图)
-            sb.Append("var geoD=new THREE.BoxGeometry(len,h,200,2,4,1);");
+            sb.Append("var geoD=new THREE.BoxGeometry(len,h,5,1,4,1);"); // 变形薄壳面
             sb.Append("var m2=new THREE.Mesh(geoD,new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.35,metalness:0.1,transparent:true,opacity:0.7}));");
             sb.Append("m2.position.set(mx,(zb+zt)/2,mz);m2.rotation.y=-ang;m2.visible=false;gD.add(m2);");
             sb.Append("allDefs.push({m2:m2,mx:mx,mz:mz,zb:zb,zt:zt,h:h,i:i,geo:geoD});});");
 
             // 楼板
-            sb.Append("var matSlab=new THREE.MeshStandardMaterial({color:0xb0b8d0,roughness:0.6,metalness:0.1,transparent:true,opacity:0.4,side:THREE.DoubleSide,depthWrite:true});");
+            sb.Append("var matSlab=new THREE.MeshStandardMaterial({color:0xc8d0d8,roughness:0.6,metalness:0.05,side:THREE.DoubleSide,transparent:true,opacity:0.35,depthWrite:false});");
             sb.Append("var slabDefs=[];slabs.forEach(function(s,i){");
             sb.Append("var z=s[8];var pts=[];");
             sb.Append("for(var k=0;k<4;k++)pts.push(new THREE.Vector3(s[k*2],z,-s[k*2+1]));");
@@ -1743,6 +2036,155 @@ namespace Axisnetextr
             sb.Append("function anim(){requestAnimationFrame(anim);ctrl.update();r.render(sc,cam);}anim();");
             sb.Append("window.onresize=function(){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight);};");
             sb.Append("</script></body></html>");
+            File.WriteAllText(htmlPath, sb.ToString());
+        }
+
+        // ================================================================
+        // 分析模型3D演示 (轻量版: 墙/楼板/弹簧拓扑)
+        // ================================================================
+        private static void GenerateAnalysisModelViewer(string dir, StructuralResultData data)
+        {
+            string htmlPath = Path.Combine(dir, "analysis_model_3d.html");
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<!DOCTYPE html><html lang='zh'><head><meta charset='utf-8'><title>分析模型 — 3D演示</title><style>");
+            sb.Append("*{margin:0;padding:0}body{overflow:hidden;font:14px 'Microsoft YaHei',-apple-system,sans-serif;background:#f8f9fa}");
+            sb.Append("#panel{position:fixed;top:16px;left:16px;z-index:99;background:#ffffffff;padding:16px 20px;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,0.08);border:1px solid #e0e0e0;min-width:260px}");
+            sb.Append("#panel h3{font-size:15px;color:#1a1a1a;margin-bottom:6px;font-weight:600}");
+            sb.Append("#panel .stat{font-size:12px;color:#555;line-height:1.7}");
+            sb.Append("#panel .stat b{color:#222}");
+            sb.Append(".leg{position:fixed;bottom:24px;left:16px;z-index:99;background:#ffffffff;padding:12px 16px;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,0.08);border:1px solid #e0e0e0;font-size:11px;line-height:2.2}");
+            sb.Append(".leg .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}");
+            sb.Append(".leg .line{display:inline-block;width:14px;height:3px;border-radius:1px;margin-right:6px;vertical-align:middle}");
+            sb.Append("</style></head><body>");
+
+            // 信息栏
+            sb.Append("<div id='panel'><h3>分析模型</h3>");
+            sb.AppendFormat("<div class='stat'><b>{0}</b>片墙板 + <b>{1}</b>块楼板</div>", data.WallCount, data.SlabCount);
+            sb.AppendFormat("<div class='stat'>节点<b>{0}</b> / 单元<b>{1}</b> / 弹簧<b>{2}</b></div>", data.TotalNodes, data.TotalElements, data.BoltSpringCount);
+            int lsCount = data.SpringGeom.Count(s => s[3] == 3);
+            sb.AppendFormat("<div class='stat'>L板<b>{0}</b> / 平钢板<b>{1}</b> / 直钢板<b>{2}</b> / L型钢板<b>{3}</b></div>",
+                data.LPlateSprings, data.SlabPlateSprings, data.StraightPlateSprings, lsCount);
+            sb.Append("<div class='stat' style='color:#999;margin-top:4px'>按S键切换楼板 · 鼠标拖拽旋转</div>");
+            sb.Append("</div>");
+
+            // 图例
+            sb.Append("<div class='leg'>");
+            sb.Append("<span style='color:#d94535;font-weight:bold'>━━</span> X' 轴向拉压<br>");
+            sb.Append("<span style='color:#388e3c;font-weight:bold'>━━</span> Y' 剪切方向1<br>");
+            sb.Append("<span style='color:#2979c1;font-weight:bold'>━━</span> Z' 剪切方向2");
+            sb.Append("</div>");
+
+            // Three.js
+            sb.Append("<script type='importmap'>{\"imports\":{\"three\":\"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js\"}}</script>");
+            sb.Append("<script type='module'>");
+            sb.Append("import * as THREE from 'three';import {OrbitControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js';");
+
+            // 墙数据 [x1,y1,x2,y2,zBot,zTop, nx,ny,hT, extS,extE]
+            sb.Append("var walls=[");
+            foreach (var g in data.WallGeom)
+                sb.AppendFormat("[{0:F1},{1:F1},{2:F1},{3:F1},{4:F1},{5:F1},{6:F3},{7:F3},{8:F1},{9:F0},{10:F0}],",
+                    g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10]);
+            sb.Append("];");
+
+            // 楼板数据 [x1,y1,x2,y2,x3,y3,x4,y4,z]
+            sb.Append("var slabs=[");
+            foreach (var sg in data.SlabGeom)
+                sb.AppendFormat("[{0:F1},{1:F1},{2:F1},{3:F1},{4:F1},{5:F1},{6:F1},{7:F1},{8:F1}],",
+                    sg[0], sg[1], sg[2], sg[3], sg[4], sg[5], sg[6], sg[7], sg[8]);
+            sb.Append("];");
+
+            // 洞口数据 [wallIdx, t0, t1, zBot, zTop]
+            sb.Append("var holes=[");
+            foreach (var h in data.HoleData)
+                sb.AppendFormat("[{0:F0},{1:F4},{2:F4},{3:F1},{4:F1}],",
+                    h[0], h[1], h[2], h[3], h[4]);
+            sb.Append("];");
+
+            // 弹簧数据 [x,y,z,type,halfGap, ax1..az3] 14值
+            sb.Append("var springs=[");
+            foreach (var sp in data.SpringGeom)
+                sb.AppendFormat("[{0:F1},{1:F1},{2:F1},{3:F0},{4:F0},{5:F3},{6:F3},{7:F3},{8:F3},{9:F3},{10:F3},{11:F3},{12:F3},{13:F3}],",
+                    sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], sp[6], sp[7], sp[8], sp[9], sp[10], sp[11], sp[12], sp[13]);
+            sb.Append("];");
+
+            // 场景
+            sb.Append("var sc=new THREE.Scene();sc.background=new THREE.Color(0xf8f9fa);");
+            sb.Append("sc.fog=new THREE.Fog(0xf8f9fa,25000,80000);");
+            sb.Append("var cam=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,200,150000);");
+            sb.Append("cam.position.set(18000,14000,16000);");
+            sb.Append("var r=new THREE.WebGLRenderer({antialias:true});");
+            sb.Append("r.setSize(innerWidth,innerHeight);r.setPixelRatio(Math.min(devicePixelRatio,2));");
+            sb.Append("document.body.appendChild(r.domElement);");
+            sb.Append("var ctrl=new OrbitControls(cam,r.domElement);ctrl.enableDamping=true;ctrl.dampingFactor=0.08;");
+            sb.Append("ctrl.target.set(0,2500,0);ctrl.update();");
+
+            sb.Append("sc.add(new THREE.AmbientLight(0xffffff,0.7));");
+            sb.Append("var dl=new THREE.DirectionalLight(0xffffff,1.8);dl.position.set(20000,30000,15000);sc.add(dl);");
+            sb.Append("var dl2=new THREE.DirectionalLight(0xddeeff,0.6);dl2.position.set(-15000,8000,-10000);sc.add(dl2);");
+            sb.Append("sc.add(new THREE.GridHelper(24000,24,0xcccccc,0xe8e8e8));");
+
+            // === 墙体(含洞口挖掉) ===
+            sb.Append("var matWall=new THREE.MeshStandardMaterial({color:0xd5dbe0,roughness:0.55,metalness:0.05,transparent:true,opacity:0.35,depthWrite:false});");
+            sb.Append("var matWEdge=new THREE.LineBasicMaterial({color:0x99aabb,transparent:true,opacity:0.55});");
+            sb.Append("var wallGroup=new THREE.Group();sc.add(wallGroup);");
+            sb.Append("var holeByWall={};holes.forEach(function(h){var wi=h[0];if(!holeByWall[wi])holeByWall[wi]=[];holeByWall[wi].push(h);});");
+            // === 墙体 (ShapeGeometry薄面=壳单元中面, 洞口挖掉) ===
+            sb.Append("walls.forEach(function(w,wi){");
+            sb.Append("var x1=w[0],y1=w[1],x2=w[2],y2=w[3],zb=w[4],zt=w[5];");
+            sb.Append("var dx=x2-x1,dy=y2-y1,len=Math.sqrt(dx*dx+dy*dy),h=zt-zb;if(len<10||h<10)return;");
+            sb.Append("var wh=holeByWall[wi]||[];var zMid=(zb+zt)/2;");
+            sb.Append("var shape=new THREE.Shape();");
+            sb.Append("shape.moveTo(-len/2,-h/2);shape.lineTo(len/2,-h/2);shape.lineTo(len/2,h/2);shape.lineTo(-len/2,h/2);shape.closePath();");
+            sb.Append("wh.forEach(function(ho){var hx0=ho[1]*len-len/2,hx1=ho[2]*len-len/2;if(hx1-hx0<10)return;");
+            sb.Append("var hp=new THREE.Path();hp.moveTo(hx0,ho[3]-zMid);hp.lineTo(hx1,ho[3]-zMid);hp.lineTo(hx1,ho[4]-zMid);hp.lineTo(hx0,ho[4]-zMid);hp.closePath();shape.holes.push(hp);});");
+            sb.Append("var geo=new THREE.ShapeGeometry(shape);");
+            sb.Append("var m=new THREE.Mesh(geo,matWall);");
+            sb.Append("var ang=Math.atan2(-dy,dx);");
+            sb.Append("m.position.set((x1+x2)/2,(zb+zt)/2,-(y1+y2)/2);m.rotation.y=-ang;wallGroup.add(m);");
+            sb.Append("var e=new THREE.LineSegments(new THREE.EdgesGeometry(geo),matWEdge);e.position.copy(m.position);e.rotation.y=-ang;wallGroup.add(e);");
+            sb.Append("});");
+
+            // === 楼板 ===
+            sb.Append("var slabGroup=new THREE.Group();sc.add(slabGroup);");
+            sb.Append("var matSlab=new THREE.MeshStandardMaterial({color:0xc8d0d8,roughness:0.6,metalness:0.05,transparent:true,opacity:0.35,side:THREE.DoubleSide,depthWrite:false});");
+            sb.Append("var matSlEdge=new THREE.LineBasicMaterial({color:0xaabbcc,transparent:true,opacity:0.5});");
+            sb.Append("slabs.forEach(function(s){");
+            sb.Append("var z=s[8];var pts=[];");
+            sb.Append("for(var k=0;k<4;k++)pts.push(new THREE.Vector3(s[k*2],z,-s[k*2+1]));");
+            sb.Append("var shape=new THREE.Shape();shape.moveTo(pts[0].x,pts[0].z);");
+            sb.Append("for(var k=1;k<4;k++)shape.lineTo(pts[k].x,pts[k].z);shape.closePath();");
+            sb.Append("var gs=new THREE.ShapeGeometry(shape);");
+            sb.Append("var ms=new THREE.Mesh(gs,matSlab);ms.rotation.x=Math.PI/2;ms.position.y=z;slabGroup.add(ms);");
+            sb.Append("var ls=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),matSlEdge);slabGroup.add(ls);");
+            sb.Append("});");
+
+            // === 弹簧 (rigidLink beam→壳4节点, zeroLength连接双节点) ===
+            sb.Append("var axisLen=180;");
+            sb.Append("var axisColors=[0xd94535,0x388e3c,0x2979c1];"); // X'红 Y'绿 Z'蓝
+            sb.Append("springs.forEach(function(sp){");
+            sb.Append("var sx=sp[0],sy=sp[1],sz=sp[2],type=sp[3];");
+            sb.Append("var ax1=sp[5],ay1=sp[6],az1=sp[7],ax2=sp[8],ay2=sp[9],az2=sp[10],ax3=sp[11],ay3=sp[12],az3=sp[13];");
+            sb.Append("var sPos=new THREE.Vector3(sx,sz,-sy);");
+            sb.Append("var a1=new THREE.Vector3(ax1,az1,-ay1).normalize();");
+            sb.Append("var a2=new THREE.Vector3(ax2,az2,-ay2).normalize();");
+            sb.Append("var a3=new THREE.Vector3(ax3,az3,-ay3).normalize();");
+            sb.Append("if(a1.length()<0.01)a1.set(0,0,1);if(a2.length()<0.01)a2.set(1,0,0);if(a3.length()<0.01)a3.set(0,1,0);");
+            sb.Append("[{d:a1,c:axisColors[0]},{d:a2,c:axisColors[1]},{d:a3,c:axisColors[2]}].forEach(function(ax){");
+            sb.Append("var tip=sPos.clone().add(ax.d.clone().multiplyScalar(axisLen));");
+            sb.Append("sc.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([sPos,tip]),new THREE.LineBasicMaterial({color:ax.c,transparent:true,opacity:0.85})));");
+            sb.Append("var cone=new THREE.ConeGeometry(18,40,4,2);");
+            sb.Append("var cm=new THREE.MeshStandardMaterial({color:ax.c,roughness:0.2,metalness:0.3,emissive:ax.c,emissiveIntensity:0.3});");
+            sb.Append("var cn=new THREE.Mesh(cone,cm);cn.position.copy(tip);");
+            sb.Append("cn.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),ax.d.clone().normalize());sc.add(cn);");
+            sb.Append("});});");
+
+            // 按S键切换楼板
+            sb.Append("document.addEventListener('keydown',function(e){if(e.key==='s'||e.key==='S')slabGroup.visible=!slabGroup.visible;});");
+
+            sb.Append("function anim(){requestAnimationFrame(anim);ctrl.update();r.render(sc,cam);}anim();");
+            sb.Append("window.onresize=function(){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight);};");
+            sb.Append("</script></body></html>");
+
             File.WriteAllText(htmlPath, sb.ToString());
         }
     }

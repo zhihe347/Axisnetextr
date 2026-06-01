@@ -73,6 +73,8 @@
                             <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DataLabel}" Text="L板/平钢板/直钢板 弹簧"/>
                             <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DataValue}" x:Name="txtSpringDetail"/>
                         </Grid>
+                        <Button x:Name="btnAnalysisModel" Content="&#x1F6E0; 分析模型3D演示" Height="30" Margin="0,8,0,0"
+                                Background="#37474F" Foreground="White" FontWeight="Bold" Click="btnAnalysisModel_Click"/>
                     </StackPanel>
                 </Border>
 

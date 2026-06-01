@@ -164,6 +164,14 @@ namespace Axisnetextr
                 MessageBox.Show("3D振型文件未生成。", "提示");
         }
 
+        private void btnAnalysisModel_Click(object sender, RoutedEventArgs e)
+        {
+            if (File.Exists(_data.AnalysisModelHtmlPath))
+                Process.Start(_data.AnalysisModelHtmlPath);
+            else
+                MessageBox.Show("分析模型演示文件未生成。\n请先运行结构计算生成模型。", "提示");
+        }
+
         private void btnOpenTcl_Click(object sender, RoutedEventArgs e)
         {
             if (File.Exists(_data.TclPath))
