@@ -244,18 +244,10 @@ namespace Axisnetextr
                                     if (addTop)
                                     {
                                         DbPt normTop = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation + 100);
-                                        EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop)
-                                        {
-                                            BaseWidth = baseWidth,
-                                            BaseHeight = baseHeight,
-                                            EdgeDist = edgeDist,
-                                            BoltDiameter = boltDia,
-                                            PlateThickness = plateThick,
-                                            BoltNumPerSide = boltNum,
-                                            CenterGap = hasLowerWall ? wallThick : actualGap,
-                                            GrooveExt = grooveExt,
-                                            GrooveDepth = grooveDepth
-                                        };
+                                        EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop);
+                                        topPlate.IsInitializing = true;
+                                        topPlate.BaseWidth = baseWidth; topPlate.BaseHeight = baseHeight; topPlate.EdgeDist = edgeDist; topPlate.BoltDiameter = boltDia; topPlate.PlateThickness = plateThick; topPlate.BoltNumPerSide = boltNum; topPlate.CenterGap = hasLowerWall ? wallThick : actualGap; topPlate.GrooveExt = grooveExt; topPlate.GrooveDepth = grooveDepth;
+                                        topPlate.IsInitializing = false;
                                         platesToAddByView[targetView].Add(topPlate);
                                         totalPlates++;
                                         affectedSlabIds.Add(s1.UniqueId);
@@ -267,18 +259,10 @@ namespace Axisnetextr
                                         DbPt insertPtBot = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation - s1.Thickness);
                                         DbPt normBot = new DbPt(insertPtBot.X, insertPtBot.Y, s1.Elevation - s1.Thickness - 100);
 
-                                        EbSlabPlate botPlate = new EbSlabPlate(insertPtBot, ptDir, normBot)
-                                        {
-                                            BaseWidth = baseWidth,
-                                            BaseHeight = baseHeight,
-                                            EdgeDist = edgeDist,
-                                            BoltDiameter = boltDia,
-                                            PlateThickness = plateThick,
-                                            BoltNumPerSide = boltNum,
-                                            CenterGap = actualGap,
-                                            GrooveExt = grooveExt,
-                                            GrooveDepth = grooveDepth
-                                        };
+                                        EbSlabPlate botPlate = new EbSlabPlate(insertPtBot, ptDir, normBot);
+                                        botPlate.IsInitializing = true;
+                                        botPlate.BaseWidth = baseWidth; botPlate.BaseHeight = baseHeight; botPlate.EdgeDist = edgeDist; botPlate.BoltDiameter = boltDia; botPlate.PlateThickness = plateThick; botPlate.BoltNumPerSide = boltNum; botPlate.CenterGap = actualGap; botPlate.GrooveExt = grooveExt; botPlate.GrooveDepth = grooveDepth;
+                                        botPlate.IsInitializing = false;
                                         platesToAddByView[targetView].Add(botPlate);
                                         totalPlates++;
                                         affectedSlabIds.Add(s1.UniqueId);

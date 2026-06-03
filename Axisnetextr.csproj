@@ -122,6 +122,7 @@
     <Compile Include="DwgToWallPanel.cs" />
     <Compile Include="EbLShapedPlate.cs" />
     <Compile Include="EbSlab.cs" />
+    <Compile Include="EbCoverPlate.cs" />
     <Compile Include="EbSlabPlate.cs" />
     <Compile Include="EbStraightPlate.cs" />
     <Compile Include="EbVerticalLPlate.cs" />

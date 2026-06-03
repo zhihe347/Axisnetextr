@@ -15,6 +15,7 @@ namespace Axisnetextr
     [DbElementAttribute("竖向L型夹板", MajorType.Str, "默认", true)]
     public class EbVerticalLPlate : ApiElement
     {
+        private static System.Reflection.MethodInfo _cachedApplySlabPlateCut;
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
         public override int Version { get { return 8; } }
@@ -55,7 +56,8 @@ namespace Axisnetextr
                                 if (ele.GetType().Name == "EbSlab")
                                 {
                                     ele.Activate(); ele.CalSolid();
-                                    var m = ele.GetType().GetMethod("ApplySlabPlateCut");
+                                    if (_cachedApplySlabPlateCut == null) _cachedApplySlabPlateCut = ele.GetType().GetMethod("ApplySlabPlateCut");
+                                    var m = _cachedApplySlabPlateCut;
                                     if (m != null) m.Invoke(ele, null);
                                 }
                             }
@@ -129,9 +131,8 @@ namespace Axisnetextr
             Lines.Add(new DbLine(g3, g4) { ColorIndex = 3 });
             Lines.Add(new DbLine(g4, g1) { ColorIndex = 3 });
 
-            // --- 螺栓孔 + 十字线（对标EbSlabPlate ColorIndex=1）---
+            // --- 螺栓孔 ---
             double bRad = BoltDiameter / 2.0;
-            double crossLen = bRad + 2.0;
             double[] xOffs = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
             double[] yOffs = { EdgeDist, SlabLegLength - EdgeDist };
 
@@ -141,10 +142,6 @@ namespace Axisnetextr
                 {
                     DbPt bc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z);
                     Circles.Add(new DbCircle(bc, bRad) { ColorIndex = 1 });
-                    Lines.Add(new DbLine(new DbPt(bc.X - dir.X * crossLen, bc.Y - dir.Y * crossLen, C.Z),
-                                         new DbPt(bc.X + dir.X * crossLen, bc.Y + dir.Y * crossLen, C.Z)) { ColorIndex = 1 });
-                    Lines.Add(new DbLine(new DbPt(bc.X - vS.X * crossLen, bc.Y - vS.Y * crossLen, C.Z),
-                                         new DbPt(bc.X + vS.X * crossLen, bc.Y + vS.Y * crossLen, C.Z)) { ColorIndex = 1 });
                 }
             }
             EleArea = new DbEleArea(this);
@@ -173,7 +170,7 @@ namespace Axisnetextr
                 DbPt g3 = new DbPt(C.X + vS.X * (SlabLegLength + E) + nS.X * G, C.Y + vS.Y * (SlabLegLength + E) + nS.Y * G, C.Z + vS.Z * (SlabLegLength + E) + nS.Z * G);
                 DbPt g4 = new DbPt(C.X + vS.X * (SlabLegLength + E) - nS.X * outS, C.Y + vS.Y * (SlabLegLength + E) - nS.Y * outS, C.Z + vS.Z * (SlabLegLength + E) - nS.Z * outS);
 
-                List<DbPt> gP = new List<DbPt>();
+                List<DbPt> gP = new List<DbPt>(16);
                 // 核心修复：平垫板开槽刀具确保 CCW 绕序 (g1 -> g4 -> g3 -> g2)
                 foreach (var p in new[] { g1, g4, g3, g2 }) gP.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
                 solids.Add(new Solid(gP, extW, dir));
@@ -183,7 +180,7 @@ namespace Axisnetextr
                     foreach (double y in sO)
                     {
                         DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z + dir.Z * x + vS.Z * y);
-                        List<DbPt> hProf = new List<DbPt>();
+                        List<DbPt> hProf = new List<DbPt>(16);
                         for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
                         solids.Add(new Solid(hProf, BoltHoleDepth, nS));
                     }
@@ -198,7 +195,7 @@ namespace Axisnetextr
             DbPt L_g5 = new DbPt(C.X + vS.X * (SlabLegLength + E) + nS.X * G, C.Y + vS.Y * (SlabLegLength + E) + nS.Y * G, C.Z + vS.Z * (SlabLegLength + E) + nS.Z * G);
             DbPt L_g6 = new DbPt(C.X + vS.X * (SlabLegLength + E) - nS.X * outS, C.Y + vS.Y * (SlabLegLength + E) - nS.Y * outS, C.Z + vS.Z * (SlabLegLength + E) - nS.Z * outS);
 
-            List<DbPt> L_gP = new List<DbPt>();
+            List<DbPt> L_gP = new List<DbPt>(16);
             foreach (var p in new[] { L_g4, L_g3, L_g2, L_g1, L_g6, L_g5 }) L_gP.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
             solids.Add(new Solid(L_gP, extW, dir));
 
@@ -209,14 +206,14 @@ namespace Axisnetextr
                 foreach (double y in lO)
                 {
                     DbPt hc = new DbPt(C.X + dir.X * x + vW.X * y, C.Y + dir.Y * x + vW.Y * y, C.Z + dir.Z * x + vW.Z * y);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nW.X * 50 + dir.X * r * Math.Cos(a) + vW.X * r * Math.Sin(a), hc.Y - nW.Y * 50 + dir.Y * r * Math.Cos(a) + vW.Y * r * Math.Sin(a), hc.Z - nW.Z * 50 + dir.Z * r * Math.Cos(a) + vW.Z * r * Math.Sin(a))); }
                     solids.Add(new Solid(hProf, BoltHoleDepth, nW));
                 }
                 foreach (double y in sO)
                 {
                     DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y, C.Y + dir.Y * x + vS.Y * y, C.Z + dir.Z * x + vS.Z * y);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
                     solids.Add(new Solid(hProf, BoltHoleDepth, nS));
                 }
@@ -245,7 +242,7 @@ namespace Axisnetextr
                 DbPt f3 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * (G - T), C.Y + vS.Y * SlabLegLength + nS.Y * (G - T), C.Z + vS.Z * SlabLegLength + nS.Z * (G - T));
                 DbPt f4 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * G, C.Y + vS.Y * SlabLegLength + nS.Y * G, C.Z + vS.Z * SlabLegLength + nS.Z * G);
 
-                List<DbPt> fProf = new List<DbPt>();
+                List<DbPt> fProf = new List<DbPt>(16);
                 // 核心修复：平垫板自身实体确保 CCW 绕序 (f1 -> f2 -> f3 -> f4)
                 foreach (var p in new[] { f1, f2, f3, f4 }) fProf.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
                 Solid padSolid = new Solid(fProf, PlateWidth, dir);
@@ -255,7 +252,7 @@ namespace Axisnetextr
                     foreach (double y in sO)
                     {
                         DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y + nS.X * G, C.Y + dir.Y * x + vS.Y * y + nS.Y * G, C.Z + dir.Z * x + vS.Z * y + nS.Z * G);
-                        List<DbPt> hProf = new List<DbPt>();
+                        List<DbPt> hProf = new List<DbPt>(16);
                         for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
                         Solid hole = new Solid(hProf, 100.0, nS);
                         try { Solid res = TDMath.GetSubSolid(padSolid, hole); if (res != null && !res.IsEmpty()) padSolid = res; } catch { }
@@ -273,7 +270,7 @@ namespace Axisnetextr
             DbPt p5 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * (G - T), C.Y + vS.Y * SlabLegLength + nS.Y * (G - T), C.Z + vS.Z * SlabLegLength + nS.Z * (G - T));
             DbPt p6 = new DbPt(C.X + vS.X * SlabLegLength + nS.X * G, C.Y + vS.Y * SlabLegLength + nS.Y * G, C.Z + vS.Z * SlabLegLength + nS.Z * G);
 
-            List<DbPt> prof = new List<DbPt>();
+            List<DbPt> prof = new List<DbPt>(16);
             foreach (var p in new[] { p1, p6, p5, p4, p3, p2 }) prof.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
             Solid plateSolid = new Solid(prof, PlateWidth, dir);
 
@@ -284,7 +281,7 @@ namespace Axisnetextr
                 foreach (double y in lO)
                 {
                     DbPt hc = new DbPt(C.X + dir.X * x + vW.X * y + nW.X * G, C.Y + dir.Y * x + vW.Y * y + nW.Y * G, C.Z + dir.Z * x + vW.Z * y + nW.Z * G);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nW.X * 50 + dir.X * r * Math.Cos(a) + vW.X * r * Math.Sin(a), hc.Y - nW.Y * 50 + dir.Y * r * Math.Cos(a) + vW.Y * r * Math.Sin(a), hc.Z - nW.Z * 50 + dir.Z * r * Math.Cos(a) + vW.Z * r * Math.Sin(a))); }
                     Solid hole = new Solid(hProf, 100.0, nW);
                     try { Solid res = TDMath.GetSubSolid(plateSolid, hole); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
@@ -292,7 +289,7 @@ namespace Axisnetextr
                 foreach (double y in sO)
                 {
                     DbPt hc = new DbPt(C.X + dir.X * x + vS.X * y + nS.X * G, C.Y + dir.Y * x + vS.Y * y + nS.Y * G, C.Z + dir.Z * x + vS.Z * y + nS.Z * G);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++) { double a = 2 * Math.PI * i / 16.0; hProf.Add(new DbPt(hc.X - nS.X * 50 + dir.X * r * Math.Cos(a) + vS.X * r * Math.Sin(a), hc.Y - nS.Y * 50 + dir.Y * r * Math.Cos(a) + vS.Y * r * Math.Sin(a), hc.Z - nS.Z * 50 + dir.Z * r * Math.Cos(a) + vS.Z * r * Math.Sin(a))); }
                     Solid hole = new Solid(hProf, 100.0, nS);
                     try { Solid res = TDMath.GetSubSolid(plateSolid, hole); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }

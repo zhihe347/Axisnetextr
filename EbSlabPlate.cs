@@ -205,7 +205,7 @@ namespace Axisnetextr
                     foreach (double dy in yOffsets)
                     {
                         DbPt hc = new DbPt(center.X + crossDir.X * finalX + dir.X * dy, center.Y + crossDir.Y * finalX + dir.Y * dy, zElev);
-                        List<DbPt> hProf = new List<DbPt>();
+                        List<DbPt> hProf = new List<DbPt>(16);
                         for (int i = 0; i < 16; i++)
                         {
                             double a = 2 * Math.PI * i / 16.0;
@@ -254,13 +254,11 @@ namespace Axisnetextr
             Lines.Add(new DbLine(g3, g4) { ColorIndex = 3 });
             Lines.Add(new DbLine(g4, g1) { ColorIndex = 3 });
 
-            // 精准锁定二维显示圆的半径为 BoltDiameter/2，并等比例伸出十字线
             double innerBoltX = (CenterGap / 2.0) + EdgeDist;
             double outerBoltX = (CenterGap / 2.0) + BaseWidth - EdgeDist;
             double yOffset = heightHalf - EdgeDist;
 
             double bRad = BoltDiameter / 2.0;       // 精准保证半径 = 直径的一半
-            double crossLen = bRad + 2.0;           // 十字线单边探出圆外 2mm 保证美观和真实性
 
             double[] xAbsLocal;
             double[] yOffsets;
@@ -290,12 +288,6 @@ namespace Axisnetextr
                         DbPt hc = new DbPt(center.X + crossDir.X * finalX + dir.X * dy, center.Y + crossDir.Y * finalX + dir.Y * dy, center.Z);
 
                         Circles.Add(new DbCircle(hc, bRad) { ColorIndex = 1 });
-                        Lines.Add(new DbLine(new DbPt(hc.X - dir.X * crossLen, hc.Y - dir.Y * crossLen, center.Z),
-                                             new DbPt(hc.X + dir.X * crossLen, hc.Y + dir.Y * crossLen, center.Z))
-                        { ColorIndex = 1 });
-                        Lines.Add(new DbLine(new DbPt(hc.X - crossDir.X * crossLen, hc.Y - crossDir.Y * crossLen, center.Z),
-                                             new DbPt(hc.X + crossDir.X * crossLen, hc.Y + crossDir.Y * crossLen, center.Z))
-                        { ColorIndex = 1 });
                     }
                 }
             }
@@ -356,7 +348,7 @@ namespace Axisnetextr
                     foreach (double dy in yOffsets)
                     {
                         DbPt hc = new DbPt(center.X + crossDir.X * finalX + dir.X * dy, center.Y + crossDir.Y * finalX + dir.Y * dy, plateBaseZ);
-                        List<DbPt> hProf = new List<DbPt>();
+                        List<DbPt> hProf = new List<DbPt>(16);
                         for (int i = 0; i < 16; i++)
                         {
                             double a = 2 * Math.PI * i / 16.0;

@@ -519,7 +519,7 @@ namespace Axisnetextr
 
             if (len_sq == 0)
             {
-                return Math.Sqrt(Math.Pow(pt.X - lineSt.X, 2) + Math.Pow(pt.Y - lineSt.Y, 2));
+                return Math.Sqrt(((pt.X - lineSt.X) * (pt.X - lineSt.X)) + ((pt.Y - lineSt.Y) * (pt.Y - lineSt.Y)));
             }
 
             double param = ((pt.X - lineSt.X) * C + (pt.Y - lineSt.Y) * D) / len_sq;
@@ -541,7 +541,7 @@ namespace Axisnetextr
                 yy = lineSt.Y + param * D;
             }
 
-            return Math.Sqrt(Math.Pow(pt.X - xx, 2) + Math.Pow(pt.Y - yy, 2));
+            return Math.Sqrt(((pt.X - xx) * (pt.X - xx)) + ((pt.Y - yy) * (pt.Y - yy)));
         }
 
         private DbPt GetIntersection(DbPt p1, DbPt p2, DbPt p3, DbPt p4)

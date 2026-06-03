@@ -62,8 +62,8 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="钢板材质：" VerticalAlignment="Center" Width="115" Foreground="#0055A4" FontWeight="Bold"/>
                         <ComboBox x:Name="cmbSteelGrade" Grid.Column="1" Height="24" SelectionChanged="OnParameterChanged_Combo">
-                            <ComboBoxItem Content="Q235 (普通碳素钢)" />
-                            <ComboBoxItem Content="Q355 (低合金高强钢)" IsSelected="True" />
+                            <ComboBoxItem Content="Q235 (普通碳素钢)" IsSelected="True" />
+                            <ComboBoxItem Content="Q355 (低合金高强钢)" />
                             <ComboBoxItem Content="Q390 (高强钢)" />
                             <ComboBoxItem Content="Q420 (高强钢)" />
                             <ComboBoxItem Content="Q460 (超高强钢)" />

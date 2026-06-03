@@ -71,7 +71,7 @@ namespace Axisnetextr
             }
 
             // 3. 执行核心逻辑计算
-            double boltArea = Math.PI * Math.Pow(d / 2.0, 2);
+            double boltArea = Math.PI * ((d / 2.0) * (d / 2.0));
             // 抗剪与承压计算均乘以 UI 选择的数量 n
             double totalBoltShear = (n * boltArea * fv) / 1000.0;
             double totalPlateBearing = (n * d * t * fc) / 1000.0;

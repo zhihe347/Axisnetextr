@@ -60,7 +60,7 @@ namespace Axisnetextr
             int boltsWall = 4;
             int boltsSlab = 4;
 
-            double boltArea = Math.PI * Math.Pow(d / 2.0, 2);
+            double boltArea = Math.PI * ((d / 2.0) * (d / 2.0));
             double effectiveBoltArea = boltArea * 0.75; // 考虑螺纹有效截面折减
 
             // 3. 执行验算
@@ -161,7 +161,7 @@ namespace Axisnetextr
                     // 找出视图中的所有 直板 和 竖向L板 图元
                     foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
                     {
-                        if (ele is EbStraightPlate || ele is EbVerticalLPlate) list.Add(ele);
+                        if (ele is EbVerticalLPlate || ele is EbCoverPlate) list.Add(ele);
                     }
                     foreach (var ele in list) doc.RemoveElement(ele);
 

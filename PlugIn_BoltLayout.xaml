@@ -1,8 +1,8 @@
-﻿<Window x:Class="Axisnetextr.PlugIn_BoltLayout"
+<Window x:Class="Axisnetextr.PlugIn_BoltLayout"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="竖缝：直钢板自动化布置" Height="680" Width="400" 
-        WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False" 
+        Title="竖缝：直钢板自动化布置" Height="860" Width="400"
+        WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False"
         ResizeMode="NoResize" WindowStartupLocation="Manual">
 
     <Grid Background="#F0F0F0">
@@ -27,7 +27,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="钢板宽度(mm)：" VerticalAlignment="Center" Width="105"/>
+                        <TextBlock Text="钢板宽度(mm)：" VerticalAlignment="Center" Width="115"/>
                         <TextBox x:Name="txtWidth" Grid.Column="1" Text="240" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
                     <Grid Margin="0,5">
@@ -35,7 +35,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="钢板高度(mm)：" VerticalAlignment="Center" Width="105"/>
+                        <TextBlock Text="钢板高度(mm)：" VerticalAlignment="Center" Width="115"/>
                         <TextBox x:Name="txtHeight" Grid.Column="1" Text="190" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
                     <Grid Margin="0,5">
@@ -43,23 +43,59 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="钢板厚度(mm)：" VerticalAlignment="Center" Width="105"/>
-                        <TextBox x:Name="txtPlateThick" Grid.Column="1" Text="6" Height="24" VerticalContentAlignment="Center"/>
+                        <TextBlock Text="钢板厚度(t)(mm)：" VerticalAlignment="Center" Width="115"/>
+                        <TextBox x:Name="txtPlateThick" Grid.Column="1" Text="6" Height="24" VerticalContentAlignment="Center" TextChanged="OnParameterChanged_Text"/>
                     </Grid>
                     <Grid Margin="0,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="螺栓直径(mm)：" VerticalAlignment="Center" Width="105"/>
-                        <TextBox x:Name="txtBoltDia" Grid.Column="1" Text="20" Height="24" VerticalContentAlignment="Center"/>
+                        <TextBlock Text="螺栓直径(d)(mm)：" VerticalAlignment="Center" Width="115"/>
+                        <TextBox x:Name="txtBoltDia" Grid.Column="1" Text="20" Height="24" VerticalContentAlignment="Center" TextChanged="OnParameterChanged_Text"/>
+                    </Grid>
+
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="钢板材质：" VerticalAlignment="Center" Width="115" Foreground="#0055A4" FontWeight="Bold"/>
+                        <ComboBox x:Name="cmbSteelGrade" Grid.Column="1" Height="24" SelectionChanged="OnParameterChanged_Combo">
+                            <ComboBoxItem Content="Q235 (普通碳素钢)" IsSelected="True" />
+                            <ComboBoxItem Content="Q355 (低合金高强钢)" />
+                            <ComboBoxItem Content="Q390 (高强钢)" />
+                            <ComboBoxItem Content="Q420 (高强钢)" />
+                            <ComboBoxItem Content="Q460 (超高强钢)" />
+                        </ComboBox>
                     </Grid>
                     <Grid Margin="0,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="凹槽外延(mm)：" VerticalAlignment="Center" Width="105"/>
+                        <TextBlock Text="螺栓等级：" VerticalAlignment="Center" Width="115" Foreground="#0055A4" FontWeight="Bold"/>
+                        <ComboBox x:Name="cmbBoltGrade" Grid.Column="1" Height="24" SelectionChanged="OnParameterChanged_Combo">
+                            <ComboBoxItem Content="4.8级 普通螺栓" />
+                            <ComboBoxItem Content="8.8级 高强螺栓" IsSelected="True" />
+                            <ComboBoxItem Content="10.9级 高强螺栓" />
+                        </ComboBox>
+                    </Grid>
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="螺栓边距(mm)：" VerticalAlignment="Center" Width="115"/>
+                        <TextBox x:Name="txtEdgeDist" Grid.Column="1" Text="50" Height="24" VerticalContentAlignment="Center"/>
+                    </Grid>
+
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="凹槽外延(mm)：" VerticalAlignment="Center" Width="115"/>
                         <TextBox x:Name="txtGrooveExt" Grid.Column="1" Text="20" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
                     <Grid Margin="0,5">
@@ -67,9 +103,42 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="凹槽深度(mm)：" VerticalAlignment="Center" Width="105"/>
+                        <TextBlock Text="凹槽深度(mm)：" VerticalAlignment="Center" Width="115"/>
                         <TextBox x:Name="txtGrooveDepth" Grid.Column="1" Text="20" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
+
+                    <Border Background="#F9F9F9" CornerRadius="4" Padding="8" Margin="0,10,0,5" BorderBrush="#E0E0E0" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="连接节点承载力估算 (《钢结构设计规范》GB 50017-2017)：" FontWeight="Bold" Foreground="#003366" Margin="0,0,0,8" FontSize="11"/>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="· 螺栓抗剪控制值：" VerticalAlignment="Center" Width="120" FontSize="11" Foreground="#555"/>
+                                <TextBlock x:Name="txtShearLimit" Grid.Column="1" Text="-- kN" VerticalAlignment="Center" FontSize="11" Foreground="#555"/>
+                            </Grid>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="· 孔壁承压控制值：" VerticalAlignment="Center" Width="120" FontSize="11" Foreground="#555"/>
+                                <TextBlock x:Name="txtBearingLimit" Grid.Column="1" Text="-- kN" VerticalAlignment="Center" FontSize="11" Foreground="#555"/>
+                            </Grid>
+                            <Grid Margin="0,5,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="单节点有效抗剪力：" VerticalAlignment="Center" Width="120" FontSize="12" FontWeight="Bold"/>
+                                <TextBox x:Name="txtFinalCapacity" Grid.Column="1" Text="-- kN" Height="24"
+                                         Background="#EEEEEE" IsReadOnly="True" BorderThickness="0"
+                                         VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                         FontWeight="Bold" Foreground="#D32F2F"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
 

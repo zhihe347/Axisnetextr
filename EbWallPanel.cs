@@ -111,7 +111,7 @@ namespace Axisnetextr
         [Category("3. 截面尺寸"), DisplayName("3.长度(mm)")]
         public double WallLength
         {
-            get { if (ConPts == null || ConPts.Count < 2) return 0; return Math.Sqrt(Math.Pow(ConPts[1].X - ConPts[0].X, 2) + Math.Pow(ConPts[1].Y - ConPts[0].Y, 2)); }
+            get { if (ConPts == null || ConPts.Count < 2) return 0; return Math.Sqrt(((ConPts[1].X - ConPts[0].X) * (ConPts[1].X - ConPts[0].X)) + ((ConPts[1].Y - ConPts[0].Y) * (ConPts[1].Y - ConPts[0].Y))); }
             set { if (ConPts != null && ConPts.Count >= 2 && value > 0) { double dx = ConPts[1].X - ConPts[0].X; double dy = ConPts[1].Y - ConPts[0].Y; double curLen = Math.Sqrt(dx * dx + dy * dy); if (curLen > 0) { ConPts[1] = new DbPt(ConPts[0].X + (dx / curLen) * value, ConPts[0].Y + (dy / curLen) * value, ConPts[0].Z); NotifyRefresh(); } } }
         }
 
@@ -228,11 +228,11 @@ namespace Axisnetextr
 
         private double PointToLineSegmentDistance(DbPt pt, DbPt p1, DbPt p2)
         {
-            double l2 = Math.Pow(p1.X - p2.X, 2) + Math.Pow(p1.Y - p2.Y, 2);
-            if (l2 == 0) return Math.Sqrt(Math.Pow(pt.X - p1.X, 2) + Math.Pow(pt.Y - p1.Y, 2));
+            double l2 = ((p1.X - p2.X) * (p1.X - p2.X)) + ((p1.Y - p2.Y) * (p1.Y - p2.Y));
+            if (l2 == 0) return Math.Sqrt(((pt.X - p1.X) * (pt.X - p1.X)) + ((pt.Y - p1.Y) * (pt.Y - p1.Y)));
             double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2));
             DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), pt.Z);
-            return Math.Sqrt(Math.Pow(pt.X - proj.X, 2) + Math.Pow(pt.Y - proj.Y, 2));
+            return Math.Sqrt(((pt.X - proj.X) * (pt.X - proj.X)) + ((pt.Y - proj.Y) * (pt.Y - proj.Y)));
         }
 
         private DbPt GetLineIntersection(DbPt st1, DbPt ed1, DbPt st2, DbPt ed2)
@@ -398,13 +398,14 @@ namespace Axisnetextr
                             {
                                 foreach (DbElement ele in doc.GetElements(actualView))
                                 {
-                                    if (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate)
+                                    if (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate || ele is EbCoverPlate)
                                     {
                                         if (ele.ConPts != null && ele.ConPts.Count > 0)
                                         {
                                             double distX = Math.Abs(this.ConPts[0].X - ele.ConPts[0].X);
                                             double distY = Math.Abs(this.ConPts[0].Y - ele.ConPts[0].Y);
-                                            if (distX < this.WallLength + 1000 && distY < this.WallLength + 1000)
+                                            double wl = this.WallLength;
+                                            if (distX < wl + 1000 && distY < wl + 1000)
                                             {
                                                 globalCutters.Add(ele);
                                             }
@@ -432,7 +433,7 @@ namespace Axisnetextr
                         if (this.EleArea != null && ele.EleArea != null)
                         {
                             isCross = this.EleArea.IfCross(ele.EleArea);
-                            if (!isCross && (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate))
+                            if (!isCross && (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate || ele is EbCoverPlate))
                             {
                                 if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
                                     isCross = true;
@@ -446,6 +447,7 @@ namespace Axisnetextr
                             else if (ele is EbStraightPlate plate) cutters.AddRange(plate.GetCutSolids3D());
                             else if (ele is EbLShapedPlate lPlate) cutters.AddRange(lPlate.GetCutSolids3D());
                             else if (ele is EbVerticalLPlate vlp) cutters.AddRange(vlp.GetCutSolids3D());
+                            else if (ele is EbCoverPlate cp) cutters.AddRange(cp.GetCutSolids3D());
 
                             if (cutters.Count > 0 && tempSolid != null)
                             {

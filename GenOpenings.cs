@@ -151,7 +151,7 @@ namespace Axisnetextr
                     {
                         double cX = (dg.EleArea.MinX + dg.EleArea.MaxX) / 2.0 + shiftX;
                         double cY = (dg.EleArea.MinY + dg.EleArea.MaxY) / 2.0 + shiftY;
-                        double d = Math.Sqrt(Math.Pow(cX - txtPt.X, 2) + Math.Pow(cY - txtPt.Y, 2));
+                        double d = Math.Sqrt(((cX - txtPt.X) * (cX - txtPt.X)) + ((cY - txtPt.Y) * (cY - txtPt.Y)));
                         if (d < minDoorDist) minDoorDist = d;
                     }
 
@@ -160,7 +160,7 @@ namespace Axisnetextr
                     {
                         double cX = (wg.EleArea.MinX + wg.EleArea.MaxX) / 2.0 + shiftX;
                         double cY = (wg.EleArea.MinY + wg.EleArea.MaxY) / 2.0 + shiftY;
-                        double d = Math.Sqrt(Math.Pow(cX - txtPt.X, 2) + Math.Pow(cY - txtPt.Y, 2));
+                        double d = Math.Sqrt(((cX - txtPt.X) * (cX - txtPt.X)) + ((cY - txtPt.Y) * (cY - txtPt.Y)));
                         if (d < minWinDist) minWinDist = d;
                     }
 
@@ -275,16 +275,16 @@ namespace Axisnetextr
         // =========================================================
         private double PointToLineDistance(DbPt pt, DbPt p1, DbPt p2)
         {
-            double l2 = Math.Pow(p1.X - p2.X, 2) + Math.Pow(p1.Y - p2.Y, 2);
+            double l2 = ((p1.X - p2.X) * (p1.X - p2.X)) + ((p1.Y - p2.Y) * (p1.Y - p2.Y));
             if (l2 == 0)
             {
-                return Math.Sqrt(Math.Pow(pt.X - p1.X, 2) + Math.Pow(pt.Y - p1.Y, 2));
+                return Math.Sqrt(((pt.X - p1.X) * (pt.X - p1.X)) + ((pt.Y - p1.Y) * (pt.Y - p1.Y)));
             }
 
             double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2));
             DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), pt.Z);
 
-            return Math.Sqrt(Math.Pow(pt.X - proj.X, 2) + Math.Pow(pt.Y - proj.Y, 2));
+            return Math.Sqrt(((pt.X - proj.X) * (pt.X - proj.X)) + ((pt.Y - proj.Y) * (pt.Y - proj.Y)));
         }
     }
 }

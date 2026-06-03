@@ -111,7 +111,7 @@ namespace Axisnetextr
 
         public List<DbPt> GetCutPts2D(double z = 0)
         {
-            if (ConPts.Count < 3) return new List<DbPt>();
+            if (ConPts.Count < 3) return new List<DbPt>(16);
             DbPt center = ConPts[0];
             DbPt dir = NormalizeVec(new DbPt(ConPts[1].X - ConPts[0].X, ConPts[1].Y - ConPts[0].Y, 0));
             DbPt norm = NormalizeVec(new DbPt(ConPts[2].X - ConPts[0].X, ConPts[2].Y - ConPts[0].Y, 0));
@@ -155,7 +155,7 @@ namespace Axisnetextr
                 foreach (double zOff in finalZOffs)
                 {
                     DbPt hc = new DbPt(center.X + dir.X * x + norm.X * G, center.Y + dir.Y * x + norm.Y * G, center.Z + zOff);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     DbPt tDir = new DbPt(-norm.Y, norm.X, 0);
                     for (int i = 0; i < 16; i++)
                     {
@@ -230,18 +230,12 @@ namespace Axisnetextr
             DrawSegmentedInnerEdge(p3, p2, GapStart, GapEnd);
 
             double bRad = BoltDiameter / 2.0;
-            double crossLineExt = BoltDiameter;
 
             DbPt boltL = new DbPt(center.X - dir.X * LeftBolt + norm.X * (G - T / 2.0), center.Y - dir.Y * LeftBolt + norm.Y * (G - T / 2.0), z);
             DbPt boltR = new DbPt(center.X + dir.X * RightBolt + norm.X * (G - T / 2.0), center.Y + dir.Y * RightBolt + norm.Y * (G - T / 2.0), z);
 
             Circles.Add(new DbCircle(boltL, bRad) { ColorIndex = 1 });
-            Lines.Add(new DbLine(new DbPt(boltL.X - dir.X * crossLineExt, boltL.Y - dir.Y * crossLineExt, z), new DbPt(boltL.X + dir.X * crossLineExt, boltL.Y + dir.Y * crossLineExt, z)) { ColorIndex = 1 });
-            Lines.Add(new DbLine(new DbPt(boltL.X - norm.X * crossLineExt, boltL.Y - norm.Y * crossLineExt, z), new DbPt(boltL.X + norm.X * crossLineExt, boltL.Y + norm.Y * crossLineExt, z)) { ColorIndex = 1 });
-
             Circles.Add(new DbCircle(boltR, bRad) { ColorIndex = 1 });
-            Lines.Add(new DbLine(new DbPt(boltR.X - dir.X * crossLineExt, boltR.Y - dir.Y * crossLineExt, z), new DbPt(boltR.X + dir.X * crossLineExt, boltR.Y + dir.Y * crossLineExt, z)) { ColorIndex = 1 });
-            Lines.Add(new DbLine(new DbPt(boltR.X - norm.X * crossLineExt, boltR.Y - norm.Y * crossLineExt, z), new DbPt(boltR.X + norm.X * crossLineExt, boltR.Y + norm.Y * crossLineExt, z)) { ColorIndex = 1 });
 
             EleArea = new DbEleArea(this);
         }
@@ -256,7 +250,7 @@ namespace Axisnetextr
 
             double G = GrooveDepth, T = PlateThickness, botZ = center.Z - PlateHeight / 2.0;
 
-            List<DbPt> profilePts = new List<DbPt>();
+            List<DbPt> profilePts = new List<DbPt>(16);
             DbPt p0 = new DbPt(center.X - dir.X * LeftW + norm.X * (G - T), center.Y - dir.Y * LeftW + norm.Y * (G - T), botZ);
             DbPt p1 = new DbPt(center.X + dir.X * RightW + norm.X * (G - T), center.Y + dir.Y * RightW + norm.Y * (G - T), botZ);
             DbPt p2 = new DbPt(p1.X + norm.X * T, p1.Y + norm.Y * T, botZ);
@@ -273,7 +267,7 @@ namespace Axisnetextr
                 foreach (double zOff in finalZOffs)
                 {
                     DbPt hc = new DbPt(center.X + dir.X * x + norm.X * (G - T / 2.0), center.Y + dir.Y * x + norm.Y * (G - T / 2.0), center.Z + zOff);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     DbPt tDir = new DbPt(-norm.Y, norm.X, 0);
                     for (int i = 0; i < 16; i++)
                     {

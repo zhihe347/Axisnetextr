@@ -212,15 +212,19 @@ namespace Axisnetextr
                                         if (!skipF1)
                                         {
                                             GetLPlateProjections(viewLPlates, trueSeamOrigin, pWidth, unitDirF1, isTNode, tNodeThick, gDepth, out double lw1, out double rw1, out double lb1, out double rb1);
-                                            EbStraightPlate p1 = new EbStraightPlate(new DbPt(centerF1.X, centerF1.Y, z), new DbPt(dirPtF1.X, dirPtF1.Y, z), new DbPt(normPtF1.X, normPtF1.Y, z))
-                                            { LeftW = lw1, RightW = rw1, LeftBolt = lb1, RightBolt = rb1, PlateHeight = pHeight, PlateThickness = pThick, BoltDiameter = bDia, GrooveExtension = gExt, GrooveDepth = gDepth, GapStart = gapS, GapEnd = gapE };
+                                            EbStraightPlate p1 = new EbStraightPlate(new DbPt(centerF1.X, centerF1.Y, z), new DbPt(dirPtF1.X, dirPtF1.Y, z), new DbPt(normPtF1.X, normPtF1.Y, z));
+                                            p1.IsInitializing = true;
+                                            p1.LeftW = lw1; p1.RightW = rw1; p1.LeftBolt = lb1; p1.RightBolt = rb1; p1.PlateHeight = pHeight; p1.PlateThickness = pThick; p1.BoltDiameter = bDia; p1.GrooveExtension = gExt; p1.GrooveDepth = gDepth; p1.GapStart = gapS; p1.GapEnd = gapE;
+                                            p1.IsInitializing = false;
                                             platesToAddByView[targetView].Add(p1); totalBolts++;
                                         }
                                         if (!skipF2)
                                         {
                                             GetLPlateProjections(viewLPlates, trueSeamOrigin, pWidth, unitDirF2, isTNode, tNodeThick, gDepth, out double lw2, out double rw2, out double lb2, out double rb2);
-                                            EbStraightPlate p2 = new EbStraightPlate(new DbPt(centerF2.X, centerF2.Y, z), new DbPt(dirPtF2.X, dirPtF2.Y, z), new DbPt(normPtF2.X, normPtF2.Y, z))
-                                            { LeftW = lw2, RightW = rw2, LeftBolt = lb2, RightBolt = rb2, PlateHeight = pHeight, PlateThickness = pThick, BoltDiameter = bDia, GrooveExtension = gExt, GrooveDepth = gDepth, GapStart = -gapE, GapEnd = -gapS };
+                                            EbStraightPlate p2 = new EbStraightPlate(new DbPt(centerF2.X, centerF2.Y, z), new DbPt(dirPtF2.X, dirPtF2.Y, z), new DbPt(normPtF2.X, normPtF2.Y, z));
+                                            p2.IsInitializing = true;
+                                            p2.LeftW = lw2; p2.RightW = rw2; p2.LeftBolt = lb2; p2.RightBolt = rb2; p2.PlateHeight = pHeight; p2.PlateThickness = pThick; p2.BoltDiameter = bDia; p2.GrooveExtension = gExt; p2.GrooveDepth = gDepth; p2.GapStart = -gapE; p2.GapEnd = -gapS;
+                                            p2.IsInitializing = false;
                                             platesToAddByView[targetView].Add(p2); totalBolts++;
                                         }
                                     }
@@ -296,7 +300,7 @@ namespace Axisnetextr
 
             private DbPt GetDir(DbPt p1, DbPt p2) { double dx = p2.X - p1.X; double dy = p2.Y - p1.Y; double len = Math.Sqrt(dx * dx + dy * dy); return len == 0 ? new DbPt(1, 0, 0) : new DbPt(dx / len, dy / len, 0); }
             private double DistanceToInfiniteLine(DbPt pt, DbPt p1, DbPt p2) { double dx = p2.X - p1.X; double dy = p2.Y - p1.Y; double len = Math.Sqrt(dx * dx + dy * dy); if (len < 0.0001) return GMath.Distance2D(pt, p1); return Math.Abs(dx * (pt.Y - p1.Y) - dy * (pt.X - p1.X)) / len; }
-            private double PointToLineSegmentDistance(DbPt pt, DbPt p1, DbPt p2) { double l2 = Math.Pow(p1.X - p2.X, 2) + Math.Pow(p1.Y - p2.Y, 2); if (l2 == 0) return Math.Sqrt(Math.Pow(pt.X - p1.X, 2) + Math.Pow(pt.Y - p1.Y, 2)); double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2)); DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), pt.Z); return Math.Sqrt(Math.Pow(pt.X - proj.X, 2) + Math.Pow(pt.Y - proj.Y, 2)); }
+            private double PointToLineSegmentDistance(DbPt pt, DbPt p1, DbPt p2) { double l2 = ((p1.X - p2.X) * (p1.X - p2.X)) + ((p1.Y - p2.Y) * (p1.Y - p2.Y)); if (l2 == 0) return Math.Sqrt(((pt.X - p1.X) * (pt.X - p1.X)) + ((pt.Y - p1.Y) * (pt.Y - p1.Y))); double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2)); DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), pt.Z); return Math.Sqrt(((pt.X - proj.X) * (pt.X - proj.X)) + ((pt.Y - proj.Y) * (pt.Y - proj.Y))); }
         }
     }
 }

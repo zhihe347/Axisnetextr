@@ -85,8 +85,8 @@
                         <TextBlock Text="钢板/螺栓材质：" VerticalAlignment="Center" Width="100" FontWeight="Bold"/>
                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                             <ComboBox x:Name="cmbSteelGrade" Width="155" Height="24" SelectionChanged="OnParameterChanged_Combo">
-                                <ComboBoxItem Content="Q235 (普通碳素钢)" />
-                                <ComboBoxItem Content="Q355 (低合金高强钢)" IsSelected="True" />
+                                <ComboBoxItem Content="Q235 (普通碳素钢)" IsSelected="True" />
+                                <ComboBoxItem Content="Q355 (低合金高强钢)" />
                                 <ComboBoxItem Content="Q390 (高强钢)" />
                                 <ComboBoxItem Content="Q420 (高强钢)" />
                                 <ComboBoxItem Content="Q460 (超高强钢)" />

@@ -17,6 +17,7 @@ namespace Axisnetextr
     [DbElementAttribute("装配式楼板", MajorType.Str, "默认", true)]
     public class EbSlab : ApiElement
     {
+        private static System.Reflection.MethodInfo _cachedGetCutSolids3D;
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
         public override int Version { get { return 3; } }
@@ -142,7 +143,7 @@ namespace Axisnetextr
                             {
                                 foreach (DbElement ele in doc.GetElements(actualView))
                                 {
-                                    if (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate)
+                                    if (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate || ele is EbCoverPlate)
                                     {
                                         if (ele.ConPts != null && ele.ConPts.Count > 0 && GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
                                         {
@@ -167,7 +168,7 @@ namespace Axisnetextr
                 if (this.EleArea != null && ele.EleArea != null)
                 {
                     isCross = this.EleArea.IfCross(ele.EleArea);
-                    if (!isCross && (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate))
+                    if (!isCross && (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate || ele is EbCoverPlate))
                     {
                         if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist) isCross = true;
                     }
@@ -181,7 +182,8 @@ namespace Axisnetextr
                     if (ele.GetType().Name == "EbSlabPlate")
                     {
                         var sp = ele; // 反射前保留引用
-                        var m = ele.GetType().GetMethod("GetCutSolids3D");
+                        if (_cachedGetCutSolids3D == null) _cachedGetCutSolids3D = typeof(EbSlabPlate).GetMethod("GetCutSolids3D");
+                        var m = _cachedGetCutSolids3D;
                         if (m != null)
                         {
                             var spSolids = m.Invoke(ele, null) as List<Solid>;
@@ -197,6 +199,11 @@ namespace Axisnetextr
                     {
                         List<Solid> spSolids = sp.GetCutSolids3D();
                         if (spSolids != null) cutSolids.AddRange(spSolids);
+                    }
+                    else if (ele is EbCoverPlate cp)
+                    {
+                        List<Solid> cpSolids = cp.GetCutSolids3D();
+                        if (cpSolids != null) cutSolids.AddRange(cpSolids);
                     }
 
                     if (cutSolids.Count > 0)

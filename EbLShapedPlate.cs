@@ -89,7 +89,7 @@ namespace Axisnetextr
 
         public List<DbPt> GetCutPts2D(double z = 0)
         {
-            if (ConPts.Count < 5) return new List<DbPt>();
+            if (ConPts.Count < 5) return new List<DbPt>(16);
             DbPt C = ConPts[0];
             DbPt d1 = NormalizeVec(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, 0));
             DbPt n1 = NormalizeVec(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, 0));
@@ -150,7 +150,7 @@ namespace Axisnetextr
                 foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
                 {
                     DbPt hc = new DbPt(C.X + dir.X * activeCenter + norm.X * G, C.Y + dir.Y * activeCenter + norm.Y * G, C.Z + zOff);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     DbPt tDir = new DbPt(-norm.Y, norm.X, 0);
                     for (int i = 0; i < 16; i++)
                     {
@@ -235,15 +235,12 @@ namespace Axisnetextr
             DrawSegmentedInnerEdge(p3, p4, Gap2Start, Gap2End, d2);
 
             double bRad = BoltDiameter / 2.0;
-            double crossLineExt = BoltDiameter;
 
             Action<double, DbPt, DbPt> drawBolts = (end_d, dir, norm) => {
                 double activeCenter = end_d - 40.0;
                 DbPt bc = new DbPt(C.X + dir.X * activeCenter + norm.X * (G - T / 2.0), C.Y + dir.Y * activeCenter + norm.Y * (G - T / 2.0), z);
 
                 Circles.Add(new DbCircle(bc, bRad) { ColorIndex = 1 });
-                Lines.Add(new DbLine(new DbPt(bc.X - dir.X * crossLineExt, bc.Y - dir.Y * crossLineExt, z), new DbPt(bc.X + dir.X * crossLineExt, bc.Y + dir.Y * crossLineExt, z)) { ColorIndex = 1 });
-                Lines.Add(new DbLine(new DbPt(bc.X - norm.X * crossLineExt, bc.Y - norm.Y * crossLineExt, z), new DbPt(bc.X + norm.X * crossLineExt, bc.Y + norm.Y * crossLineExt, z)) { ColorIndex = 1 });
             };
             drawBolts(end_d1, d1, n1);
             drawBolts(end_d2, d2, n2);
@@ -283,7 +280,7 @@ namespace Axisnetextr
                 foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
                 {
                     DbPt hc = new DbPt(C.X + dir.X * activeCenter + norm.X * (G - T / 2.0), C.Y + dir.Y * activeCenter + norm.Y * (G - T / 2.0), C.Z + zOff);
-                    List<DbPt> hProf = new List<DbPt>();
+                    List<DbPt> hProf = new List<DbPt>(16);
                     DbPt tDir = new DbPt(-norm.Y, norm.X, 0);
                     for (int i = 0; i < 16; i++)
                     {

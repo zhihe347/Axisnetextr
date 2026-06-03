@@ -228,8 +228,10 @@ namespace Axisnetextr
                 DbPt n1 = isIn ? new DbPt(-d2.X, -d2.Y, 0) : new DbPt(d2.X, d2.Y, 0);
                 DbPt n2 = isIn ? new DbPt(-d1.X, -d1.Y, 0) : new DbPt(d1.X, d1.Y, 0);
                 DbPt ptC = new DbPt(c.X, c.Y, z);
-                var p = new EbLShapedPlate(ptC, new DbPt(ptC.X + d1.X, ptC.Y + d1.Y, z), new DbPt(ptC.X + n1.X, ptC.Y + n1.Y, z), new DbPt(ptC.X + d2.X, ptC.Y + d2.Y, z), new DbPt(ptC.X + n2.X, ptC.Y + n2.Y, z))
-                { Leg1Length = l1, Leg2Length = l2, CornerOffset1 = off1, CornerOffset2 = off2, Gap1Start = gap1S, Gap1End = gap1E, Gap2Start = gap2S, Gap2End = gap2E, PlateHeight = pH, PlateThickness = pT, BoltDiameter = bD, GrooveExtension = gE, GrooveDepth = gD };
+                var p = new EbLShapedPlate(ptC, new DbPt(ptC.X + d1.X, ptC.Y + d1.Y, z), new DbPt(ptC.X + n1.X, ptC.Y + n1.Y, z), new DbPt(ptC.X + d2.X, ptC.Y + d2.Y, z), new DbPt(ptC.X + n2.X, ptC.Y + n2.Y, z));
+                p.IsInitializing = true;
+                p.Leg1Length = l1; p.Leg2Length = l2; p.CornerOffset1 = off1; p.CornerOffset2 = off2; p.Gap1Start = gap1S; p.Gap1End = gap1E; p.Gap2Start = gap2S; p.Gap2End = gap2E; p.PlateHeight = pH; p.PlateThickness = pT; p.BoltDiameter = bD; p.GrooveExtension = gE; p.GrooveDepth = gD;
+                p.IsInitializing = false;
 
                 p.Activate(); p.CalSolid();
                 doc.AddElement(p, v);
@@ -245,11 +247,11 @@ namespace Axisnetextr
 
             private double DistanceToLineSegment(DbPt pt, DbPt p1, DbPt p2)
             {
-                double l2 = Math.Pow(p1.X - p2.X, 2) + Math.Pow(p1.Y - p2.Y, 2);
-                if (l2 == 0) return Math.Sqrt(Math.Pow(pt.X - p1.X, 2) + Math.Pow(pt.Y - p1.Y, 2));
+                double l2 = ((p1.X - p2.X) * (p1.X - p2.X)) + ((p1.Y - p2.Y) * (p1.Y - p2.Y));
+                if (l2 == 0) return Math.Sqrt(((pt.X - p1.X) * (pt.X - p1.X)) + ((pt.Y - p1.Y) * (pt.Y - p1.Y)));
                 double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2));
                 DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), 0);
-                return Math.Sqrt(Math.Pow(pt.X - proj.X, 2) + Math.Pow(pt.Y - proj.Y, 2));
+                return Math.Sqrt(((pt.X - proj.X) * (pt.X - proj.X)) + ((pt.Y - proj.Y) * (pt.Y - proj.Y)));
             }
 
             private DbPt GetDir(DbPt p1, DbPt p2) { double dx = p2.X - p1.X, dy = p2.Y - p1.Y, l = Math.Sqrt(dx * dx + dy * dy); return l == 0 ? new DbPt(1, 0, 0) : new DbPt(dx / l, dy / l, 0); }
