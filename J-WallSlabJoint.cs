@@ -41,9 +41,8 @@ namespace Axisnetextr
                     Dictionary<string, EbWallPanel> walls = new Dictionary<string, EbWallPanel>();
                     Dictionary<string, EbSlab> slabs = new Dictionary<string, EbSlab>();
                     List<EbWallHole> allHoles = new List<EbWallHole>();
-                    List<EbSlabPlate> allPlatesGlobal = new List<EbSlabPlate>();
+                    List<EbSlabPlate> allSlabPlates = new List<EbSlabPlate>();
                     Dictionary<string, View> vMap = new Dictionary<string, View>();
-                    HashSet<string> plateSeen = new HashSet<string>();
 
                     Action<View> scan = (v) => {
                         if (v == null) return;
@@ -52,7 +51,7 @@ namespace Axisnetextr
                             if (ele is EbWallPanel wp && wp.ConPts.Count >= 2) { walls[wp.UniqueId] = wp; vMap[wp.UniqueId] = v; }
                             if (ele.GetType().Name == "EbSlab" && ele is EbSlab sl && sl.ConPts.Count >= 4) slabs[sl.UniqueId] = sl;
                             if (ele is EbWallHole hole && hole.ConPts.Count >= 2) { allHoles.Add(hole); }
-                            if (ele is EbSlabPlate sp && sp.ConPts.Count >= 3 && plateSeen.Add(sp.UniqueId)) allPlatesGlobal.Add(sp);
+                            if (ele is EbSlabPlate sp && sp.ConPts.Count >= 3) { allSlabPlates.Add(sp); }
                         }
                     };
 
@@ -62,7 +61,7 @@ namespace Axisnetextr
 
                     if (walls.Count < 1 || slabs.Count < 1) return "⚠️ 扫描完毕：未找到有效墙板或楼板。";
 
-                    // 楼板按标高预分组
+                    // 楼板按标高预分组，避免每个墙板全量过滤
                     var slabsByElev = new Dictionary<double, List<EbSlab>>();
                     foreach (var s in slabs.Values)
                     {
@@ -71,7 +70,7 @@ namespace Axisnetextr
                         slabsByElev[key].Add(s);
                     }
 
-                    // 墙按底标高预分组
+                    // 墙按底标高预分组，避免找上层墙时O(n²)扫描
                     var wallsByBotElev = new Dictionary<double, List<EbWallPanel>>();
                     foreach (var w in walls.Values)
                     {
@@ -80,15 +79,17 @@ namespace Axisnetextr
                         wallsByBotElev[key].Add(w);
                     }
 
-                    // 门洞按标高预分组
-                    var holesByElev = new Dictionary<double, List<EbWallHole>>();
-                    foreach (var h in allHoles)
-                    {
-                        if (!h.IsDoor) continue;
-                        double key = Math.Round(h.ConPts[0].Z / 500.0) * 500.0;
-                        if (!holesByElev.ContainsKey(key)) holesByElev[key] = new List<EbWallHole>();
-                        holesByElev[key].Add(h);
-                    }
+                    // 预扫描所有平钢板，后续FindSlabPlatesInRange直接过滤，不重复扫视图
+                    List<EbSlabPlate> allPlatesGlobal = new List<EbSlabPlate>();
+                    HashSet<string> plateSeen = new HashSet<string>();
+                    Action<View> scanPlates = (v) => {
+                        if (v == null) return;
+                        foreach (DbElement ele in doc.GetElements(v))
+                            if (ele is EbSlabPlate sp && sp.ConPts.Count >= 3 && plateSeen.Add(sp.UniqueId))
+                                allPlatesGlobal.Add(sp);
+                    };
+                    scanPlates(doc.ActiveView2D);
+                    if (views != null) foreach (var fv in views) scanPlates(doc.GetViewByUniqueId(fv.UniqueId));
 
                     int count = 0; HashSet<string> done = new HashSet<string>();
                     HashSet<string> affectedWalls = new HashSet<string>();
@@ -212,24 +213,20 @@ namespace Axisnetextr
                         List<Tuple<double, double>> doorZones = new List<Tuple<double, double>>();
                         if (upWall != null)
                         {
-                            double holeElevKey = Math.Round(upWall.BotBaseElev / 500.0) * 500.0;
-                            List<EbWallHole> nearHoles = null;
-                            holesByElev.TryGetValue(holeElevKey, out nearHoles);
-                            if (nearHoles != null)
+                            foreach (EbWallHole hole in allHoles)
                             {
-                                foreach (EbWallHole hole in nearHoles)
-                                {
-                                    if (GMath.Distance2D(hole.ConPts[0], upWall.ConPts[0]) > upWall.WallLength + 100) continue;
+                                if (!hole.IsDoor) continue;
+                                if (Math.Abs(hole.ConPts[0].Z - upWall.BotBaseElev) > 500.0) continue;
+                                if (GMath.Distance2D(hole.ConPts[0], upWall.ConPts[0]) > upWall.WallLength + 100) continue;
 
-                                    double hProj0 = (hole.ConPts[0].X - L1.X) * dirW.X + (hole.ConPts[0].Y - L1.Y) * dirW.Y;
-                                    double hProj1 = (hole.ConPts[1].X - L1.X) * dirW.X + (hole.ConPts[1].Y - L1.Y) * dirW.Y;
-                                    double hMin = Math.Min(hProj0, hProj1);
-                                    double hMax = Math.Max(hProj0, hProj1);
-                                    if (hMin > 10 && hMax < wLen - 10)
-                                    {
-                                        doorZones.Add(new Tuple<double, double>(hMin, hMax));
-                                        exclusionZones.Add(new Tuple<double, double>(hMin - 50.0, hMax + 50.0));
-                                    }
+                                double hProj0 = (hole.ConPts[0].X - L1.X) * dirW.X + (hole.ConPts[0].Y - L1.Y) * dirW.Y;
+                                double hProj1 = (hole.ConPts[1].X - L1.X) * dirW.X + (hole.ConPts[1].Y - L1.Y) * dirW.Y;
+                                double hMin = Math.Min(hProj0, hProj1);
+                                double hMax = Math.Max(hProj0, hProj1);
+                                if (hMin > 10 && hMax < wLen - 10)
+                                {
+                                    doorZones.Add(new Tuple<double, double>(hMin, hMax));
+                                    exclusionZones.Add(new Tuple<double, double>(hMin - 50.0, hMax + 50.0));
                                 }
                             }
                         }
@@ -429,8 +426,7 @@ namespace Axisnetextr
                                 }
                                 else
                                 {
-                                    if (upWall != null) AddCoverPlate(targetV, pOuter, dirW, nInner, elev - sT / 2.0, lW, 2 * leg + sT, thick, boltD, edge, gE, gD, holeD,
-                                        new List<double> { sT / 2.0 + edge, sT / 2.0 + leg - edge, -(sT / 2.0 + edge), -(sT / 2.0 + leg - edge) });
+                                    if (upWall != null) AddCoverPlate(targetV, pOuter, dirW, nInner, elev - sT / 2.0, lW, leg, thick, boltD, edge, gE, gD, holeD);
                                     else AddCoverPlate(targetV, pOuter, dirW, nInner, elev - sT - leg / 2.0, lW, leg, thick, boltD, edge, gE, gD, holeD);
                                 }
                                 count++;
@@ -514,8 +510,7 @@ namespace Axisnetextr
                                 }
                                 else
                                 {
-                                    if (upWall != null) AddCoverPlate(targetV, pOuter, dirW, nInner, elev - sT / 2.0, lW, 2 * leg + sT, thick, boltD, edge, gE, gD, holeD,
-                                        new List<double> { sT / 2.0 + edge, sT / 2.0 + leg - edge, -(sT / 2.0 + edge), -(sT / 2.0 + leg - edge) });
+                                    if (upWall != null) AddCoverPlate(targetV, pOuter, dirW, nInner, elev - sT / 2.0, lW, leg, thick, boltD, edge, gE, gD, holeD);
                                     else AddCoverPlate(targetV, pOuter, dirW, nInner, elev - sT - leg / 2.0, lW, leg, thick, boltD, edge, gE, gD, holeD);
                                 }
                                 count++;
@@ -582,7 +577,7 @@ namespace Axisnetextr
                     EbSlab.FastRefreshMode = false;
                     EbWallPanel.FastRefreshMode = false;
 
-                    string warn = allPlatesGlobal.Count == 0 ? "\n⚠ 未检测到Step9平钢板，门洞/顶层位置将使用段中点对齐，请先运行Step9。" : "";
+                    string warn = allSlabPlates.Count == 0 ? "\n⚠ 未检测到Step9平钢板，门洞/顶层位置将使用段中点对齐，请先运行Step9。" : "";
                     return $"✅ 极速布置完成！共生成 {count} 处合规节点。{warn}";
                 }
                 catch (Exception ex) { return $"❌ 排布引擎崩溃:\n{ex.Message}\n堆栈:\n{ex.StackTrace}"; }
@@ -643,12 +638,9 @@ namespace Axisnetextr
                 lpB.IsInitializing = true; lpB.PlateWidth = w; lpB.WallLegLength = l; lpB.SlabLegLength = l; lpB.PlateThickness = t; lpB.BoltDiameter = b; lpB.EdgeDist = edge; lpB.GrooveExt = gE; lpB.GrooveDepth = gD; lpB.BoltHoleDepth = h; lpB.IsInitializing = false;
                 lpB.Activate(); lpB.CalSolid(); doc.AddElement(lpB, v); RegisterTempCutter(lpB);
 
-                // 楼板上方盖板 — 水平放置于楼板面，法向向下(Z-)穿入楼板
-                EbCoverPlate cp = new EbCoverPlate(new DbPt(p.X, p.Y, elev), new DbPt(p.X + dW.X, p.Y + dW.Y, elev), new DbPt(p.X, p.Y, elev - 1));
-                cp.IsInitializing = true; cp.PlateWidth = w; cp.LegLength = l; cp.PlateThickness = t; cp.BoltDiameter = b; cp.EdgeDist = edge; cp.GrooveExt = gE; cp.GrooveDepth = gD; cp.BoltHoleDepth = h;
-                cp.Suppress2D = true; cp.IsInitializing = false;
-                cp.Activate(); cp.CalSolid();
-                doc.AddElement(cp, v); RegisterTempCutter(cp);
+                // 楼板上方盖板，夹心L板楼板肢，螺栓向下穿过楼板
+                DbPt slabNormal = new DbPt(p.X, p.Y, elev - 1);
+                AddCoverPlate(v, p, dW, slabNormal, elev, w, l, t, b, edge, gE, gD, h);
             }
 
             private void AddLongStraightPlate(View v, DbPt p, DbPt dW, DbPt nIntoWall, double elev, double sT, double strW, double strH, double thick, double boltD, double edge, double lW, double leg)
@@ -675,13 +667,12 @@ namespace Axisnetextr
             }
 
             // 盖板：配对L板做对穿夹心，尺寸完全对标L板肢长
-            private void AddCoverPlate(View v, DbPt p, DbPt dW, DbPt nIntoWall, double zCenter, double w, double leg, double thick, double boltD, double edge, double gE, double gD, double holeD, List<double> customZ = null)
+            private void AddCoverPlate(View v, DbPt p, DbPt dW, DbPt nIntoWall, double zCenter, double w, double leg, double thick, double boltD, double edge, double gE, double gD, double holeD)
             {
                 EbCoverPlate cp = new EbCoverPlate(new DbPt(p.X, p.Y, zCenter), new DbPt(p.X + dW.X, p.Y + dW.Y, zCenter), new DbPt(p.X + nIntoWall.X, p.Y + nIntoWall.Y, zCenter));
                 cp.IsInitializing = true;
                 cp.PlateWidth = w; cp.LegLength = leg; cp.PlateThickness = thick; cp.BoltDiameter = boltD; cp.EdgeDist = edge; cp.GrooveExt = gE; cp.GrooveDepth = gD; cp.BoltHoleDepth = holeD;
                 cp.Suppress2D = true;
-                if (customZ != null) cp.CustomZOffsets = customZ;
                 cp.IsInitializing = false;
                 cp.Activate(); cp.CalSolid();
                 doc.AddElement(cp, v); RegisterTempCutter(cp);
