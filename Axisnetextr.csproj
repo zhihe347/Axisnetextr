@@ -118,6 +118,7 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="BuildingSkeletonCmd.cs" />
     <Compile Include="DwgToEbAxis.cs" />
     <Compile Include="DwgToWallPanel.cs" />
     <Compile Include="EbLShapedPlate.cs" />
@@ -141,6 +142,9 @@
     <Compile Include="J-WallSlabJoint.cs" />
     <Compile Include="K-OpenSeesExport.cs" />
     <Compile Include="MyDemoAxis.cs" />
+    <Compile Include="PlugIn_BuildingSkeleton.xaml.cs">
+      <DependentUpon>PlugIn_BuildingSkeleton.xaml</DependentUpon>
+    </Compile>
     <Compile Include="PlugIn_Arch_Axis.xaml.cs">
       <DependentUpon>PlugIn_Arch_Axis.xaml</DependentUpon>
     </Compile>
@@ -178,6 +182,10 @@
   </ItemGroup>
   <ItemGroup>
     <Page Include="FloorManagerWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="PlugIn_BuildingSkeleton.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
