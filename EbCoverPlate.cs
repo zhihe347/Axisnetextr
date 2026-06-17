@@ -21,6 +21,7 @@ namespace Axisnetextr
 
         [Browsable(false)] public bool IsInitializing { get; set; } = false;
         [Browsable(false)] public bool Suppress2D { get; set; } = false;
+        [Browsable(false)] public List<double> CustomZOffsets { get; set; } = null;
 
         private void NotifyRefresh()
         {
@@ -67,25 +68,33 @@ namespace Axisnetextr
 
         private DbPt Normalize(DbPt p) { double l = Math.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z); return l < 0.001 ? new DbPt(1, 0, 0) : new DbPt(p.X / l, p.Y / l, p.Z / l); }
 
+        private void GetLocalFrame(out DbPt C, out DbPt dir, out DbPt norm, out DbPt perp)
+        {
+            C = ConPts[0];
+            dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
+            norm = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
+            if (Math.Abs(norm.Z) < 0.01) perp = new DbPt(0, 0, 1);
+            else { perp = new DbPt(-dir.Y, dir.X, 0); double lp = Math.Sqrt(perp.X * perp.X + perp.Y * perp.Y); perp = lp > 0.001 ? new DbPt(perp.X / lp, perp.Y / lp, 0) : new DbPt(1, 0, 0); }
+        }
+
+        private double[] EffectiveZOffsets => CustomZOffsets != null && CustomZOffsets.Count > 0
+            ? CustomZOffsets.ToArray()
+            : new double[] { LegLength / 2.0 - EdgeDist, -(LegLength / 2.0 - EdgeDist) };
+
         public override void Activate()
         {
             Lines.Clear(); Circles.Clear();
             if (ConPts.Count < 3) return;
             if (Suppress2D) { EleArea = new DbEleArea(this); return; }
 
-            DbPt C = ConPts[0];
-            DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
-            DbPt norm = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
-            DbPt perp;
-            if (Math.Abs(norm.Z) < 0.01) perp = new DbPt(0, 0, 1);
-            else { perp = new DbPt(-dir.Y, dir.X, 0); double lp = Math.Sqrt(perp.X * perp.X + perp.Y * perp.Y); perp = lp > 0.001 ? new DbPt(perp.X / lp, perp.Y / lp, 0) : new DbPt(1, 0, 0); }
+            GetLocalFrame(out DbPt C, out DbPt dir, out DbPt norm, out DbPt perp);
 
             double hw = PlateWidth / 2.0, hl = LegLength / 2.0;
 
-            DbPt b1 = new DbPt(C.X + dir.X * hw + perp.X * hl, C.Y + dir.Y * hw + perp.Y * hl, C.Z);
-            DbPt b2 = new DbPt(C.X - dir.X * hw + perp.X * hl, C.Y - dir.Y * hw + perp.Y * hl, C.Z);
-            DbPt b3 = new DbPt(C.X - dir.X * hw - perp.X * hl, C.Y - dir.Y * hw - perp.Y * hl, C.Z);
-            DbPt b4 = new DbPt(C.X + dir.X * hw - perp.X * hl, C.Y + dir.Y * hw - perp.Y * hl, C.Z);
+            DbPt b1 = new DbPt(C.X + dir.X * hw + perp.X * hl, C.Y + dir.Y * hw + perp.Y * hl, C.Z + perp.Z * hl);
+            DbPt b2 = new DbPt(C.X - dir.X * hw + perp.X * hl, C.Y - dir.Y * hw + perp.Y * hl, C.Z + perp.Z * hl);
+            DbPt b3 = new DbPt(C.X - dir.X * hw - perp.X * hl, C.Y - dir.Y * hw - perp.Y * hl, C.Z - perp.Z * hl);
+            DbPt b4 = new DbPt(C.X + dir.X * hw - perp.X * hl, C.Y + dir.Y * hw - perp.Y * hl, C.Z - perp.Z * hl);
 
             Lines.Add(new DbLine(b1, b2) { ColorIndex = 4 });
             Lines.Add(new DbLine(b2, b3) { ColorIndex = 4 });
@@ -93,10 +102,10 @@ namespace Axisnetextr
             Lines.Add(new DbLine(b4, b1) { ColorIndex = 4 });
 
             double ghw = hw + GrooveExt, ghl = hl + GrooveExt;
-            DbPt g1 = new DbPt(C.X + dir.X * ghw + perp.X * ghl, C.Y + dir.Y * ghw + perp.Y * ghl, C.Z);
-            DbPt g2 = new DbPt(C.X - dir.X * ghw + perp.X * ghl, C.Y - dir.Y * ghw + perp.Y * ghl, C.Z);
-            DbPt g3 = new DbPt(C.X - dir.X * ghw - perp.X * ghl, C.Y - dir.Y * ghw - perp.Y * ghl, C.Z);
-            DbPt g4 = new DbPt(C.X + dir.X * ghw - perp.X * ghl, C.Y + dir.Y * ghw - perp.Y * ghl, C.Z);
+            DbPt g1 = new DbPt(C.X + dir.X * ghw + perp.X * ghl, C.Y + dir.Y * ghw + perp.Y * ghl, C.Z + perp.Z * ghl);
+            DbPt g2 = new DbPt(C.X - dir.X * ghw + perp.X * ghl, C.Y - dir.Y * ghw + perp.Y * ghl, C.Z + perp.Z * ghl);
+            DbPt g3 = new DbPt(C.X - dir.X * ghw - perp.X * ghl, C.Y - dir.Y * ghw - perp.Y * ghl, C.Z - perp.Z * ghl);
+            DbPt g4 = new DbPt(C.X + dir.X * ghw - perp.X * ghl, C.Y + dir.Y * ghw - perp.Y * ghl, C.Z - perp.Z * ghl);
 
             Lines.Add(new DbLine(g1, g2) { ColorIndex = 3 });
             Lines.Add(new DbLine(g2, g3) { ColorIndex = 3 });
@@ -105,12 +114,12 @@ namespace Axisnetextr
 
             double bRad = BoltDiameter / 2.0;
             double[] xOffs = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
-            double[] yOffs = { -(LegLength / 2.0 - EdgeDist), (LegLength / 2.0 - EdgeDist) };
+            double[] yOffs = EffectiveZOffsets;
 
             foreach (double x in xOffs)
                 foreach (double y in yOffs)
                 {
-                    DbPt bc = new DbPt(C.X + dir.X * x + perp.X * y, C.Y + dir.Y * x + perp.Y * y, C.Z);
+                    DbPt bc = new DbPt(C.X + dir.X * x + perp.X * y, C.Y + dir.Y * x + perp.Y * y, C.Z + perp.Z * y);
                     Circles.Add(new DbCircle(bc, bRad) { ColorIndex = 1 });
                 }
 
@@ -122,37 +131,31 @@ namespace Axisnetextr
             List<Solid> solids = new List<Solid>();
             if (ConPts.Count < 3) return solids;
 
-            DbPt C = ConPts[0];
-            DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
-            DbPt norm = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
-            DbPt perp;
-            if (Math.Abs(norm.Z) < 0.01) perp = new DbPt(0, 0, 1);
-            else { perp = new DbPt(-dir.Y, dir.X, 0); double lp = Math.Sqrt(perp.X * perp.X + perp.Y * perp.Y); perp = lp > 0.001 ? new DbPt(perp.X / lp, perp.Y / lp, 0) : new DbPt(1, 0, 0); }
+            GetLocalFrame(out DbPt C, out DbPt dir, out DbPt norm, out DbPt perp);
 
             double G = GrooveDepth, E = GrooveExt, r = BoltDiameter / 2.0;
             double hw = PlateWidth / 2.0 + E, hl = LegLength / 2.0 + E;
 
-            // 凹槽切削体：对标 EbSlabPlate — 四角矩形沿 norm 挤出 G+2
-            DbPt pg1 = new DbPt(C.X + dir.X * hw + perp.X * hl, C.Y + dir.Y * hw + perp.Y * hl, C.Z);
-            DbPt pg2 = new DbPt(C.X - dir.X * hw + perp.X * hl, C.Y - dir.Y * hw + perp.Y * hl, C.Z);
-            DbPt pg3 = new DbPt(C.X - dir.X * hw - perp.X * hl, C.Y - dir.Y * hw - perp.Y * hl, C.Z);
-            DbPt pg4 = new DbPt(C.X + dir.X * hw - perp.X * hl, C.Y + dir.Y * hw - perp.Y * hl, C.Z);
-            solids.Add(new Solid(new List<DbPt>(16) { pg1, pg2, pg3, pg4 }, G + 2.0, norm));
+            // 凹槽切削体
+            DbPt pg1 = new DbPt(C.X + dir.X * hw + perp.X * hl, C.Y + dir.Y * hw + perp.Y * hl, C.Z + perp.Z * hl);
+            DbPt pg2 = new DbPt(C.X - dir.X * hw + perp.X * hl, C.Y - dir.Y * hw + perp.Y * hl, C.Z + perp.Z * hl);
+            DbPt pg3 = new DbPt(C.X - dir.X * hw - perp.X * hl, C.Y - dir.Y * hw - perp.Y * hl, C.Z - perp.Z * hl);
+            DbPt pg4 = new DbPt(C.X + dir.X * hw - perp.X * hl, C.Y + dir.Y * hw - perp.Y * hl, C.Z - perp.Z * hl);
+            solids.Add(new Solid(new List<DbPt>(16) { pg1, pg2, pg3, pg4 }, G, norm));
 
-            // 螺栓孔
             double[] xO = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
-            double[] sO = { LegLength / 2.0 - EdgeDist, -(LegLength / 2.0 - EdgeDist) };
+            double[] zO = EffectiveZOffsets;
 
             foreach (double x in xO)
-                foreach (double y in sO)
+                foreach (double y in zO)
                 {
-                    DbPt hc = new DbPt(C.X + dir.X * x + perp.X * y, C.Y + dir.Y * x + perp.Y * y, C.Z);
+                    DbPt hc = new DbPt(C.X + dir.X * x + perp.X * y, C.Y + dir.Y * x + perp.Y * y, C.Z + perp.Z * y);
                     List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++)
                     {
                         double a = 2 * Math.PI * i / 16.0;
                         hProf.Add(new DbPt(hc.X + dir.X * r * Math.Cos(a) + perp.X * r * Math.Sin(a),
-                                           hc.Y + dir.Y * r * Math.Cos(a) + perp.Y * r * Math.Sin(a), hc.Z));
+                                           hc.Y + dir.Y * r * Math.Cos(a) + perp.Y * r * Math.Sin(a), hc.Z + perp.Z * r * Math.Sin(a)));
                     }
                     solids.Add(new Solid(hProf, BoltHoleDepth, norm));
                 }
@@ -163,41 +166,35 @@ namespace Axisnetextr
         public override void CalSolid()
         {
             if (ConPts.Count < 3) return;
-            DbPt C = ConPts[0];
-            DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
-            DbPt norm = Normalize(new DbPt(ConPts[2].X - C.X, ConPts[2].Y - C.Y, ConPts[2].Z - C.Z));
-            DbPt perp;
-            if (Math.Abs(norm.Z) < 0.01) perp = new DbPt(0, 0, 1);
-            else { perp = new DbPt(-dir.Y, dir.X, 0); double lp = Math.Sqrt(perp.X * perp.X + perp.Y * perp.Y); perp = lp > 0.001 ? new DbPt(perp.X / lp, perp.Y / lp, 0) : new DbPt(1, 0, 0); }
+            GetLocalFrame(out DbPt C, out DbPt dir, out DbPt norm, out DbPt perp);
 
             double T = PlateThickness, G = GrooveDepth, r = BoltDiameter / 2.0;
             double hw = PlateWidth / 2.0, hl = LegLength / 2.0;
+            double recess = G - T;
 
-            // 盖板四角（对标 EbSlabPlate：同Z平面四角矩形 + 沿 norm 挤出）
-            DbPt p1 = new DbPt(C.X + dir.X * hw + perp.X * hl, C.Y + dir.Y * hw + perp.Y * hl, C.Z);
-            DbPt p2 = new DbPt(C.X - dir.X * hw + perp.X * hl, C.Y - dir.Y * hw + perp.Y * hl, C.Z);
-            DbPt p3 = new DbPt(C.X - dir.X * hw - perp.X * hl, C.Y - dir.Y * hw - perp.Y * hl, C.Z);
-            DbPt p4 = new DbPt(C.X + dir.X * hw - perp.X * hl, C.Y + dir.Y * hw - perp.Y * hl, C.Z);
+            DbPt p1 = new DbPt(C.X + dir.X * hw + perp.X * hl + norm.X * recess, C.Y + dir.Y * hw + perp.Y * hl + norm.Y * recess, C.Z + perp.Z * hl + norm.Z * recess);
+            DbPt p2 = new DbPt(C.X - dir.X * hw + perp.X * hl + norm.X * recess, C.Y - dir.Y * hw + perp.Y * hl + norm.Y * recess, C.Z + perp.Z * hl + norm.Z * recess);
+            DbPt p3 = new DbPt(C.X - dir.X * hw - perp.X * hl + norm.X * recess, C.Y - dir.Y * hw - perp.Y * hl + norm.Y * recess, C.Z - perp.Z * hl + norm.Z * recess);
+            DbPt p4 = new DbPt(C.X + dir.X * hw - perp.X * hl + norm.X * recess, C.Y + dir.Y * hw - perp.Y * hl + norm.Y * recess, C.Z - perp.Z * hl + norm.Z * recess);
 
             List<DbPt> prof = new List<DbPt>(16) { p1, p2, p3, p4 };
             Solid plateSolid = new Solid(prof, T, norm);
 
-            // 扣减螺栓孔
             double[] xO = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
-            double[] sO = { LegLength / 2.0 - EdgeDist, -(LegLength / 2.0 - EdgeDist) };
+            double[] zO = EffectiveZOffsets;
 
             foreach (double x in xO)
-                foreach (double y in sO)
+                foreach (double y in zO)
                 {
-                    DbPt hc = new DbPt(C.X + dir.X * x + perp.X * y, C.Y + dir.Y * x + perp.Y * y, C.Z);
+                    DbPt hc = new DbPt(C.X + dir.X * x + perp.X * y + norm.X * recess, C.Y + dir.Y * x + perp.Y * y + norm.Y * recess, C.Z + perp.Z * y + norm.Z * recess);
                     List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++)
                     {
                         double a = 2 * Math.PI * i / 16.0;
                         hProf.Add(new DbPt(hc.X + dir.X * r * Math.Cos(a) + perp.X * r * Math.Sin(a),
-                                           hc.Y + dir.Y * r * Math.Cos(a) + perp.Y * r * Math.Sin(a), hc.Z));
+                                           hc.Y + dir.Y * r * Math.Cos(a) + perp.Y * r * Math.Sin(a), hc.Z + perp.Z * r * Math.Sin(a)));
                     }
-                    Solid hole = new Solid(hProf, 100.0, norm);
+                    Solid hole = new Solid(hProf, BoltHoleDepth, norm);
                     try { Solid res = TDMath.GetSubSolid(plateSolid, hole); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
                 }
 
@@ -219,6 +216,12 @@ namespace Axisnetextr
                 GrooveExt = br.ReadDouble();
                 GrooveDepth = br.ReadDouble();
                 BoltHoleDepth = br.ReadDouble();
+            }
+            _if3D = true;
+            if (ConPts != null && ConPts.Count >= 3)
+            {
+                Activate();
+                CalSolid();
             }
             IsInitializing = false;
         }
