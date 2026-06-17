@@ -143,20 +143,6 @@ namespace Axisnetextr
                             floorBotElev, sillHeight);
                     }
 
-                    // 强制自愈：全员链接重绑定，清理所有僵尸数据
-                    foreach (var ele in doc.GetElements(targetFloorView))
-                    {
-                        if (ele is EbWallPanel wall)
-                        {
-                            wall.Activate(); wall.CalSolid();
-                            if (wall._solid != null) { wall._solid.ele = wall; wall._solid.id = wall.UniqueId; }
-                        }
-                        else if (ele is EbWallHole hole)
-                        {
-                            hole.Activate(); hole.CalSolid();
-                            if (hole._solid != null) { hole._solid.ele = hole; hole._solid.id = hole.UniqueId; }
-                        }
-                    }
                     ui.RedrawAllViews();
                     int wc = generatedWalls?.Count ?? 0;
                     ui.WriteCmdLine($"完成！轴网 {generatedAxes.Count} 根，墙板 {wc} 块，门窗已处理。", null, null, false);
@@ -197,6 +183,7 @@ namespace Axisnetextr
             }
             else
             {
+                bool isFirstBatch = true;
                 foreach (var fv in allFloors)
                 {
                     View targetView = doc.GetViewByUniqueId(fv.UniqueId);
@@ -208,10 +195,10 @@ namespace Axisnetextr
                         copy.EleMove(shiftX, shiftY);
                         copy.LayerId = axisLayerId;
                         batch.Add(copy);
-                        if (!generated.Any(g => g.UniqueId == copy.UniqueId))
-                            generated.Add(copy);
+                        if (isFirstBatch) generated.Add(copy);
                     }
                     doc.AddElements(batch, targetView);
+                    isFirstBatch = false;
                 }
             }
             return generated;
@@ -411,9 +398,9 @@ namespace Axisnetextr
                     if (PointToLineDistance(p0, other.ConPts[0], other.ConPts[1]) < 1.0) extP0 = true;
                     if (PointToLineDistance(p1, other.ConPts[0], other.ConPts[1]) < 1.0) extP1 = true;
                 }
-                // 内退让：遇到邻墙时向内收缩
-                if (extP0) wall.ConPts[0] = new DbPt(p0.X + dir.X * (WALL_THICKNESS / 2.0), p0.Y + dir.Y * (WALL_THICKNESS / 2.0), p0.Z);
-                if (extP1) wall.ConPts[1] = new DbPt(p1.X - dir.X * (WALL_THICKNESS / 2.0), p1.Y - dir.Y * (WALL_THICKNESS / 2.0), p1.Z);
+                // 端点有邻墙相交时，向外延伸半墙厚，确保包角完整无缺口
+                if (extP0) wall.ConPts[0] = new DbPt(p0.X - dir.X * (WALL_THICKNESS / 2.0), p0.Y - dir.Y * (WALL_THICKNESS / 2.0), p0.Z);
+                if (extP1) wall.ConPts[1] = new DbPt(p1.X + dir.X * (WALL_THICKNESS / 2.0), p1.Y + dir.Y * (WALL_THICKNESS / 2.0), p1.Z);
                 wall.ConPts[2] = GMath.GetMidPt(wall.ConPts[0], wall.ConPts[1]);
                 wall.ConPts[2].PtType = 3;
             }
@@ -521,13 +508,28 @@ namespace Axisnetextr
             {
                 doc.AddElements(finalHoles, targetFloorView);
 
-                // 直接对 Step 2 传入的 existingWalls 就地切割更新，不再 EleCopy
+                // Copy-Replace：确保洞口与墙板的关联关系被正确注册到文档，保存后可恢复
+                List<DbElement> regeneratedWalls = new List<DbElement>();
+                List<DbElement> oldWallsToRemove = new List<DbElement>();
+
                 foreach (EbWallPanel wall in existingWalls)
                 {
-                    wall.Activate();
-                    wall.ElePreCut();
-                    wall.EleCut();
-                    wall.CalSolid();
+                    EbWallPanel newWall = (EbWallPanel)wall.EleCopy(false);
+                    regeneratedWalls.Add(newWall);
+                    oldWallsToRemove.Add(wall);
+                }
+
+                // 先加入文档，确保 GetDocument() 可用，CalSolid 才能扫描到洞口
+                doc.AddElements(regeneratedWalls, targetFloorView);
+                doc.RemoveElements(oldWallsToRemove);
+
+                // 加入文档后再做切割处理
+                foreach (DbElement ele in regeneratedWalls)
+                {
+                    if (ele is EbWallPanel w)
+                    {
+                        w.CalSolid();
+                    }
                 }
             }
         }
