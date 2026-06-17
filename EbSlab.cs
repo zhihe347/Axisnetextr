@@ -119,7 +119,7 @@ namespace Axisnetextr
         {
             if (this._solid == null || this._solid.IsEmpty()) return;
             Document doc = this.GetDocument();
-            if (doc == null || this._view == null) return;
+            if (doc == null) return;
 
             // 补充全局查找队列，不影响原版直接寻找本楼层逻辑
             List<DbElement> globalCutters = new List<DbElement>();

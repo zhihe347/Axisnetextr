@@ -145,7 +145,7 @@ namespace Axisnetextr
             double dx = center1.X - center0.X;
             double dy = center1.Y - center0.Y;
             double len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 1.0) { Lines.Add(new DbLine(center0, new DbPt(center0.X + 10, center0.Y + 10, center0.Z))); EleArea = new DbEleArea(Lines); return; }
+            if (len < 1.0) return;
 
             DbPt dir = new DbPt(dx / len, dy / len);
             double radius = _bubbleDia / 2.0;

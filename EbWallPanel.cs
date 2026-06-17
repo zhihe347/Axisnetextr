@@ -209,7 +209,7 @@ namespace Axisnetextr
         public List<DbPt> GetPts(double z = 0)
         {
             if (ConPts.Count < 2) return new List<DbPt>();
-            DbLine cline = new DbLine(ConPts[0], ConPts[1]);
+            DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]);
             DbLine lineL = GMath.LineOffset(cline, true, Thickness / 2.0);
             DbLine lineR = GMath.LineOffset(cline, false, Thickness / 2.0);
             List<DbPt> pts = new List<DbPt>();
@@ -246,47 +246,25 @@ namespace Axisnetextr
 
         public override void Activate()
         {
-            try
-            {
-                Lines.Clear();
-                if (ConPts == null || ConPts.Count < 2) throw new Exception("点位不足");
-                if (GMath.Distance2D(ConPts[0], ConPts[1]) < 1.0) throw new Exception("长度过短");
-                DbLine cline = new DbLine(ConPts[0], ConPts[1]);
-                DbLine lineL = GMath.LineOffset(cline, true, Thickness / 2.0);
-                DbLine lineR = GMath.LineOffset(cline, false, Thickness / 2.0);
-                int col = 2; int styleIdx = ForceHiddenLine ? 1 : -1; double z = ConPts[0].Z;
-                Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
-                Lines.Add(new DbLine(new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
-                Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
-                Lines.Add(new DbLine(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
-                EleArea = new DbEleArea(this);
-            }
-            catch
-            {
-                Lines.Clear();
-                if (ConPts != null && ConPts.Count > 0)
-                {
-                    DbPt pt0 = ConPts[0];
-                    Lines.Add(new DbLine(pt0, new DbPt(pt0.X + 10, pt0.Y + 10, pt0.Z)));
-                    EleArea = new DbEleArea(Lines);
-                }
-                else
-                {
-                    Lines.Add(new DbLine(new DbPt(0, 0, 0), new DbPt(10, 10, 0)));
-                    EleArea = new DbEleArea(Lines);
-                }
-            }
+            Lines.Clear();
+            if (ConPts.Count < 2) return;
+            DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]);
+            DbLine lineL = GMath.LineOffset(cline, true, Thickness / 2.0);
+            DbLine lineR = GMath.LineOffset(cline, false, Thickness / 2.0);
+            int col = 2; int styleIdx = ForceHiddenLine ? 1 : -1; double z = ConPts[0].Z;
+            Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
+            Lines.Add(new DbLine(new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
+            Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
+            Lines.Add(new DbLine(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
+            EleArea = new DbEleArea(this);
         }
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
-            var allEles = GetDocument().GetElements();
-            if (allEles == null) return;
-            foreach (DbElement ele in allEles)
+            foreach (DbElement ele in GetDocument().GetElements(this._view))
             {
                 if (ele is EbWallPanel || ele is EbWallHole)
                 {
-                    if (ele.EleArea == null) continue;
                     if (this.EleArea.IfCross(ele.EleArea) || oldArea.IfCross(ele.EleArea))
                     {
                         if (!cutReleEles.Contains(ele)) cutReleEles.Add(ele);
@@ -297,18 +275,12 @@ namespace Axisnetextr
 
         public override void EleCut()
         {
-            Document doc = this.GetDocument();
-            if (doc == null) return;
-            var eleCutEles = doc.GetElements();
-            if (eleCutEles == null) return;
-
             List<EbWallPanel> releEles = new List<EbWallPanel>();
             List<EbWallHole> holeEles = new List<EbWallHole>();
-            DbLine cline = new DbLine(ConPts[0], ConPts[1]);
+            DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]);
 
-            foreach (DbElement ele in eleCutEles)
+            foreach (DbElement ele in GetDocument().GetElements(this._view))
             {
-                if (ele.EleArea == null) continue;
                 if (this.EleArea.IfCross(ele.EleArea) && this.UniqueId != ele.UniqueId)
                 {
                     if (ele is EbWallPanel demoWall) releEles.Add(demoWall);
@@ -364,45 +336,19 @@ namespace Axisnetextr
                 }
             }
             CalSolid2D();
-
-            // 3D 布尔切割：对洞口进行循环减法
-            if (this._solid != null && holeEles.Count > 0)
-            {
-                foreach (EbWallHole hole in holeEles)
-                {
-                    Solid cutSolid = hole.GetCutSolid3D();
-                    if (cutSolid == null || cutSolid.IsEmpty()) continue;
-                    try
-                    {
-                        Solid res = TDMath.GetSubSolid(this._solid, cutSolid);
-                        if (res != null && !res.IsEmpty())
-                        {
-                            this._solid = res;
-                            this._solid.id = this.UniqueId;
-                            this._solid.ele = this;
-                        }
-                    }
-                    catch { }
-                }
-            }
         }
 
         public override void ProLoaded()
         {
             base.ProLoaded();
-            this._solid = null;
-            if (ConPts != null && ConPts.Count == 2)
-            {
-                DbPt ptMid = GMath.GetMidPt(ConPts[0], ConPts[1]);
-                ptMid.PtType = 3;
-                ConPts.Add(ptMid);
-            }
+            Document doc = this.GetDocument();
+            if (doc != null) { try { CalSolid(); EleCut(); } catch { } }
         }
 
         public override void CalSolid()
         {
             if (ConPts.Count < 2) return;
-            DbPt p1 = ConPts[0]; DbPt p2 = ConPts[1];
+            DbPt p1 = ConPts[0]; DbPt p2 = ConPts[ConPts.Count - 2];
             double dx = p2.X - p1.X; double dy = p2.Y - p1.Y; double len = Math.Sqrt(dx * dx + dy * dy);
             if (len < 1.0) return;
 
@@ -428,24 +374,17 @@ namespace Axisnetextr
             }
 
             Solid tempSolid = new Solid(profilePts, len, dir);
-            // 提前赋底保命：无论后续布尔运算是否成功，三维实体已存在
-            this._solid = tempSolid;
-            if (this._solid != null) { this._solid.id = UniqueId; this._solid.ele = this; }
-
             Document doc = this.GetDocument();
 
             if (doc != null)
             {
-                try
-                {
                 if (this.EleArea == null) this.Activate();
 
                 List<DbElement> globalCutters = new List<DbElement>();
-                var allDocEles = doc.GetElements();
-                if (allDocEles != null) globalCutters.AddRange(allDocEles);
+                globalCutters.AddRange(doc.GetElements(this._view));
                 globalCutters.AddRange(CommandTempCutters);
 
-                if (this._view != null && !FastRefreshMode)
+                if (!FastRefreshMode)
                 {
                 var allViews = doc.GetViews(ViewFilter.FloorView);
                 if (allViews != null)
@@ -485,7 +424,6 @@ namespace Axisnetextr
                 {
                     try
                     {
-                        if (ele == null) continue;
                         if (ele.ConPts == null || ele.ConPts.Count == 0) continue;
                         if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) > safeDist) continue;
 
@@ -501,12 +439,6 @@ namespace Axisnetextr
                                     isCross = true;
                             }
                         }
-                        // 洞口距离强制兜底：无视包围盒精度，只要在附近就强制执行布尔切割
-                        if (!isCross && ele is EbWallHole)
-                        {
-                            if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
-                                isCross = true;
-                        }
 
                         if (isCross)
                         {
@@ -517,14 +449,14 @@ namespace Axisnetextr
                             else if (ele is EbVerticalLPlate vlp) cutters.AddRange(vlp.GetCutSolids3D());
                             else if (ele is EbCoverPlate cp) cutters.AddRange(cp.GetCutSolids3D());
 
-                            if (cutters.Count > 0 && this._solid != null)
+                            if (cutters.Count > 0 && tempSolid != null)
                             {
                                 foreach (Solid cutter in cutters)
                                 {
                                     if (cutter != null && !cutter.IsEmpty())
                                     {
-                                        Solid res = TDMath.GetSubSolid(this._solid, cutter);
-                                        if (res != null && !res.IsEmpty()) { this._solid = res; this._solid.id = this.UniqueId; this._solid.ele = this; }
+                                        Solid res = TDMath.GetSubSolid(tempSolid, cutter);
+                                        if (res != null && !res.IsEmpty()) tempSolid = res;
                                     }
                                 }
                             }
@@ -532,26 +464,26 @@ namespace Axisnetextr
                     }
                     catch { }
                 }
-                }
-                catch { }
             }
+            _solid = tempSolid;
+            if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
         private DbPt CPt(DbPt basePt, DbPt norm, double normOffset, double z, DbPt dir, double dirOffset) { return new DbPt(basePt.X + dir.X * dirOffset + norm.X * normOffset, basePt.Y + dir.Y * dirOffset + norm.Y * normOffset, z); }
 
         #region 基础交互操作保留 (完整无省略)
-        public override void EleMove_s(double X, double Y) { if (ConPts[2].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y); } if (ConPts[1].Status == 1) { ConPts[1].MoveSelf(X, Y); } ConPts[2].X = (ConPts[0].X + ConPts[1].X) / 2; ConPts[2].Y = (ConPts[0].Y + ConPts[1].Y) / 2; } Activate(); }
-        public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { if (ConPts[2].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y, Z); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y, Z); } if (ConPts[1].Status == 1) { ConPts[1].MoveSelf(X, Y, Z); } ConPts[2].X = (ConPts[0].X + ConPts[1].X) / 2; ConPts[2].Y = (ConPts[0].Y + ConPts[1].Y) / 2; ConPts[2].Z = (ConPts[0].Z + ConPts[1].Z) / 2; } Activate(); }
-        public override Db IfCrossRec(DbRec rec) { Db db = base.IfCrossRec(rec); if (db == null && ConPts.Count >= 2) { DbLine cline = new DbLine(ConPts[0], ConPts[1]); if (GMath.IfCross(rec, cline)) { db = cline; } } return db; }
-        public override Db IfCrossRec_r(DbRec rec) { Db db = base.IfCrossRec_r(rec); if (db == null && ConPts.Count >= 2) { DbLine cline = new DbLine(ConPts[0], ConPts[1]); if (GMath.IfCross(rec, cline, true)) { db = cline; } } return db; }
-        public override DbElement EleOffset(double dis, DbPt CurPt) { if (ConPts.Count < 2) return null; DbLine cline = new DbLine(ConPts[0], ConPts[1]); DbLine newLine = GFunc.LineOffset(cline, dis, CurPt); EbWallPanel wallPanel = new EbWallPanel(newLine.PtSt, newLine.PtEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; wallPanel.Activate(); return wallPanel; }
-        public override bool EleCutWithElesByPt(List<DbElement> eles, DbPt pt) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[1]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } List<DbLine> cutlines = GFunc.CutLine(pt, theLine, eleLines, eleCircles); if (cutlines == null) return false; if (cutlines.Count == 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); return true; } else if (cutlines.Count > 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); for (int i = 1; i < cutlines.Count; i++) { EbWallPanel wallPanel = new EbWallPanel(cutlines[i].PtSt, cutlines[i].PtEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; } return false; }
-        public override bool EleCutWithElesByRec(List<DbElement> eles, DbRec rec) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[1]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } List<DbLine> cutlines = GFunc.CutLineByRec(rec, theLine, eleLines, eleCircles); if (cutlines == null) return false; if (cutlines.Count == 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); return true; } else if (cutlines.Count > 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); for (int i = 1; i < cutlines.Count; i++) { EbWallPanel wallPanel = new EbWallPanel(cutlines[i].PtSt, cutlines[i].PtEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; } return false; }
-        public override bool EleExtendWithElesByPt(List<DbElement> eles, DbPt pt) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[1]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } DbLine targetLine = GFunc.ExtendLineByPt(theLine, pt, eleLines, eleCircles); if (targetLine == null) return false; this.SetConPtAt(0, targetLine.PtSt); this.SetConPtAt(1, targetLine.PtEnd); this.SetConPtAt(2, GMath.GetMidPt(targetLine.PtSt, targetLine.PtEnd)); return true; }
-        public override bool EleExtendWithElesByRec(List<DbElement> eles, DbRec rec) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[1]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } DbLine targetLine = GFunc.ExtendLineByRec(theLine, rec, eleLines, eleCircles); if (targetLine == null) return false; this.SetConPtAt(0, targetLine.PtSt); this.SetConPtAt(1, targetLine.PtEnd); this.SetConPtAt(2, GMath.GetMidPt(targetLine.PtSt, targetLine.PtEnd)); return true; }
-        public override bool EleFilletWithEle(DbPt thisPt, DbElement ele, DbPt pt, double rad = 0) { if (!(ele is EbWallPanel)) return false; DbLine thisLine = new DbLine(ConPts[0], ConPts[1]); DbLine otherLine = new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2]); GFunc.TwoLineFillet(ref thisLine, ref otherLine, thisPt, pt); this.SetConPtAt(0, thisLine.PtSt); this.SetConPtAt(1, thisLine.PtEnd); this.SetConPtAt(2, GMath.GetMidPt(thisLine.PtSt, thisLine.PtEnd)); ele.SetConPtAt(0, otherLine.PtSt); ele.SetConPtAt(1, otherLine.PtEnd); ele.SetConPtAt(2, GMath.GetMidPt(otherLine.PtSt, otherLine.PtEnd)); return true; }
-        public override bool EleMergeWithEle(DbElement ele) { if (!(ele is EbWallPanel) || ConPts.Count < 2 || ele.ConPts.Count < 2) return false; List<DbLine> lines = new List<DbLine>(); lines.Add(new DbLine(ConPts[0], ConPts[1])); lines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); GMath.LineMergeAll(lines); if (lines.Count == 1) { this.SetConPtAt(0, lines[0].PtSt); this.SetConPtAt(1, lines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(lines[0].PtSt, lines[0].PtEnd)); GetDocument().RemoveElement(ele); return true; } return false; }
-        public override bool EleBreakWithPt(DbPt pt1, DbPt pt2) { if (ConPts.Count < 2) return false; DbLine cline = new DbLine(ConPts[0], ConPts[1]); DbPt ft1 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt1); DbPt ft2 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt2); DbPt ptEnd = ConPts[1].EleCopy(); if (GMath.Distance2D(ConPts[0], ft1) <= GMath.Distance2D(ConPts[0], ft2)) { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft1); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft1)); EbWallPanel wallPanel = new EbWallPanel(ft2, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } else { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft2); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft2)); EbWallPanel wallPanel = new EbWallPanel(ft1, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; }
+        public override void EleMove_s(double X, double Y) { if (ConPts[ConPts.Count - 1].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y); } if (ConPts[ConPts.Count - 2].Status == 1) { ConPts[ConPts.Count - 2].MoveSelf(X, Y); } ConPts[ConPts.Count - 1].X = (ConPts[0].X + ConPts[ConPts.Count - 2].X) / 2; ConPts[ConPts.Count - 1].Y = (ConPts[0].Y + ConPts[ConPts.Count - 2].Y) / 2; } Activate(); }
+        public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { if (ConPts[ConPts.Count - 1].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y, Z); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y, Z); } if (ConPts[ConPts.Count - 2].Status == 1) { ConPts[ConPts.Count - 2].MoveSelf(X, Y, Z); } ConPts[ConPts.Count - 1].X = (ConPts[0].X + ConPts[ConPts.Count - 2].X) / 2; ConPts[ConPts.Count - 1].Y = (ConPts[0].Y + ConPts[ConPts.Count - 2].Y) / 2; ConPts[ConPts.Count - 1].Z = (ConPts[0].Z + ConPts[ConPts.Count - 2].Z) / 2; } Activate(); }
+        public override Db IfCrossRec(DbRec rec) { Db db = base.IfCrossRec(rec); if (db == null && ConPts.Count >= 2) { DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); if (GMath.IfCross(rec, cline)) { db = cline; } } return db; }
+        public override Db IfCrossRec_r(DbRec rec) { Db db = base.IfCrossRec_r(rec); if (db == null && ConPts.Count >= 2) { DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); if (GMath.IfCross(rec, cline, true)) { db = cline; } } return db; }
+        public override DbElement EleOffset(double dis, DbPt CurPt) { if (ConPts.Count < 2) return null; DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); DbLine newLine = GFunc.LineOffset(cline, dis, CurPt); EbWallPanel wallPanel = new EbWallPanel(newLine.PtSt, newLine.PtEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; wallPanel.Activate(); return wallPanel; }
+        public override bool EleCutWithElesByPt(List<DbElement> eles, DbPt pt) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } List<DbLine> cutlines = GFunc.CutLine(pt, theLine, eleLines, eleCircles); if (cutlines == null) return false; if (cutlines.Count == 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); return true; } else if (cutlines.Count > 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); for (int i = 1; i < cutlines.Count; i++) { EbWallPanel wallPanel = new EbWallPanel(cutlines[i].PtSt, cutlines[i].PtEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; } return false; }
+        public override bool EleCutWithElesByRec(List<DbElement> eles, DbRec rec) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } List<DbLine> cutlines = GFunc.CutLineByRec(rec, theLine, eleLines, eleCircles); if (cutlines == null) return false; if (cutlines.Count == 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); return true; } else if (cutlines.Count > 1) { this.SetConPtAt(0, cutlines[0].PtSt); this.SetConPtAt(1, cutlines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(cutlines[0].PtSt, cutlines[0].PtEnd)); for (int i = 1; i < cutlines.Count; i++) { EbWallPanel wallPanel = new EbWallPanel(cutlines[i].PtSt, cutlines[i].PtEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; } return false; }
+        public override bool EleExtendWithElesByPt(List<DbElement> eles, DbPt pt) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } DbLine targetLine = GFunc.ExtendLineByPt(theLine, pt, eleLines, eleCircles); if (targetLine == null) return false; this.SetConPtAt(0, targetLine.PtSt); this.SetConPtAt(1, targetLine.PtEnd); this.SetConPtAt(2, GMath.GetMidPt(targetLine.PtSt, targetLine.PtEnd)); return true; }
+        public override bool EleExtendWithElesByRec(List<DbElement> eles, DbRec rec) { if (ConPts.Count < 2) return false; DbLine theLine = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); List<DbLine> eleLines = new List<DbLine>(); List<DbCircle> eleCircles = new List<DbCircle>(); foreach (DbElement ele in eles) { if (ele is EbWallPanel) { eleLines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); } else { if (ele.Lines.Count > 0) { eleLines.AddRange(ele.Lines); } if (ele.Circles.Count > 0) { eleCircles.AddRange(ele.Circles); } } } DbLine targetLine = GFunc.ExtendLineByRec(theLine, rec, eleLines, eleCircles); if (targetLine == null) return false; this.SetConPtAt(0, targetLine.PtSt); this.SetConPtAt(1, targetLine.PtEnd); this.SetConPtAt(2, GMath.GetMidPt(targetLine.PtSt, targetLine.PtEnd)); return true; }
+        public override bool EleFilletWithEle(DbPt thisPt, DbElement ele, DbPt pt, double rad = 0) { if (!(ele is EbWallPanel)) return false; DbLine thisLine = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); DbLine otherLine = new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2]); GFunc.TwoLineFillet(ref thisLine, ref otherLine, thisPt, pt); this.SetConPtAt(0, thisLine.PtSt); this.SetConPtAt(1, thisLine.PtEnd); this.SetConPtAt(2, GMath.GetMidPt(thisLine.PtSt, thisLine.PtEnd)); ele.SetConPtAt(0, otherLine.PtSt); ele.SetConPtAt(1, otherLine.PtEnd); ele.SetConPtAt(2, GMath.GetMidPt(otherLine.PtSt, otherLine.PtEnd)); return true; }
+        public override bool EleMergeWithEle(DbElement ele) { if (!(ele is EbWallPanel) || ConPts.Count < 2 || ele.ConPts.Count < 2) return false; List<DbLine> lines = new List<DbLine>(); lines.Add(new DbLine(ConPts[0], ConPts[ConPts.Count - 2])); lines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); GMath.LineMergeAll(lines); if (lines.Count == 1) { this.SetConPtAt(0, lines[0].PtSt); this.SetConPtAt(1, lines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(lines[0].PtSt, lines[0].PtEnd)); GetDocument().RemoveElement(ele); return true; } return false; }
+        public override bool EleBreakWithPt(DbPt pt1, DbPt pt2) { if (ConPts.Count < 2) return false; DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); DbPt ft1 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt1); DbPt ft2 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt2); DbPt ptEnd = ConPts[ConPts.Count - 2].EleCopy(); if (GMath.Distance2D(ConPts[0], ft1) <= GMath.Distance2D(ConPts[0], ft2)) { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft1); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft1)); EbWallPanel wallPanel = new EbWallPanel(ft2, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } else { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft2); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft2)); EbWallPanel wallPanel = new EbWallPanel(ft1, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; }
 
         public override DbElement EleCopy(bool changeUid = false) { EbWallPanel ele = new EbWallPanel(); PubCopy(ele); ele.ForceHiddenLine = this.ForceHiddenLine; ele.HideHatch = this.HideHatch; ele.IsPrefab = this.IsPrefab; ele.MaterialStrength = this.MaterialStrength; ele.WallCategory = this.WallCategory; ele.TopBaseElev = this.TopBaseElev; ele.TopStartOffset = this.TopStartOffset; ele.TopEndOffset = this.TopEndOffset; ele.BotBaseElev = this.BotBaseElev; ele.BotStartOffset = this.BotStartOffset; ele.BotEndOffset = this.BotEndOffset; ele.SeismicGrade = this.SeismicGrade; ele.Thickness = this.Thickness; ele.EditBoundary = this.EditBoundary; ele.Transparency = this.Transparency; ele.HasNotch = this.HasNotch; ele.NotchSide = this.NotchSide; ele.LapWidth = this.LapWidth; ele.LapDepth = this.LapDepth; ele.HasParapetWall = this.HasParapetWall; ele.ParapetWallHeight = this.ParapetWallHeight; ele.HasRabbet = this.HasRabbet; ele.RabbetTopWidth = this.RabbetTopWidth; ele.RabbetBottomWidth = this.RabbetBottomWidth; ele.RabbetDepth = this.RabbetDepth; ele.HasBottomRabbet = this.HasBottomRabbet; ele.BottomRabbetTopWidth = this.BottomRabbetTopWidth; ele.BottomRabbetBottomWidth = this.BottomRabbetBottomWidth; ele.BottomRabbetDepth = this.BottomRabbetDepth; ele.VerticalRebarDia = this.VerticalRebarDia; ele.VerticalRebarSpacing = this.VerticalRebarSpacing; ele.HorizontalRebarDia = this.HorizontalRebarDia; ele.HorizontalRebarSpacing = this.HorizontalRebarSpacing; ele.BoundaryRebarDia = this.BoundaryRebarDia; ele.BoundaryRebarCount = this.BoundaryRebarCount; ele.StirrupDia = this.StirrupDia; ele.StirrupSpacing = this.StirrupSpacing; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleTips(out string str1, out string str2) { str1 = "装配式墙板"; str2 = $"L:{Math.Round(WallLength)} H:{WallHeight} 厚:{Thickness}"; }
@@ -561,7 +493,6 @@ namespace Axisnetextr
         public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); binaryWriter.Write(VerticalRebarDia); binaryWriter.Write(VerticalRebarSpacing); binaryWriter.Write(HorizontalRebarDia); binaryWriter.Write(HorizontalRebarSpacing); binaryWriter.Write(BoundaryRebarDia); binaryWriter.Write(BoundaryRebarCount); binaryWriter.Write(StirrupDia); binaryWriter.Write(StirrupSpacing); }
         public override void DataLoad(BinaryReader binaryReader)
         {
-            this._solid = null;
             int verNum = binaryReader.ReadInt32();
             if (verNum >= 1) { _forceHiddenLine = binaryReader.ReadBoolean(); _hideHatch = binaryReader.ReadBoolean(); _isPrefab = binaryReader.ReadBoolean(); _materialStrength = (ConcreteStrength)binaryReader.ReadInt32(); _wallCategory = (WallCategoryType)binaryReader.ReadInt32(); _topBaseElev = binaryReader.ReadDouble(); _topStartOffset = binaryReader.ReadDouble(); _topEndOffset = binaryReader.ReadDouble(); _botBaseElev = binaryReader.ReadDouble(); _botStartOffset = binaryReader.ReadDouble(); _botEndOffset = binaryReader.ReadDouble(); _seismicGrade = binaryReader.ReadInt32(); _thickness = binaryReader.ReadDouble(); _editBoundary = binaryReader.ReadBoolean(); _transparency = binaryReader.ReadDouble(); _hasNotch = binaryReader.ReadBoolean(); _notchSide = (NotchSideType)binaryReader.ReadInt32(); _lapWidth = binaryReader.ReadDouble(); _lapDepth = binaryReader.ReadDouble(); _hasParapetWall = binaryReader.ReadBoolean(); _parapetWallHeight = binaryReader.ReadDouble(); _hasRabbet = binaryReader.ReadBoolean(); _rabbetTopWidth = binaryReader.ReadDouble(); _rabbetBottomWidth = binaryReader.ReadDouble(); _rabbetDepth = binaryReader.ReadDouble(); if (verNum >= 2) { _hasBottomRabbet = binaryReader.ReadBoolean(); _bottomRabbetTopWidth = binaryReader.ReadDouble(); _bottomRabbetBottomWidth = binaryReader.ReadDouble(); _bottomRabbetDepth = binaryReader.ReadDouble(); } else { _hasBottomRabbet = false; _bottomRabbetTopWidth = 50.0; _bottomRabbetBottomWidth = 30.0; _bottomRabbetDepth = 30.0; } }
             if (verNum >= 3) { _vertRebarDia = binaryReader.ReadDouble(); _vertRebarSpacing = binaryReader.ReadDouble(); _horizRebarDia = binaryReader.ReadDouble(); _horizRebarSpacing = binaryReader.ReadDouble(); _boundaryRebarDia = binaryReader.ReadDouble(); _boundaryRebarCount = binaryReader.ReadInt32(); _stirrupDia = binaryReader.ReadDouble(); _stirrupSpacing = binaryReader.ReadDouble(); }
