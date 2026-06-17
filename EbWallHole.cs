@@ -207,53 +207,34 @@ namespace Axisnetextr
 
         public override void Activate()
         {
-            try
+            Lines.Clear();
+
+            if (ConPts.Count < 2)
             {
-                Lines.Clear();
-
-                if (ConPts == null || ConPts.Count < 2)
-                    throw new Exception("ConPts invalid");
-                if (GMath.Distance2D(ConPts[0], ConPts[1]) < 0.1)
-                    throw new Exception("zero length");
-
-                DbLine cline = new DbLine(ConPts[0], ConPts[1]);
-                DbLine lineL = GMath.LineOffset(cline, true, WallThickness / 2.0);
-                DbLine lineR = GMath.LineOffset(cline, false, WallThickness / 2.0);
-
-                int blue = 5;
-                int style = 0;
-
-                Lines.Add(new DbLine(lineL.PtSt, lineR.PtSt) { ColorIndex = blue, StyleIndex = style });
-                Lines.Add(new DbLine(lineL.PtEnd, lineR.PtEnd) { ColorIndex = blue, StyleIndex = style });
-                Lines.Add(new DbLine(lineL.PtSt, lineL.PtEnd) { ColorIndex = blue, StyleIndex = style });
-                Lines.Add(new DbLine(lineR.PtSt, lineR.PtEnd) { ColorIndex = blue, StyleIndex = style });
-
-                Lines.Add(new DbLine(lineL.PtSt, lineR.PtEnd) { ColorIndex = blue, StyleIndex = style });
-                Lines.Add(new DbLine(lineL.PtEnd, lineR.PtSt) { ColorIndex = blue, StyleIndex = style });
-
-                EleArea = new DbEleArea(this);
+                return;
             }
-            catch
-            {
-                Lines.Clear();
-                if (ConPts != null && ConPts.Count > 0)
-                {
-                    DbPt pt0 = ConPts[0];
-                    Lines.Add(new DbLine(pt0, new DbPt(pt0.X + 10, pt0.Y + 10, pt0.Z)));
-                    EleArea = new DbEleArea(Lines);
-                }
-                else
-                {
-                    Lines.Add(new DbLine(new DbPt(0, 0, 0), new DbPt(10, 10, 0)));
-                    EleArea = new DbEleArea(Lines);
-                }
-            }
+
+            DbLine cline = new DbLine(ConPts[0], ConPts[1]);
+            DbLine lineL = GMath.LineOffset(cline, true, WallThickness / 2.0);
+            DbLine lineR = GMath.LineOffset(cline, false, WallThickness / 2.0);
+
+            int blue = 5;
+            int style = 0; // 确保线型为连续实线，防止某些隐藏线型导致边框不显示
+
+            Lines.Add(new DbLine(lineL.PtSt, lineR.PtSt) { ColorIndex = blue, StyleIndex = style });
+            Lines.Add(new DbLine(lineL.PtEnd, lineR.PtEnd) { ColorIndex = blue, StyleIndex = style });
+            Lines.Add(new DbLine(lineL.PtSt, lineL.PtEnd) { ColorIndex = blue, StyleIndex = style });
+            Lines.Add(new DbLine(lineR.PtSt, lineR.PtEnd) { ColorIndex = blue, StyleIndex = style });
+
+            Lines.Add(new DbLine(lineL.PtSt, lineR.PtEnd) { ColorIndex = blue, StyleIndex = style });
+            Lines.Add(new DbLine(lineL.PtEnd, lineR.PtSt) { ColorIndex = blue, StyleIndex = style });
+
+            EleArea = new DbEleArea(this);
         }
 
         public override void CalSolid()
         {
-            // 洞口仅作为布尔切割工具，不作为可见实体渲染
-            this._solid = null;
+            _solid = null;
         }
 
         #region 基本交互功能全展开
@@ -272,7 +253,6 @@ namespace Axisnetextr
 
         public override void DataLoad(BinaryReader binaryReader)
         {
-            this._solid = null;
             IsInitializing = true;
             int ver = binaryReader.ReadInt32();
             if (ver >= 1)
@@ -285,40 +265,27 @@ namespace Axisnetextr
             }
 
             _if3D = true;
+            if (ConPts != null && ConPts.Count >= 2)
+            {
+                Activate();
+                CalSolid();
+            }
             IsInitializing = false;
         }
 
         public override void ProLoaded()
         {
             base.ProLoaded();
-            this._solid = null;
             if (ConPts == null || ConPts.Count < 2) return;
-            if (ConPts.Count == 2)
-            {
-                DbPt ptMid = GMath.GetMidPt(ConPts[0], ConPts[1]);
-                ptMid.PtType = 3;
-                ConPts.Add(ptMid);
-            }
-            Activate();
             try
             {
                 Document doc = this.GetDocument();
-                if (doc != null)
+                if (doc != null && this._view != null)
                 {
-                    var allEles = (this._view != null) ? doc.GetElements(this._view) : doc.GetElements();
-                    if (allEles != null)
+                    foreach (DbElement ele in doc.GetElements(this._view))
                     {
-                        foreach (DbElement ele in allEles)
-                        {
-                            if (ele is EbWallPanel wall)
-                            {
-                                if (wall.EleArea == null) { try { wall.Activate(); } catch { } }
-                                bool isCross = (this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea));
-                                if (!isCross && wall.ConPts.Count > 0 && this.ConPts.Count > 0)
-                                    isCross = GMath.Distance2D(this.ConPts[0], wall.ConPts[0]) < wall.WallLength + 2000.0;
-                                if (isCross) { wall.CalSolid(); wall.EleCut(); }
-                            }
-                        }
+                        if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
+                            wall.CalSolid();
                     }
                 }
             }
@@ -358,7 +325,6 @@ namespace Axisnetextr
 
         public override void EleMove_s(double X, double Y)
         {
-            if (ConPts.Count < 3) { Activate(); return; }
             if (ConPts[2].Status == 1)
             {
                 foreach (DbPt pt in ConPts)
@@ -384,7 +350,6 @@ namespace Axisnetextr
 
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z)
         {
-            if (ConPts.Count < 3) { Activate(); return; }
             if (ConPts[2].Status == 1)
             {
                 foreach (DbPt pt in ConPts)
