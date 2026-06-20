@@ -1,7 +1,7 @@
 <Window x:Class="Axisnetextr.PlugIn_BoltLayout"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="竖缝：直钢板自动化布置" Height="860" Width="400"
+        Title="竖缝：直钢板自动化布置" Height="780" Width="420"
         WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False"
         ResizeMode="NoResize" WindowStartupLocation="Manual">
 

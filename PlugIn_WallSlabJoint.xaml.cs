@@ -20,8 +20,16 @@ namespace Axisnetextr
             ui = commandData.UI;
             doc = commandData.Document;
             _inst = this;
-            // 窗体加载完成后自动进行一次初始受力验算
-            this.Loaded += (s, e) => { UpdateMechanicalEstimate(); };
+            if (System.Windows.Application.Current != null) this.Owner = System.Windows.Application.Current.MainWindow;
+            this.Loaded += (s, e) =>
+            {
+                if (this.Owner != null)
+                {
+                    this.Left = this.Owner.Left + 200;
+                    this.Top = this.Owner.Top + (this.Owner.Height - this.Height) / 2;
+                }
+                UpdateMechanicalEstimate();
+            };
         }
 
         // 文本框及下拉菜单改变时触发实时力学验算

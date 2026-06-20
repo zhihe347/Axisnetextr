@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using EBAPI.Core;
 using EBAPI.Enums;
@@ -20,12 +21,44 @@ namespace Axisnetextr
         // DataGrid 数据模型
         public class SlabRow : INotifyPropertyChanged
         {
-            public int Index { get; set; }
-            public string Thickness { get; set; }
-            public string Area { get; set; }
-            public string Size { get; set; }
-            public EbSlab Slab { get; set; }
+            private int _index;
+            private string _thickness;
+            private string _area;
+            private string _size;
+            private EbSlab _slab;
+
+            public int Index
+            {
+                get => _index;
+                set { if (_index != value) { _index = value; OnPropertyChanged(); } }
+            }
+            public string Thickness
+            {
+                get => _thickness;
+                set { if (_thickness != value) { _thickness = value; OnPropertyChanged(); } }
+            }
+            public string Area
+            {
+                get => _area;
+                set { if (_area != value) { _area = value; OnPropertyChanged(); } }
+            }
+            public string Size
+            {
+                get => _size;
+                set { if (_size != value) { _size = value; OnPropertyChanged(); } }
+            }
+            public EbSlab Slab
+            {
+                get => _slab;
+                set { if (_slab != value) { _slab = value; OnPropertyChanged(); } }
+            }
+
             public event PropertyChangedEventHandler PropertyChanged;
+
+            protected virtual void OnPropertyChanged([CallerMemberName] string propertyName = null)
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            }
         }
 
         public PlugIn_SlabManager(ExternalCommandData commandData)

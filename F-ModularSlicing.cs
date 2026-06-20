@@ -36,6 +36,100 @@ namespace Axisnetextr
             public const int MaxCacheSize = 2000;
         }
 
+        // ============================================================
+        // 跨楼层三维拓扑拆分 —— 核心数据结构
+        // ============================================================
+
+        /// <summary>候选切点权重类型</summary>
+        public enum CutWeightType
+        {
+            Mandatory_Hole = 1,    // 强制：大洞口中心
+            Mandatory_Node = 2,    // 强制：T/L 交叉节点
+            Optional_Modulus = 3   // 可选：标准模数位置
+        }
+
+        /// <summary>
+        /// 竖向墙线栈 —— 包裹各楼层中心线重合的墙体。
+        /// 同一根 WallStack 上所有楼层共用一套切点。
+        /// </summary>
+        public class WallStack
+        {
+            /// <summary>二维核心轴线段（参考中心线）</summary>
+            public DbPt AxisStart { get; set; }
+            public DbPt AxisEnd { get; set; }
+            public DbPt Direction { get; set; }
+            public double Length { get; set; }
+
+            /// <summary>该竖向墙线在各楼层的物理墙体列表</summary>
+            public List<EbWallPanel> PhysicalWalls { get; set; } = new List<EbWallPanel>();
+
+            /// <summary>各楼层信息（标高、洞口Uid列表等）</summary>
+            public List<WallStackFloor> Floors { get; set; } = new List<WallStackFloor>();
+
+            /// <summary>候选切点集合</summary>
+            public List<CandidateCutPoint> CandidateCuts { get; set; } = new List<CandidateCutPoint>();
+
+            /// <summary>最终选中的切点（距 AxisStart 的距离，mm）</summary>
+            public List<double> SelectedCuts { get; set; } = new List<double>();
+
+            public bool IsOuterWall { get; set; }
+            public bool IsSharedWall { get; set; }
+            public string StackId { get; set; }
+        }
+
+        /// <summary>WallStack 中的单层信息</summary>
+        public class WallStackFloor
+        {
+            public double Elevation { get; set; }
+            public string ViewId { get; set; }
+            public double PhysLength { get; set; }
+            public List<string> HoleUids { get; set; } = new List<string>();
+        }
+
+        /// <summary>
+        /// 一维候选切点 —— 在 WallStack 轴线上某一位置是否下刀。
+        /// </summary>
+        public class CandidateCutPoint
+        {
+            /// <summary>相对 AxisStart 的距离（mm）</summary>
+            public double Position { get; set; }
+
+            /// <summary>切点类型：洞口强制 / 节点强制 / 模数可选</summary>
+            public CutWeightType WeightType { get; set; }
+
+            /// <summary>来源楼层标高，用于追溯该切点由哪层洞口或节点引入</summary>
+            public double SourceElevation { get; set; }
+
+            /// <summary>可选标记</summary>
+            public bool IsSelected { get; set; }
+        }
+
+        /// <summary>
+        /// 楼板-墙支撑关系 —— 记录楼板边界与哪些 WallStack 存在依赖。
+        /// </summary>
+        public class SlabSupportInfo
+        {
+            /// <summary>楼板 UniqueId</summary>
+            public string SlabUid { get; set; }
+
+            /// <summary>所属视图 ID</summary>
+            public string ViewId { get; set; }
+
+            /// <summary>铺设方向长度 / 跨度方向长度</summary>
+            public double LayLength { get; set; }
+            public double SpanLength { get; set; }
+
+            /// <summary>铺设方向单位向量 / 跨度方向单位向量</summary>
+            public DbPt LayDir { get; set; }
+            public DbPt SpanDir { get; set; }
+
+            /// <summary>支撑此楼板的 WallStack ID 列表</summary>
+            public List<string> SupportStackIds { get; set; } = new List<string>();
+
+            /// <summary>从支撑墙切点派生的楼板拼缝位置</summary>
+            public List<double> DerivedSeams { get; set; } = new List<double>();
+        }
+
         public class SchemeData
         {
             public int OriginalIndex { get; set; }
@@ -64,10 +158,10 @@ namespace Axisnetextr
             public double FinalScore { get; set; }
         }
 
-        // 接口增加 maxLimit 参数
+        // 接口：接收 WallStateData 状态矩阵 + 运输限宽，返回切点列表
         public interface ISlicingAlgorithm
         {
-            Task<List<double>> CalculateCutsAsync(double physLen, double maxLimit, string holesJson, string seamsJson);
+            Task<List<double>> CalculateCutsAsync(WallStateData stateData, double maxLimit);
         }
 
         public interface ISchemeScoringStrategy
@@ -80,20 +174,19 @@ namespace Axisnetextr
             private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(SlicingConfig.HttpTimeoutSeconds) };
             private Dictionary<string, List<double>> _dlActionCache = new Dictionary<string, List<double>>();
 
-            // 将 maxLimit 打包进 JSON 传给 Python
-            public async Task<List<double>> CalculateCutsAsync(double physLen, double maxLimit, string holesJson, string seamsJson)
+            public async Task<List<double>> CalculateCutsAsync(WallStateData stateData, double maxLimit)
             {
-                double roundedLen = Math.Round(physLen, 1);
-                string cacheKey = $"{roundedLen}_{maxLimit}_{holesJson}_{seamsJson}";
+                string cacheKey = $"{stateData.wall_id}_{maxLimit}";
 
                 if (_dlActionCache.TryGetValue(cacheKey, out var cachedCuts))
                     return cachedCuts;
 
+                double roundedLen = Math.Round(stateData.total_length, 1);
                 List<double> fallbackCuts = new List<double> { roundedLen / 2.0 };
 
                 try
                 {
-                    string json = $"{{\"length\":{roundedLen}, \"height\":3000.0, \"max_limit\":{maxLimit}, \"holes\":{holesJson}, \"global_seams\":{seamsJson}}}";
+                    string json = stateData.ToJsonString();
                     var content = new StringContent(json, Encoding.UTF8, "application/json");
 
                     HttpResponseMessage response = await _httpClient.PostAsync(SlicingConfig.ApiEndpoint, content);
@@ -127,7 +220,7 @@ namespace Axisnetextr
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[DRL 解析异常] : {ex.Message}");
+                    System.Diagnostics.Debug.WriteLine($"[CNN 接口通信异常] : {ex.Message}");
                 }
                 return fallbackCuts;
             }
@@ -261,6 +354,35 @@ namespace Axisnetextr
                 List<double> elevations = new List<double>();
                 foreach (var w in originalWalls) { double elev = Math.Round(w.BotBaseElev, 0); if (!elevations.Any(e => Math.Abs(e - elev) < 500.0)) elevations.Add(elev); }
                 elevations.Sort();
+
+                // === 跨楼层 WallStack 构建 + 切点求解（替换逐墙 DRL） ===
+                var wallStacks = BuildWallStacks(originalWalls);
+                ResolveCutPoints(wallStacks, originalHoles);
+                // wallUid → 该墙所属 WallStack 的候选切点位置（距 AxisStart）
+                var wallCutLookup = new Dictionary<string, List<double>>();
+                foreach (var ws in wallStacks)
+                {
+                    var cutPositions = ws.CandidateCuts
+                        .Select(c => c.Position).Distinct().OrderBy(x => x).ToList();
+                    foreach (var pw in ws.PhysicalWalls)
+                        wallCutLookup[pw.UniqueId] = cutPositions;
+                }
+                // 派生楼板缝线（WallStack 切点投影到楼板铺设方向）
+                var allStackSeamLines = new List<Tuple<DbPt, DbPt>>();
+                foreach (var ws in wallStacks)
+                {
+                    foreach (var pos in ws.CandidateCuts.Select(c => c.Position).Distinct())
+                    {
+                        if (pos > 10.0 && pos < ws.Length - 10.0)
+                        {
+                            DbPt ptA = new DbPt(ws.AxisStart.X + ws.Direction.X * pos,
+                                                 ws.AxisStart.Y + ws.Direction.Y * pos, 0);
+                            DbPt ptB = new DbPt(ptA.X - ws.Direction.Y * 5000,
+                                                 ptA.Y + ws.Direction.X * 5000, 0);
+                            allStackSeamLines.Add(new Tuple<DbPt, DbPt>(ptA, ptB));
+                        }
+                    }
+                }
 
                 List<SchemeData> schemeDataList = new List<SchemeData>();
                 Random optimizerRand = new Random();
@@ -499,20 +621,53 @@ namespace Axisnetextr
                                 if (IsPointExposed(physStart, currentFloorOriginals) || IsPointExposed(physEnd, currentFloorOriginals)) sData.ExposedInnerCount++;
                             }
 
-                            List<string> holeJsonList = new List<string>();
-                            foreach (EbWallHole origHole in floorHoles)
+                            // === 混合决策：AI 预测 + WallStack 跨楼层约束 ===
+                            var stateData = WallStateExtractor.ExtractStateMatrix(
+                                origMacroWall, floorWalls, floorHoles, 0.0);
+                            List<double> dlActionCuts = new List<double>();
+
+                            // 1) AI 预测切点（DRL / CNN 推演）
+                            if (_algorithm != null)
                             {
-                                if (wall.EleArea.IfCross(origHole.EleArea))
+                                try
                                 {
-                                    DbPt holeMid = new DbPt((origHole.ConPts[0].X + origHole.ConPts[1].X) / 2.0, (origHole.ConPts[0].Y + origHole.ConPts[1].Y) / 2.0, origHole.ConPts[0].Z);
-                                    double holeProj = ProjectLength(physStart, wDir, holeMid);
-                                    double hStart = holeProj - origHole.OpeningWidth / 2.0;
-                                    holeJsonList.Add($"{{\"start\": {Math.Round(hStart, 1)}, \"width\": {Math.Round(origHole.OpeningWidth, 1)}}}");
+                                    var aiPredictedCuts = await _algorithm.CalculateCutsAsync(
+                                        stateData, maxAllowableWidth);
+                                    if (aiPredictedCuts != null)
+                                    {
+                                        foreach (double c in aiPredictedCuts)
+                                            if (c > 10.0 && c < physLen - 10.0)
+                                                dlActionCuts.Add(c);
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    System.Diagnostics.Debug.WriteLine(
+                                        $"[AI推演失败] {ex.Message}");
                                 }
                             }
-                            string holesJsonArray = "[" + string.Join(",", holeJsonList) + "]";
 
+                            // 2) WallStack 跨楼层约束叠加
+                            if (wallCutLookup.TryGetValue(origMacroWall.UniqueId, out var stackCuts))
+                            {
+                                foreach (double c in stackCuts)
+                                {
+                                    if (c > 10.0 && c < physLen - 10.0)
+                                        dlActionCuts.Add(c);
+                                }
+                            }
+
+                            // 补充局部拼缝对齐（WallStack 切点 + allStackSeamLines 投影）
                             List<double> localSeamFeatures = new List<double>();
+                            foreach (var tupleLine in allStackSeamLines)
+                            {
+                                DbPt inter = GetIntersection(physStart, physEnd, tupleLine.Item1, tupleLine.Item2);
+                                if (inter != null)
+                                {
+                                    double proj = ProjectLength(physStart, wDir, inter);
+                                    if (proj > 50.0 && proj < physLen - 50.0) localSeamFeatures.Add(Math.Round(proj, 1));
+                                }
+                            }
                             foreach (var tupleLine in allSlabSeamLines)
                             {
                                 DbPt inter = GetIntersection(physStart, physEnd, tupleLine.Item1, tupleLine.Item2);
@@ -522,23 +677,11 @@ namespace Axisnetextr
                                     if (proj > 50.0 && proj < physLen - 50.0) localSeamFeatures.Add(Math.Round(proj, 1));
                                 }
                             }
-                            foreach (DbPt globalSeam in allFloorSeams)
-                            {
-                                double distToWall = PointToLineDistance(globalSeam, physStart, physEnd);
-                                if (distToWall < 200.0)
-                                {
-                                    double proj = ProjectLength(physStart, wDir, globalSeam);
-                                    if (proj > 50.0 && proj < physLen - 50.0) localSeamFeatures.Add(Math.Round(proj, 1));
-                                }
-                            }
-                            string seamsJsonArray = "[" + string.Join(",", localSeamFeatures.Distinct()) + "]";
-
-                            // 向 Python 传入 maxAllowableWidth！
-                            List<double> dlActionCuts = await _algorithm.CalculateCutsAsync(physLen, maxAllowableWidth, holesJsonArray, seamsJsonArray);
 
                             List<double> compCuts = new List<double>();
                             compCuts.Add(0.0);
                             compCuts.AddRange(dlActionCuts);
+                            compCuts.AddRange(localSeamFeatures);
                             compCuts.Add(physLen);
                             compCuts = compCuts.Distinct().OrderBy(x => x).ToList();
 
@@ -750,6 +893,276 @@ namespace Axisnetextr
                 DbPt[] dirs = { new DbPt(1, 0, 0), new DbPt(-1, 0, 0), new DbPt(0, 1, 0), new DbPt(0, -1, 0), new DbPt(0.7071, 0.7071, 0), new DbPt(-0.7071, 0.7071, 0), new DbPt(0.7071, -0.7071, 0), new DbPt(-0.7071, -0.7071, 0) };
                 foreach (var D in dirs) { bool hit = false; foreach (var w in floorWalls) { DbPt A = w.ConPts[0]; DbPt B = w.ConPts[1]; double dx = B.X - A.X; double dy = B.Y - A.Y; double det = -D.X * dy + D.Y * dx; if (Math.Abs(det) > 0.0001) { double t = (-(A.X - pt.X) * dy + (A.Y - pt.Y) * dx) / det; double u = (D.X * (A.Y - pt.Y) - D.Y * (A.X - pt.X)) / det; if (t > 1.0 && t < maxDist && u >= 0.0 && u <= 1.0) { hit = true; break; } } } if (!hit) return true; }
                 return false;
+            }
+
+            // ============================================================
+            // 跨楼层 WallStack 构建 —— 聚类共线墙体
+            // ============================================================
+
+            /// <summary>
+            /// 遍历所有原始墙体，按中心线聚类为竖向 WallStack。
+            /// 平行判断：|dot| > 0.998；法向偏移容差：10mm。
+            /// </summary>
+            private List<WallStack> BuildWallStacks(List<EbWallPanel> allOriginalWalls)
+            {
+                var outerIds = DetectOuterWalls(allOriginalWalls);
+                var stacks = new List<WallStack>();
+                var assigned = new HashSet<string>();
+
+                foreach (var wall in allOriginalWalls)
+                {
+                    if (assigned.Contains(wall.UniqueId)) continue;
+                    if (wall.ConPts == null || wall.ConPts.Count < 2) continue;
+
+                    DbPt axisSt = GetAxisStart(wall);
+                    DbPt axisEd = GetAxisEnd(wall);
+                    DbPt dir = GetDir(axisSt, axisEd);
+                    double len = GMath.Distance2D(axisSt, axisEd);
+                    if (len < 10.0) continue;
+
+                    var stack = new WallStack
+                    {
+                        StackId = "WS_" + stacks.Count.ToString("D3"),
+                        AxisStart = axisSt,
+                        AxisEnd = axisEd,
+                        Direction = dir,
+                        Length = len,
+                        IsOuterWall = outerIds.Contains(wall.UniqueId)
+                    };
+
+                    stack.PhysicalWalls.Add(wall);
+                    assigned.Add(wall.UniqueId);
+
+                    // 搜寻所有共线墙体
+                    foreach (var other in allOriginalWalls)
+                    {
+                        if (assigned.Contains(other.UniqueId)) continue;
+                        if (other.ConPts == null || other.ConPts.Count < 2) continue;
+
+                        DbPt oAxisSt = GetAxisStart(other);
+                        DbPt oAxisEd = GetAxisEnd(other);
+                        DbPt oDir = GetDir(oAxisSt, oAxisEd);
+
+                        // 平行判断
+                        double dot = Math.Abs(dir.X * oDir.X + dir.Y * oDir.Y);
+                        if (dot < 0.998) continue;
+
+                        // 法向偏移容差：点到直线距离 ≤ 10mm
+                        double dist = PointToLineDistance(oAxisSt, axisSt, axisEd);
+                        if (dist > 10.0) continue;
+
+                        // 投影重叠或间距 ≤ 500mm
+                        double projSt = ProjectLength(axisSt, dir, oAxisSt);
+                        double projEd = ProjectLength(axisSt, dir, oAxisEd);
+                        double pMin = Math.Min(projSt, projEd);
+                        double pMax = Math.Max(projSt, projEd);
+                        if (pMax < -500.0 || pMin > len + 500.0) continue;
+
+                        stack.PhysicalWalls.Add(other);
+                        assigned.Add(other.UniqueId);
+                        if (outerIds.Contains(other.UniqueId))
+                            stack.IsOuterWall = true;
+                    }
+
+                    // 按标高排序物理墙体
+                    stack.PhysicalWalls = stack.PhysicalWalls
+                        .OrderBy(w => w.BotBaseElev).ToList();
+
+                    // 填充 WallStackFloor 列表
+                    foreach (var pw in stack.PhysicalWalls)
+                    {
+                        double elev = Math.Round(pw.BotBaseElev / 500.0) * 500.0;
+                        var existingFloor = stack.Floors.Find(f => Math.Abs(f.Elevation - elev) < 100.0);
+                        if (existingFloor == null)
+                        {
+                            stack.Floors.Add(new WallStackFloor
+                            {
+                                Elevation = elev,
+                                PhysLength = pw.WallLength,
+                                HoleUids = new List<string>()
+                            });
+                        }
+                    }
+
+                    // 标记共享墙
+                    stack.IsSharedWall = !stack.IsOuterWall;
+
+                    stacks.Add(stack);
+                }
+
+                return stacks;
+            }
+
+            // ============================================================
+            // 多层约束投影 + 降维求解 → 候选切点收集 + 吸附消碎片
+            // ============================================================
+
+            /// <summary>
+            /// 遍历 WallStack，投影洞口边界 + 节点交点 + 模数候选，
+            /// 最后执行吸附合并，消除 < MinWallWidth 的碎片。
+            /// </summary>
+            private void ResolveCutPoints(List<WallStack> stacks, List<EbWallHole> allHoles)
+            {
+                foreach (var stack in stacks)
+                {
+                    stack.CandidateCuts.Clear();
+
+                    // ── A) 洞口投影 → Mandatory_Hole ──
+                    foreach (var hole in allHoles)
+                    {
+                        if (hole.ConPts == null || hole.ConPts.Count < 2) continue;
+                        // 检查洞口是否与 WallStack 中任一墙体相交
+                        bool intersectsAnyWall = false;
+                        foreach (var wall in stack.PhysicalWalls)
+                        {
+                            if (wall.EleArea != null && hole.EleArea != null
+                                && wall.EleArea.IfCross(hole.EleArea))
+                            { intersectsAnyWall = true; break; }
+                        }
+                        if (!intersectsAnyWall) continue;
+
+                        // 洞口中心投影到基准轴
+                        DbPt holeMid = new DbPt(
+                            (hole.ConPts[0].X + hole.ConPts[1].X) / 2.0,
+                            (hole.ConPts[0].Y + hole.ConPts[1].Y) / 2.0,
+                            hole.ConPts[0].Z);
+                        double centerProj = ProjectLength(stack.AxisStart, stack.Direction, holeMid);
+                        double halfW = hole.OpeningWidth / 2.0;
+                        double hStart = centerProj - halfW;
+                        double hEnd = centerProj + halfW;
+
+                        // 洞口两侧边界作为强制切点
+                        if (hStart > 10.0 && hStart < stack.Length - 10.0)
+                            stack.CandidateCuts.Add(new CandidateCutPoint
+                            {
+                                Position = Math.Round(hStart / 10.0) * 10.0,
+                                WeightType = CutWeightType.Mandatory_Hole,
+                                SourceElevation = hole.ConPts[0].Z
+                            });
+                        if (hEnd > 10.0 && hEnd < stack.Length - 10.0)
+                            stack.CandidateCuts.Add(new CandidateCutPoint
+                            {
+                                Position = Math.Round(hEnd / 10.0) * 10.0,
+                                WeightType = CutWeightType.Mandatory_Hole,
+                                SourceElevation = hole.ConPts[0].Z
+                            });
+                    }
+
+                    // ── B) 节点投影 → Mandatory_Node ──
+                    foreach (var other in stacks)
+                    {
+                        if (other == stack) continue;
+                        // T型 / L型 / 十字交点
+                        DbPt inter = GetIntersection(
+                            stack.AxisStart, stack.AxisEnd,
+                            other.AxisStart, other.AxisEnd);
+                        if (inter == null) continue;
+
+                        double proj = ProjectLength(stack.AxisStart, stack.Direction, inter);
+                        if (proj > 10.0 && proj < stack.Length - 10.0)
+                            stack.CandidateCuts.Add(new CandidateCutPoint
+                            {
+                                Position = Math.Round(proj / 10.0) * 10.0,
+                                WeightType = CutWeightType.Mandatory_Node,
+                                SourceElevation = other.PhysicalWalls.Count > 0
+                                    ? other.PhysicalWalls[0].BotBaseElev : 0
+                            });
+                    }
+
+                    // ── C) 长墙段补充模数切点 → Optional_Modulus ──
+                    // 先按位置排序，找出强制切点之间的空隙
+                    var forced = stack.CandidateCuts
+                        .Where(c => c.WeightType == CutWeightType.Mandatory_Hole
+                                 || c.WeightType == CutWeightType.Mandatory_Node)
+                        .Select(c => c.Position)
+                        .Distinct().OrderBy(x => x).ToList();
+
+                    var boundaries = new List<double> { 0.0 };
+                    boundaries.AddRange(forced);
+                    boundaries.Add(stack.Length);
+                    boundaries = boundaries.Distinct().OrderBy(x => x).ToList();
+
+                    double[] stdModuli = { 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600, 3900, 4200 };
+
+                    for (int i = 0; i < boundaries.Count - 1; i++)
+                    {
+                        double segStart = boundaries[i];
+                        double segEnd = boundaries[i + 1];
+                        double segLen = segEnd - segStart;
+
+                        if (segLen <= SlicingConfig.MinWallWidth * 2) continue;
+
+                        // 从 segStart 出发，按标准模数推进
+                        double pos = segStart;
+                        while (pos + SlicingConfig.MinWallWidth < segEnd)
+                        {
+                            // 选最接近剩余长度均分的模数
+                            double remaining = segEnd - pos;
+                            int pieces = (int)Math.Ceiling(remaining / SlicingConfig.AbsoluteMaxSlabWidth);
+                            double ideal = remaining / pieces;
+                            double bestMod = stdModuli.OrderBy(m => Math.Abs(m - ideal)).First();
+                            pos += bestMod;
+                            pos = Math.Round(pos / 10.0) * 10.0;
+
+                            if (pos > segStart + 10.0 && pos < segEnd - 10.0
+                                && !stack.CandidateCuts.Any(c => Math.Abs(c.Position - pos) < 5.0))
+                            {
+                                stack.CandidateCuts.Add(new CandidateCutPoint
+                                {
+                                    Position = pos,
+                                    WeightType = CutWeightType.Optional_Modulus,
+                                    SourceElevation = 0
+                                });
+                            }
+                        }
+                    }
+
+                    // ── D) 吸附合并 —— 消除 < MinWallWidth 的碎片 ──
+                    stack.CandidateCuts = stack.CandidateCuts
+                        .OrderBy(c => c.Position).ToList();
+
+                    var merged = new List<CandidateCutPoint>();
+                    foreach (var cut in stack.CandidateCuts)
+                    {
+                        if (merged.Count == 0)
+                        {
+                            merged.Add(cut);
+                            continue;
+                        }
+
+                        var last = merged[merged.Count - 1];
+                        double gap = cut.Position - last.Position;
+
+                        if (gap >= SlicingConfig.MinWallWidth)
+                        {
+                            merged.Add(cut);
+                            continue;
+                        }
+
+                        // 冲突：间距 < 900mm，执行权重合并
+                        // 规则：Mandatory_Node > Mandatory_Hole > Optional_Modulus
+                        // 低级向高级吸附
+                        int rankLast = (last.WeightType == CutWeightType.Mandatory_Node) ? 0
+                                     : (last.WeightType == CutWeightType.Mandatory_Hole) ? 1 : 2;
+                        int rankCurr = (cut.WeightType == CutWeightType.Mandatory_Node) ? 0
+                                     : (cut.WeightType == CutWeightType.Mandatory_Hole) ? 1 : 2;
+
+                        if (rankCurr < rankLast)
+                        {
+                            // 当前切点优先级更高，替换上一个
+                            merged[merged.Count - 1] = cut;
+                        }
+                        else if (rankCurr == rankLast)
+                        {
+                            // 同级：取中点
+                            double mid = Math.Round((last.Position + cut.Position) / 2.0 / 10.0) * 10.0;
+                            last.Position = mid;
+                        }
+                        // else: rankCurr > rankLast → 丢弃当前切点，保留上一个
+                    }
+
+                    stack.CandidateCuts = merged;
+                }
             }
 
             private List<Tuple<EbWallPanel, EbWallPanel>> PreSplitMacroWalls(List<EbWallPanel> inputWalls)

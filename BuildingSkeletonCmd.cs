@@ -71,7 +71,10 @@ namespace Axisnetextr
             if (lowestElev == double.MaxValue) lowestElev = floorBotElev;
             bool isGroundFloor = Math.Abs(floorBotElev - lowestElev) < 500.0;
 
-            // —— 打开统一 UI，一次性提取轴网 / 墙线 / 门窗 ——
+            // —— 上层模式：跳过轴网提取，直接进入墙线/门窗提取 ——
+            PlugIn_BuildingSkeleton.UpperFloorMode = !isGroundFloor;
+
+            // —— 打开统一 UI ——
             PlugIn_BuildingSkeleton.ConvertedAxisLines.Clear();
             PlugIn_BuildingSkeleton.ConvertedWallLines.Clear();
             PlugIn_BuildingSkeleton.ExtractedTexts.Clear();
@@ -87,12 +90,12 @@ namespace Axisnetextr
                 catch (Exception ex) { ui.WriteCmdLine($"窗口打开失败: {ex.Message}", null, null, true); }
             });
 
+            // 恢复标志
+            PlugIn_BuildingSkeleton.UpperFloorMode = false;
+
             if (PlugIn_BuildingSkeleton.IfCanceled) { ui.WriteCmdLine("已取消，退出。", null, null, false); return Result.Succeeded; }
 
             // —— 从 UI 内存中提取数据 ——
-            List<MyDemoAxis> axisData = new List<MyDemoAxis>();
-            foreach (DbElement e in PlugIn_BuildingSkeleton.ConvertedAxisLines)
-                if (e is MyDemoAxis ax) axisData.Add(ax);
             List<DbLine> wallLineData = new List<DbLine>(PlugIn_BuildingSkeleton.ConvertedWallLines);
             List<DbElement> textData = new List<DbElement>(PlugIn_BuildingSkeleton.ExtractedTexts);
             List<DbElement> doorGfxData = new List<DbElement>(PlugIn_BuildingSkeleton.ExtractedDoorGraphics);
@@ -117,11 +120,25 @@ namespace Axisnetextr
                 {
                     TransManager.TransClose = true;
 
-                    // Step 1: 轴网生成 → 返回 generatedAxes
-                    List<MyDemoAxis> generatedAxes = GenerateAxes(
-                        doc, ui, axisData, shiftX, shiftY, allFloors);
+                    // Step 1: 轴网 —— 首层提取+DWG生成，上层读取已有轴网
+                    List<MyDemoAxis> generatedAxes;
+                    if (isGroundFloor)
+                    {
+                        List<MyDemoAxis> axisData = new List<MyDemoAxis>();
+                        foreach (DbElement e in PlugIn_BuildingSkeleton.ConvertedAxisLines)
+                            if (e is MyDemoAxis ax) axisData.Add(ax);
+                        generatedAxes = GenerateAxes(doc, ui, axisData, shiftX, shiftY, allFloors);
+                    }
+                    else
+                    {
+                        // 上层：读取当前视图已有轴网
+                        generatedAxes = new List<MyDemoAxis>();
+                        foreach (DbElement ele in doc.GetElements(targetFloorView))
+                            if (ele is MyDemoAxis ax && ax.ConPts != null && ax.ConPts.Count >= 2)
+                                generatedAxes.Add(ax);
+                    }
 
-                    // Step 2: 墙板生成 → 接收 generatedAxes（内存接力），返回 generatedWalls
+                    // Step 2: 墙板生成（首层照旧；上层对齐已有轴网交点）
                     List<EbWallPanel> generatedWalls = null;
                     if (wallLineData.Count > 0 && generatedAxes.Count > 0)
                     {
@@ -145,7 +162,10 @@ namespace Axisnetextr
 
                     ui.RedrawAllViews();
                     int wc = generatedWalls?.Count ?? 0;
-                    ui.WriteCmdLine($"完成！轴网 {generatedAxes.Count} 根，墙板 {wc} 块，门窗已处理。", null, null, false);
+                    string msg = isGroundFloor
+                        ? $"完成！轴网 {generatedAxes.Count} 根，墙板 {wc} 块，门窗已处理。"
+                        : $"完成！复用已有轴网 {generatedAxes.Count} 根，墙板 {wc} 块，门窗已处理。";
+                    ui.WriteCmdLine(msg, null, null, false);
                 }
                 catch (Exception ex)
                 {

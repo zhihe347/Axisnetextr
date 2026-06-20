@@ -1,7 +1,7 @@
 <Window x:Class="Axisnetextr.PlugIn_SlabManager"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="结构板编辑" Height="700" Width="280"
+        Title="结构板编辑" Height="780" Width="420"
         WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False"
         ResizeMode="NoResize" WindowStartupLocation="Manual">
 

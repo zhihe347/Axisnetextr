@@ -25,8 +25,8 @@ namespace Axisnetextr
             {
                 if (this.Owner != null)
                 {
-                    this.Left = this.Owner.Left + this.Owner.Width - this.Width - 20;
-                    this.Top = this.Owner.Top + 60;
+                    this.Left = this.Owner.Left + 200;
+                    this.Top = this.Owner.Top + (this.Owner.Height - this.Height) / 2;
                 }
             };
         }

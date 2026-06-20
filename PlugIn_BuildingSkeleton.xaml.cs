@@ -26,6 +26,9 @@ namespace Axisnetextr
         public static DbPt PtBase = new DbPt(0, 0);
         public static double UserSillHeight = 900.0;
 
+        // 上层续建模式：隐藏轴网提取，复用已有轴网
+        public static bool UpperFloorMode = false;
+
         private UserInterface ui;
         private Document doc;
         private GuiDB.View gView;
@@ -55,6 +58,13 @@ namespace Axisnetextr
             view2D = new View2D(gView, false); view2D.Name = "建筑骨架提取";
             this.frame1.Content = view2D;
             _inst = this;
+
+            // 上层模式：隐藏轴网提取区，跳过轴网生成
+            if (UpperFloorMode)
+            {
+                grpAxis.Visibility = Visibility.Collapsed;
+                this.Title = "上层续建（轴网已存在）";
+            }
         }
 
         #region DWG 导入

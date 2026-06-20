@@ -1,7 +1,7 @@
 ﻿<Window x:Class="Axisnetextr.PlugIn_WallSlabJoint"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="墙-板-墙连接：节点自动化布置" Height="820" Width="430" 
+        Title="墙-板-墙连接：节点自动化布置" Height="780" Width="420"
         WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False" 
         ResizeMode="NoResize" WindowStartupLocation="Manual">
 

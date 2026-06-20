@@ -21,8 +21,16 @@ namespace Axisnetextr
             ui = commandData.UI;
             doc = commandData.Document;
             _inst = this;
-            // 页面加载完成后执行一次初始计算
-            this.Loaded += (s, e) => { UpdateMechanicalEstimate(); };
+            if (System.Windows.Application.Current != null) this.Owner = System.Windows.Application.Current.MainWindow;
+            this.Loaded += (s, e) =>
+            {
+                if (this.Owner != null)
+                {
+                    this.Left = this.Owner.Left + 200;
+                    this.Top = this.Owner.Top + (this.Owner.Height - this.Height) / 2;
+                }
+                UpdateMechanicalEstimate();
+            };
         }
 
         // 文本框输入改变时触发
