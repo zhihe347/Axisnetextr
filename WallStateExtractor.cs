@@ -45,8 +45,10 @@ namespace Axisnetextr
             // ==========================================
             // 通道 2 & 通道 4：物理空洞 (-1) 与 应力集中区 (-2)
             // ==========================================
+            double holeThreshold = 1200.0;
             foreach (var hole in allFloorHoles)
             {
+                if (hole.OpeningWidth < holeThreshold) continue;
                 if (targetWall.EleArea.IfCross(hole.EleArea))
                 {
                     DbPt holeMid = new DbPt((hole.ConPts[0].X + hole.ConPts[1].X) / 2.0, (hole.ConPts[0].Y + hole.ConPts[1].Y) / 2.0, hole.ConPts[0].Z);

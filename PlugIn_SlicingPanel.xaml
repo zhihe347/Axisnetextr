@@ -27,18 +27,10 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="构件布置方案：" VerticalAlignment="Center" Width="105"/>
-                        <ComboBox x:Name="cmbSchemeCount" Grid.Column="1" Height="24">
-                            <ComboBoxItem Content="1"/>
-                            <ComboBoxItem Content="2"/>
-                            <ComboBoxItem Content="3" IsSelected="True"/>
-                            <ComboBoxItem Content="4"/>
-                            <ComboBoxItem Content="5"/>
-                            <ComboBoxItem Content="6"/>
-                            <ComboBoxItem Content="7"/>
-                            <ComboBoxItem Content="8"/>
-                            <ComboBoxItem Content="9"/>
-                            <ComboBoxItem Content="10"/>
+                        <TextBlock Text="运输方式：" VerticalAlignment="Center" Width="105"/>
+                        <ComboBox x:Name="cmbTransportMode" Grid.Column="1" Height="24">
+                            <ComboBoxItem Content="常规标准运输 (限宽2.7m)" IsSelected="True"/>
+                            <ComboBoxItem Content="特种超宽运输 (限宽4.2m)"/>
                         </ComboBox>
                     </Grid>
                     <Grid Margin="0,5">

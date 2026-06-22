@@ -32,8 +32,21 @@ namespace Axisnetextr
             public const double AbsoluteMaxSlabWidth = 4200.0;
             public const double CornerGap = 10.0;
             public const int HttpTimeoutSeconds = 15;
-            public const string ApiEndpoint = "http://127.0.0.1:8000/api/predict_split";
+            public const string ApiEndpoint = "http://127.0.0.1:8000/api/predict_segment";
             public const int MaxCacheSize = 2000;
+        }
+
+        public class SafeSegmentData
+        {
+            public string segment_id { get; set; }
+            public double length { get; set; }
+            public double max_limit { get; set; }
+            public List<double> global_seams { get; set; } = new List<double>();
+            public string ToJsonString()
+            {
+                string seamsStr = global_seams.Count > 0 ? string.Join(",", global_seams) : "";
+                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"global_seams\":[{seamsStr}]}}";
+            }
         }
 
         // ============================================================
@@ -158,10 +171,9 @@ namespace Axisnetextr
             public double FinalScore { get; set; }
         }
 
-        // 接口：接收 WallStateData 状态矩阵 + 运输限宽，返回切点列表
         public interface ISlicingAlgorithm
         {
-            Task<List<double>> CalculateCutsAsync(WallStateData stateData, double maxLimit);
+            Task<List<double>> CalculateSegmentAsync(SafeSegmentData segmentData);
         }
 
         public interface ISchemeScoringStrategy
@@ -174,55 +186,32 @@ namespace Axisnetextr
             private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(SlicingConfig.HttpTimeoutSeconds) };
             private Dictionary<string, List<double>> _dlActionCache = new Dictionary<string, List<double>>();
 
-            public async Task<List<double>> CalculateCutsAsync(WallStateData stateData, double maxLimit)
+            public async Task<List<double>> CalculateSegmentAsync(SafeSegmentData segmentData)
             {
-                string cacheKey = $"{stateData.wall_id}_{maxLimit}";
-
-                if (_dlActionCache.TryGetValue(cacheKey, out var cachedCuts))
-                    return cachedCuts;
-
-                double roundedLen = Math.Round(stateData.total_length, 1);
-                List<double> fallbackCuts = new List<double> { roundedLen / 2.0 };
-
+                string cacheKey = $"seg_{Math.Round(segmentData.length,1)}_{segmentData.max_limit}_{string.Join("_", segmentData.global_seams)}";
+                if (_dlActionCache.TryGetValue(cacheKey, out var cachedCuts)) return cachedCuts;
+                List<double> cuts = new List<double>();
                 try
                 {
-                    string json = stateData.ToJsonString();
-                    var content = new StringContent(json, Encoding.UTF8, "application/json");
-
+                    var content = new StringContent(segmentData.ToJsonString(), Encoding.UTF8, "application/json");
                     HttpResponseMessage response = await _httpClient.PostAsync(SlicingConfig.ApiEndpoint, content);
                     response.EnsureSuccessStatusCode();
-
                     string res = await response.Content.ReadAsStringAsync();
                     string search = "\"cut_points\":";
                     int idx = res.IndexOf(search);
-                    if (idx > 0)
-                    {
-                        int start = res.IndexOf('[', idx);
-                        int end = res.IndexOf(']', start);
-                        if (start > 0 && end > start)
-                        {
+                    if (idx > 0) {
+                        int start = res.IndexOf('[', idx); int end = res.IndexOf(']', start);
+                        if (start > 0 && end > start) {
                             string arrayStr = res.Substring(start + 1, end - start - 1);
-                            List<double> cuts = new List<double>();
-                            if (!string.IsNullOrWhiteSpace(arrayStr))
-                            {
-                                foreach (var s in arrayStr.Split(','))
-                                {
-                                    if (double.TryParse(s.Trim(), out double val)) cuts.Add(val);
-                                }
+                            if (!string.IsNullOrWhiteSpace(arrayStr)) {
+                                foreach (var s in arrayStr.Split(',')) { if (double.TryParse(s.Trim(), out double val)) cuts.Add(val); }
                             }
-
                             if (_dlActionCache.Count >= SlicingConfig.MaxCacheSize) _dlActionCache.Clear();
                             _dlActionCache[cacheKey] = cuts;
-
-                            return cuts;
                         }
                     }
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[CNN 接口通信异常] : {ex.Message}");
-                }
-                return fallbackCuts;
+                } catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[CNN 接口异常] : {ex.Message}"); }
+                return cuts;
             }
         }
 
@@ -304,7 +293,7 @@ namespace Axisnetextr
                 _scoringStrategy = scoringStrategy;
             }
 
-            public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(int count, double totalVertGap, double totalSlabGap)
+            public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(bool isSpecialTransport, double totalVertGap, double totalSlabGap)
             {
                 View activeView = doc.ActiveView2D;
                 if (activeView == null) return ("当前没有激活的平面视图。", null);
@@ -342,12 +331,6 @@ namespace Axisnetextr
 
                 if (originalSlabs.Count == 0 && originalWalls.Count == 0) return ("未找到宏观骨架。", null);
 
-                double minX = double.MaxValue, maxX = double.MinValue;
-                Action<DbElement> updateBBox = (e) => { if (e.ConPts != null) { foreach (var p in e.ConPts) { if (p.X < minX) minX = p.X; if (p.X > maxX) maxX = p.X; } } };
-                originalWalls.ForEach(updateBBox); originalSlabs.ForEach(updateBBox); originalHoles.ForEach(updateBBox); originalAxes.ForEach(updateBBox);
-                if (minX == double.MaxValue) { minX = 0; maxX = 10000; }
-
-                double shiftX = (maxX - minX) + 15000.0;
                 HashSet<string> outerWallIds = DetectOuterWalls(originalWalls);
                 HashSet<string> parapetWallIds = DetectParapetWalls(originalWalls, outerWallIds);
 
@@ -384,44 +367,27 @@ namespace Axisnetextr
                     }
                 }
 
-                List<SchemeData> schemeDataList = new List<SchemeData>();
-                Random optimizerRand = new Random();
+                // 单方案模式：运输方式由用户选择，其余参数固定
+                double maxAllowableWidth = isSpecialTransport ? 4200.0 : 2700.0;
+                double currentModulus = maxAllowableWidth;
+                bool currentXPriority = true;
+                double currentSlabOffset = 0.0;
 
-                for (int k = 0; k < count; k++)
+                SchemeData sData = new SchemeData
                 {
-                    bool isSpecial = (k % 2 == 0);
-                    double currentModulus;
-                    bool currentXPriority = optimizerRand.Next(2) == 0;
-
-                    if (isSpecial)
-                    {
-                        double[] specialModuli = { 4200, 3900, 3600, 3300, 3000 };
-                        currentModulus = specialModuli[(k / 2) % specialModuli.Length];
-                    }
-                    else
-                    {
-                        double[] normalModuli = { 2700, 2400, 2100, 1800, 1500, 1200, 900 };
-                        currentModulus = normalModuli[(k / 2) % normalModuli.Length];
-                    }
-
-                    double maxAllowableWidth = isSpecial ? 4200.0 : 2700.0;
-
-                    int offsetSteps = (int)(currentModulus / 300.0);
-                    double currentSlabOffset = (optimizerRand.Next(0, offsetSteps)) * 300.0;
-
-                    SchemeData sData = new SchemeData
-                    {
-                        OriginalIndex = k,
-                        IsSpecialTransport = isSpecial,
-                        Modulus = currentModulus,
-                        SlabOffset = currentSlabOffset,
-                        XPriority = currentXPriority,
-                        OuterWallSeamCount = 0
-                    };
-                    foreach (var axis in originalAxes) { sData.ElementsWithView.Add(new Tuple<DbElement, string>(axis.EleCopy(true), originalToViewId[axis])); }
+                    OriginalIndex = 0,
+                    IsSpecialTransport = isSpecialTransport,
+                    Modulus = currentModulus,
+                    SlabOffset = currentSlabOffset,
+                    XPriority = currentXPriority,
+                    OuterWallSeamCount = 0
+                };
+                foreach (var axis in originalAxes) { sData.ElementsWithView.Add(new Tuple<DbElement, string>(axis.EleCopy(true), originalToViewId[axis])); }
 
                     int alignedSeamsCount = 0; int totalSeamsCount = 0;
                     List<Tuple<DbPt, DbPt>> allSlabSeamLines = new List<Tuple<DbPt, DbPt>>();
+
+                    double maxSlabWidth = isSpecialTransport ? 3000.0 : 2700.0; // 楼板独立限宽，防挠度超标
 
                     foreach (EbSlab slab in originalSlabs)
                     {
@@ -450,14 +416,16 @@ namespace Axisnetextr
                             cutD.Add(curD);
                         }
 
-                        while (layLen - curD > maxAllowableWidth)
+                        double slabModulus = Math.Min(sData.Modulus, maxSlabWidth);
+
+                        while (layLen - curD > maxSlabWidth)
                         {
-                            double nextD = curD + sData.Modulus;
+                            double nextD = curD + slabModulus;
                             double tail = layLen - nextD;
 
                             if (tail > 0 && tail < SlicingConfig.MinSlabWidth)
                             {
-                                double combined = sData.Modulus + tail;
+                                double combined = slabModulus + tail;
                                 double half = Math.Round((combined / 2.0) / 10.0) * 10.0;
                                 nextD = curD + half;
                             }
@@ -505,18 +473,19 @@ namespace Axisnetextr
                         }
                     }
 
-                    List<DbPt> allFloorSeams = new List<DbPt>();
+                    // ============================================================
+                    // Block A: Pass 1 — 收集所有墙面的刚性切点 + 禁切区
+                    // ============================================================
+                    List<WallPass1Result> allPass1Results = new List<WallPass1Result>();
+                    bool specialTransport = sData.IsSpecialTransport;
+                    double maxAllowWidth = specialTransport ? 4200.0 : 2700.0;
 
                     foreach (double currentElev in elevations)
                     {
                         var floorWalls = originalWalls.Where(w => Math.Abs(w.BotBaseElev - currentElev) < 500.0).ToList();
                         var floorHoles = originalHoles.Where(h => Math.Abs(h.ConPts[0].Z - currentElev) < 500.0).ToList();
 
-                        List<EbWallHole> curHoles = new List<EbWallHole>();
-                        foreach (var h in floorHoles) { curHoles.Add(BimElementFactory.SafeCloneHole(h)); }
-
                         List<Tuple<EbWallPanel, EbWallPanel>> preSplitFloorWalls = PreSplitMacroWalls(floorWalls);
-                        List<DbPt> currentFloorSeams = new List<DbPt>();
 
                         foreach (var tupleWall in preSplitFloorWalls)
                         {
@@ -621,102 +590,139 @@ namespace Axisnetextr
                                 if (IsPointExposed(physStart, currentFloorOriginals) || IsPointExposed(physEnd, currentFloorOriginals)) sData.ExposedInnerCount++;
                             }
 
-                            // === 混合决策：AI 预测 + WallStack 跨楼层约束 ===
-                            var stateData = WallStateExtractor.ExtractStateMatrix(
-                                origMacroWall, floorWalls, floorHoles, 0.0);
-                            List<double> dlActionCuts = new List<double>();
+                            // ==============================================================
+                            // 🔥 终极工程规则引擎 (门窗墙肢力学禁区 + 运输模式智能包裹)
+                            // ==============================================================
+                            List<double> rigidCuts = new List<double> { 0.0, physLen };
+                            List<Tuple<double, double>> forbiddenZones = new List<Tuple<double, double>>();
 
-                            // 1) AI 预测切点（DRL / CNN 推演）
-                            if (_algorithm != null)
-                            {
-                                try
-                                {
-                                    var aiPredictedCuts = await _algorithm.CalculateCutsAsync(
-                                        stateData, maxAllowableWidth);
-                                    if (aiPredictedCuts != null)
-                                    {
-                                        foreach (double c in aiPredictedCuts)
-                                            if (c > 10.0 && c < physLen - 10.0)
-                                                dlActionCuts.Add(c);
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine(
-                                        $"[AI推演失败] {ex.Message}");
-                                }
-                            }
-
-                            // 2) WallStack 跨楼层约束叠加
-                            if (wallCutLookup.TryGetValue(origMacroWall.UniqueId, out var stackCuts))
-                            {
-                                foreach (double c in stackCuts)
-                                {
-                                    if (c > 10.0 && c < physLen - 10.0)
-                                        dlActionCuts.Add(c);
-                                }
-                            }
-
-                            // 补充局部拼缝对齐（WallStack 切点 + allStackSeamLines 投影）
-                            List<double> localSeamFeatures = new List<double>();
-                            foreach (var tupleLine in allStackSeamLines)
-                            {
-                                DbPt inter = GetIntersection(physStart, physEnd, tupleLine.Item1, tupleLine.Item2);
-                                if (inter != null)
-                                {
-                                    double proj = ProjectLength(physStart, wDir, inter);
-                                    if (proj > 50.0 && proj < physLen - 50.0) localSeamFeatures.Add(Math.Round(proj, 1));
-                                }
-                            }
-                            foreach (var tupleLine in allSlabSeamLines)
-                            {
-                                DbPt inter = GetIntersection(physStart, physEnd, tupleLine.Item1, tupleLine.Item2);
-                                if (inter != null)
-                                {
-                                    double proj = ProjectLength(physStart, wDir, inter);
-                                    if (proj > 50.0 && proj < physLen - 50.0) localSeamFeatures.Add(Math.Round(proj, 1));
-                                }
-                            }
-
-                            List<double> compCuts = new List<double>();
-                            compCuts.Add(0.0);
-                            compCuts.AddRange(dlActionCuts);
-                            compCuts.AddRange(localSeamFeatures);
-                            compCuts.Add(physLen);
-                            compCuts = compCuts.Distinct().OrderBy(x => x).ToList();
-
-                            List<double> finalSafeCuts = new List<double> { compCuts[0] };
-                            for (int i = 1; i < compCuts.Count; i++)
-                            {
-                                double prev = finalSafeCuts.Last();
-                                double curr = compCuts[i];
-
-                                while (curr - prev > maxAllowableWidth + 1.0)
-                                {
-                                    int needed = (int)Math.Ceiling((curr - prev) / maxAllowableWidth);
-                                    double step = Math.Round(((curr - prev) / needed) / 10.0) * 10.0;
-                                    prev += step;
-                                    finalSafeCuts.Add(prev);
-                                }
-
-                                if (Math.Abs(curr - finalSafeCuts.Last()) > 10.0)
-                                {
-                                    finalSafeCuts.Add(curr);
-                                }
-                            }
-                            compCuts = finalSafeCuts.Distinct().OrderBy(x => x).ToList();
-
-                            foreach (double cut in compCuts)
-                            {
-                                if (cut > 0.1 && cut < physLen - 0.1) currentFloorSeams.Add(new DbPt(physStart.X + wDir.X * cut, physStart.Y + wDir.Y * cut, wall.TopBaseElev));
-                            }
-
+                            // 1. 处理门窗洞口：中线强制切分 vs 禁切区包裹
                             foreach (EbWallHole origHole in floorHoles)
                             {
                                 if (wall.EleArea.IfCross(origHole.EleArea))
                                 {
                                     DbPt holeMid = new DbPt((origHole.ConPts[0].X + origHole.ConPts[1].X) / 2.0, (origHole.ConPts[0].Y + origHole.ConPts[1].Y) / 2.0, origHole.ConPts[0].Z);
                                     double holeProj = ProjectLength(physStart, wDir, holeMid);
+                                    double hWidth = origHole.OpeningWidth;
+                                    double hStart = holeProj - hWidth / 2.0;
+                                    double hEnd = holeProj + hWidth / 2.0;
+
+                                    bool mustCenterCut = false;
+                                    if (hWidth >= 1900.0 && !specialTransport) mustCenterCut = true;
+                                    if (hWidth + 800.0 > maxAllowWidth) mustCenterCut = true;
+
+                                    if (mustCenterCut)
+                                    {
+                                        if (holeProj >= SlicingConfig.MinWallWidth && holeProj <= physLen - SlicingConfig.MinWallWidth)
+                                            rigidCuts.Add(Math.Round(holeProj / 10.0) * 10.0);
+                                        // 整个洞口 + 两侧400mm禁切，只留中轴一个切点
+                                        forbiddenZones.Add(new Tuple<double, double>(hStart - 400.0, hEnd + 400.0));
+                                    }
+                                    else
+                                    {
+                                        forbiddenZones.Add(new Tuple<double, double>(hStart - 400.0, hEnd + 400.0));
+                                    }
+                                }
+                            }
+
+                            // 2. 继承 WallStack (T/L交接)
+                            if (wallCutLookup.TryGetValue(origMacroWall.UniqueId, out var stackCuts))
+                            {
+                                foreach (double c in stackCuts)
+                                {
+                                    if (c >= SlicingConfig.MinWallWidth && c <= physLen - SlicingConfig.MinWallWidth)
+                                    {
+                                        if (!forbiddenZones.Any(fz => c > fz.Item1 && c < fz.Item2)) rigidCuts.Add(c);
+                                    }
+                                }
+                            }
+
+                            rigidCuts = rigidCuts.Distinct().OrderBy(x => x).ToList();
+
+                            // 3. 抹杀过近的碎片
+                            List<double> cleanRigidCuts = new List<double> { rigidCuts[0] };
+                            for (int i = 1; i < rigidCuts.Count; i++)
+                            {
+                                if (rigidCuts[i] - cleanRigidCuts.Last() >= SlicingConfig.MinWallWidth || i == rigidCuts.Count - 1)
+                                    cleanRigidCuts.Add(rigidCuts[i]);
+                            }
+                            cleanRigidCuts = cleanRigidCuts.Distinct().OrderBy(x => x).ToList();
+
+                            // ★ 存入 Pass1 结果，不做等距均分
+                            allPass1Results.Add(new WallPass1Result
+                            {
+                                Wall = wall,
+                                OrigMacroWall = origMacroWall,
+                                OrigMacroWallId = origMacroWall.UniqueId,
+                                IsOuter = thisIsOuter,
+                                CurrentElev = currentElev,
+                                PhysStart = physStart,
+                                PhysEnd = physEnd,
+                                WallDir = wDir,
+                                PhysLen = physLen,
+                                CleanRigidCuts = cleanRigidCuts,
+                                ForbiddenZones = forbiddenZones,
+                            });
+                        }
+                    }
+
+                    // ============================================================
+                    // Block B: 全局模具优化 —— 选出最优模数 + WallStack 统一切点
+                    // ============================================================
+                    double optimalModulus = FindOptimalModulus(wallStacks, maxAllowWidth);
+                    sData.Modulus = optimalModulus;
+                    var stackCutLookup = ComputeWallStackCuts(wallStacks, optimalModulus, maxAllowWidth);
+
+                    // ============================================================
+                    // Block C: Pass 2 —— 用 WallStack 对齐切点拆分所有墙段
+                    // ============================================================
+                    List<DbPt> allFloorSeams = new List<DbPt>();
+                    var elevGroups = allPass1Results.GroupBy(r => Math.Round(r.CurrentElev / 500.0) * 500.0);
+
+                    foreach (var elevGroup in elevGroups)
+                    {
+                        double currentElev = elevGroup.Key;
+                        var floorHoles = originalHoles.Where(h => Math.Abs(h.ConPts[0].Z - currentElev) < 500.0).ToList();
+                        List<DbPt> currentFloorSeams = new List<DbPt>();
+
+                        foreach (var pass1 in elevGroup)
+                        {
+                            // 刚性切点基准（不含 WallStack 对齐点）
+                            var mergedCuts = new List<double>(pass1.CleanRigidCuts);
+
+                            // WallStack 对齐切点作为 AI 柔性参考，不混入刚性池
+                            List<double> softSeams = new List<double>();
+                            if (stackCutLookup.TryGetValue(pass1.OrigMacroWallId, out var axisCuts))
+                            {
+                                var ws = wallStacks.FirstOrDefault(s => s.PhysicalWalls.Any(pw => pw.UniqueId == pass1.OrigMacroWallId));
+                                double axisOffset = ws != null ? ProjectLength(ws.AxisStart, ws.Direction, pass1.PhysStart) : 0.0;
+                                foreach (double c in axisCuts)
+                                {
+                                    double local = c - axisOffset;
+                                    if (local > 10.0 && local < pass1.PhysLen - 10.0)
+                                        softSeams.Add(Math.Round(local / 10.0) * 10.0);
+                                }
+                            }
+                            mergedCuts = mergedCuts.Distinct().OrderBy(x => x).ToList();
+
+                            // AI 混合决策引擎：刚性点 + 柔性对齐参考 → AI 多目标对缝寻优
+                            List<double> compCuts = await ApplyModulusSplitsAsync(
+                                mergedCuts, pass1.ForbiddenZones,
+                                pass1.PhysLen, optimalModulus, maxAllowWidth,
+                                _algorithm, softSeams);
+
+                            foreach (double cut in compCuts)
+                            {
+                                if (cut > 0.1 && cut < pass1.PhysLen - 0.1)
+                                    currentFloorSeams.Add(new DbPt(pass1.PhysStart.X + pass1.WallDir.X * cut, pass1.PhysStart.Y + pass1.WallDir.Y * cut, pass1.Wall.TopBaseElev));
+                            }
+
+                            foreach (EbWallHole origHole in floorHoles)
+                            {
+                                if (pass1.Wall.EleArea.IfCross(origHole.EleArea))
+                                {
+                                    DbPt holeMid = new DbPt((origHole.ConPts[0].X + origHole.ConPts[1].X) / 2.0, (origHole.ConPts[0].Y + origHole.ConPts[1].Y) / 2.0, origHole.ConPts[0].Z);
+                                    double holeProj = ProjectLength(pass1.PhysStart, pass1.WallDir, holeMid);
                                     double hStart = holeProj - origHole.OpeningWidth / 2.0;
                                     double hEnd = holeProj + origHole.OpeningWidth / 2.0;
 
@@ -736,8 +742,8 @@ namespace Axisnetextr
 
                                         EbWallHole splitHole = BimElementFactory.SafeCloneHole(origHole);
                                         BimElementFactory.SetPrivateFieldSafe(splitHole, "_openingWidth", displayWidth);
-                                        DbPt preciseStPt = new DbPt(physStart.X + wDir.X * actualNSt, physStart.Y + wDir.Y * actualNSt, origHole.ConPts[0].Z);
-                                        DbPt preciseEdPt = new DbPt(physStart.X + wDir.X * actualNEd, physStart.Y + wDir.Y * actualNEd, origHole.ConPts[0].Z);
+                                        DbPt preciseStPt = new DbPt(pass1.PhysStart.X + pass1.WallDir.X * actualNSt, pass1.PhysStart.Y + pass1.WallDir.Y * actualNSt, origHole.ConPts[0].Z);
+                                        DbPt preciseEdPt = new DbPt(pass1.PhysStart.X + pass1.WallDir.X * actualNEd, pass1.PhysStart.Y + pass1.WallDir.Y * actualNEd, origHole.ConPts[0].Z);
                                         splitHole.ConPts[0] = preciseStPt; splitHole.ConPts[1] = preciseEdPt;
                                         if (splitHole.ConPts.Count > 2) splitHole.ConPts[2] = new DbPt((preciseStPt.X + preciseEdPt.X) / 2.0, (preciseStPt.Y + preciseEdPt.Y) / 2.0, origHole.ConPts[0].Z);
                                         sData.ElementsWithView.Add(new Tuple<DbElement, string>(splitHole, originalToViewId[origHole]));
@@ -751,29 +757,29 @@ namespace Axisnetextr
                                 double sLen = compCuts[i]; double eLen = compCuts[i + 1];
                                 if (eLen - sLen < 100.0) continue;
                                 double rawWallLen = eLen - sLen;
-                                string wKey = $"{Math.Round(rawWallLen, 0)} × {Math.Round(wall.TopBaseElev - wall.BotBaseElev, 0)} × {Math.Round(wall.Thickness, 0)} mm";
+                                string wKey = $"{Math.Round(rawWallLen, 0)} × {Math.Round(pass1.Wall.TopBaseElev - pass1.Wall.BotBaseElev, 0)} × {Math.Round(pass1.Wall.Thickness, 0)} mm";
                                 if (sData.WallStats.ContainsKey(wKey)) sData.WallStats[wKey]++; else sData.WallStats[wKey] = 1;
 
                                 if (i > 0)
                                 {
                                     totalSeamsCount++;
-                                    if (localSeamFeatures.Any(p => Math.Abs(p - sLen) < 15.0)) alignedSeamsCount++;
-                                    if (thisIsOuter) sData.OuterWallSeamCount++;
+                                    if (false) alignedSeamsCount++;
+                                    if (pass1.IsOuter) sData.OuterWallSeamCount++;
                                 }
 
                                 double offsetCutStart = (i == 0) ? 0.0 : halfVertGap;
                                 double offsetCutEnd = (i == compCuts.Count - 2) ? 0.0 : halfVertGap;
-                                DbPt pS = new DbPt(physStart.X + wDir.X * (sLen + offsetCutStart), physStart.Y + wDir.Y * (sLen + offsetCutStart), wall.BotBaseElev);
-                                DbPt pE = new DbPt(physStart.X + wDir.X * (eLen - offsetCutEnd), physStart.Y + wDir.Y * (eLen - offsetCutEnd), wall.BotBaseElev);
+                                DbPt pS = new DbPt(pass1.PhysStart.X + pass1.WallDir.X * (sLen + offsetCutStart), pass1.PhysStart.Y + pass1.WallDir.Y * (sLen + offsetCutStart), pass1.Wall.BotBaseElev);
+                                DbPt pE = new DbPt(pass1.PhysStart.X + pass1.WallDir.X * (eLen - offsetCutEnd), pass1.PhysStart.Y + pass1.WallDir.Y * (eLen - offsetCutEnd), pass1.Wall.BotBaseElev);
 
                                 bool isGroundFloor = elevations.Count > 0 && Math.Abs(currentElev - elevations[0]) < 100.0;
-                                bool shouldHaveBottomRabbet = origMacroWall.HasBottomRabbet;
-                                if (thisIsOuter && !isGroundFloor) shouldHaveBottomRabbet = true;
+                                bool shouldHaveBottomRabbet = pass1.OrigMacroWall.HasBottomRabbet;
+                                if (pass1.IsOuter && !isGroundFloor) shouldHaveBottomRabbet = true;
 
-                                EbWallPanel smallWall = new EbWallPanel(pS, pE, wall.BotBaseElev, wall.TopBaseElev, origMacroWall.HasNotch)
-                                { Thickness = wall.Thickness, IsPrefab = origMacroWall.IsPrefab, MaterialStrength = origMacroWall.MaterialStrength, WallCategory = origMacroWall.WallCategory, NotchSide = origMacroWall.NotchSide, LapDepth = origMacroWall.LapDepth, HasRabbet = origMacroWall.HasRabbet, HasBottomRabbet = shouldHaveBottomRabbet, BottomRabbetTopWidth = origMacroWall.BottomRabbetTopWidth, BottomRabbetBottomWidth = origMacroWall.BottomRabbetBottomWidth, BottomRabbetDepth = origMacroWall.BottomRabbetDepth };
-                                if (parapetWallIds.Contains(origMacroWall.UniqueId)) { BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasParapetWall", true); BimElementFactory.SetPrivateFieldSafe(smallWall, "_parapetWallHeight", 600.0); BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasRabbet", false); }
-                                sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallWall, originalToViewId[origMacroWall]));
+                                EbWallPanel smallWall = new EbWallPanel(pS, pE, pass1.Wall.BotBaseElev, pass1.Wall.TopBaseElev, pass1.OrigMacroWall.HasNotch)
+                                { Thickness = pass1.Wall.Thickness, IsPrefab = pass1.OrigMacroWall.IsPrefab, MaterialStrength = pass1.OrigMacroWall.MaterialStrength, WallCategory = pass1.OrigMacroWall.WallCategory, NotchSide = pass1.OrigMacroWall.NotchSide, LapDepth = pass1.OrigMacroWall.LapDepth, HasRabbet = pass1.OrigMacroWall.HasRabbet, HasBottomRabbet = shouldHaveBottomRabbet, BottomRabbetTopWidth = pass1.OrigMacroWall.BottomRabbetTopWidth, BottomRabbetBottomWidth = pass1.OrigMacroWall.BottomRabbetBottomWidth, BottomRabbetDepth = pass1.OrigMacroWall.BottomRabbetDepth };
+                                if (parapetWallIds.Contains(pass1.OrigMacroWall.UniqueId)) { BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasParapetWall", true); BimElementFactory.SetPrivateFieldSafe(smallWall, "_parapetWallHeight", 600.0); BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasRabbet", false); }
+                                sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallWall, originalToViewId[pass1.OrigMacroWall]));
                                 sData.WallCount++;
                             }
                         }
@@ -784,56 +790,34 @@ namespace Axisnetextr
                     int slabBolts = (sData.SlabCount * 3 + 1) * 2;
                     sData.BoltCount = wallBolts + slabBolts;
 
-                    schemeDataList.Add(sData);
                     sData.AlignRate = totalSeamsCount > 0 ? (double)alignedSeamsCount / totalSeamsCount * 100.0 : 100.0;
-                }
 
-                int minBolts = schemeDataList.Min(s => s.BoltCount); int maxBolts = schemeDataList.Max(s => s.BoltCount);
-                foreach (var sData in schemeDataList)
-                {
-                    _scoringStrategy.Evaluate(sData, minBolts, maxBolts);
-                }
-
-                var sortedSchemes = schemeDataList.Where(s => s.FinalScore > 0).OrderByDescending(s => s.FinalScore).ToList();
-                if (sortedSchemes.Count == 0) sortedSchemes = schemeDataList.OrderByDescending(s => s.FinalScore).ToList();
-
+                // 单方案报告
                 StringBuilder finalReport = new StringBuilder();
                 Dictionary<string, List<DbElement>> finalOutputByView = new Dictionary<string, List<DbElement>>();
 
-                int displayCount = Math.Min(10, sortedSchemes.Count);
-                for (int rank = 0; rank < displayCount; rank++)
+                foreach (var tuple in sData.ElementsWithView)
                 {
-                    SchemeData sData = sortedSchemes[rank];
-                    DbPt finalOffset = new DbPt(rank * shiftX, 0, 0);
-
-                    foreach (var tuple in sData.ElementsWithView)
-                    {
-                        DbElement ele = tuple.Item1; string viewId = tuple.Item2;
-                        if (ele is EbWallPanel wp) { foreach (var pt in wp.ConPts) { pt.X += finalOffset.X; pt.Y += finalOffset.Y; } }
-                        else if (ele is EbSlab sl) { foreach (var pt in sl.ConPts) { pt.X += finalOffset.X; pt.Y += finalOffset.Y; } }
-                        else if (ele is EbWallHole ho) { foreach (var pt in ho.ConPts) { pt.X += finalOffset.X; pt.Y += finalOffset.Y; } }
-                        else if (ele.GetType().Name.Contains("Axis")) { foreach (var pt in ele.ConPts) { pt.X += finalOffset.X; pt.Y += finalOffset.Y; } }
-                        if (!finalOutputByView.ContainsKey(viewId)) finalOutputByView[viewId] = new List<DbElement>();
-                        finalOutputByView[viewId].Add(ele);
-                    }
-
-                    string transType = sData.IsSpecialTransport ? "特种超宽运输 (限宽4.2m)" : "常规标准运输 (限宽2.7m)";
-                    finalReport.AppendLine($"【★ 第 {rank + 1} 名】 [{transType}] (综合评分: {sData.FinalScore:F1} 分)");
-                    finalReport.AppendLine($"➤ 核心推演规则：");
-                    finalReport.AppendLine($" - 优化基准模数: {sData.Modulus} mm (相位偏移 {Math.Round(sData.SlabOffset, 0)} mm)");
-                    finalReport.AppendLine($" - 物理底线法则: 已启用 (墙肢≥400mm, 墙板≥900mm)");
-                    finalReport.AppendLine($" - 联合集约化率: {sData.StandardRate:F1}% [模数严控]");
-                    finalReport.AppendLine($" - 竖缝完美对齐: {sData.AlignRate:F1}% [高斯响应]");
-                    finalReport.AppendLine($" - 碎片惩罚得分: {sData.CostScore:F1}分 (越低越碎)");
-
-                    finalReport.AppendLine($"\n➤ 墙板明细 (尺寸:宽×高×厚) (总计: {sData.WallCount} 块)：");
-                    var sortedWalls = sData.WallStats.OrderByDescending(x => x.Value).ToList();
-                    foreach (var kvp in sortedWalls) { string isStandard = kvp.Key.StartsWith(sData.Modulus.ToString()) ? " [★标板]" : ""; finalReport.AppendLine($"   {kvp.Key} : {kvp.Value} 块 {isStandard}"); }
-                    finalReport.AppendLine($"\n➤ 楼板明细 (尺寸:宽×长×厚) (总计: {sData.SlabCount} 块)：");
-                    var sortedSlabs = sData.SlabStats.OrderByDescending(x => x.Value).ToList();
-                    foreach (var kvp in sortedSlabs) { string isStandard = kvp.Key.StartsWith(sData.Modulus.ToString()) ? " [★标板]" : ""; finalReport.AppendLine($"   {kvp.Key} : {kvp.Value} 块 {isStandard}"); }
-                    finalReport.AppendLine($"➤ 切分合并门窗总计: {sData.HoleCount} 樘\n==========================================\n");
+                    DbElement ele = tuple.Item1; string viewId = tuple.Item2;
+                    if (!finalOutputByView.ContainsKey(viewId)) finalOutputByView[viewId] = new List<DbElement>();
+                    finalOutputByView[viewId].Add(ele);
                 }
+
+                string transType = sData.IsSpecialTransport ? "特种超宽运输 (限宽4.2m)" : "常规标准运输 (限宽2.7m)";
+                finalReport.AppendLine($"══════ 构件拆分方案 ══════");
+                finalReport.AppendLine($"运输方式：{transType}");
+                finalReport.AppendLine($"模数基准：{sData.Modulus} mm");
+                finalReport.AppendLine($"物理约束：墙肢≥400mm，墙板≥{SlicingConfig.MinWallWidth}mm，楼板≥{SlicingConfig.MinSlabWidth}mm");
+                finalReport.AppendLine($"螺栓估算：{sData.BoltCount} 套");
+                finalReport.AppendLine($"");
+                finalReport.AppendLine($"➤ 墙板明细 (尺寸:宽×高×厚) (总计: {sData.WallCount} 块)：");
+                var sortedWalls = sData.WallStats.OrderByDescending(x => x.Value).ToList();
+                foreach (var kvp in sortedWalls) { finalReport.AppendLine($"   {kvp.Key} : {kvp.Value} 块"); }
+                finalReport.AppendLine($"");
+                finalReport.AppendLine($"➤ 楼板明细 (尺寸:宽×长×厚) (总计: {sData.SlabCount} 块)：");
+                var sortedSlabs = sData.SlabStats.OrderByDescending(x => x.Value).ToList();
+                foreach (var kvp in sortedSlabs) { finalReport.AppendLine($"   {kvp.Key} : {kvp.Value} 块"); }
+                finalReport.AppendLine($"➤ 切分合并门窗总计: {sData.HoleCount} 樘");
 
                 Action applyModifications = () =>
                 {
@@ -1069,54 +1053,6 @@ namespace Axisnetextr
                             });
                     }
 
-                    // ── C) 长墙段补充模数切点 → Optional_Modulus ──
-                    // 先按位置排序，找出强制切点之间的空隙
-                    var forced = stack.CandidateCuts
-                        .Where(c => c.WeightType == CutWeightType.Mandatory_Hole
-                                 || c.WeightType == CutWeightType.Mandatory_Node)
-                        .Select(c => c.Position)
-                        .Distinct().OrderBy(x => x).ToList();
-
-                    var boundaries = new List<double> { 0.0 };
-                    boundaries.AddRange(forced);
-                    boundaries.Add(stack.Length);
-                    boundaries = boundaries.Distinct().OrderBy(x => x).ToList();
-
-                    double[] stdModuli = { 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600, 3900, 4200 };
-
-                    for (int i = 0; i < boundaries.Count - 1; i++)
-                    {
-                        double segStart = boundaries[i];
-                        double segEnd = boundaries[i + 1];
-                        double segLen = segEnd - segStart;
-
-                        if (segLen <= SlicingConfig.MinWallWidth * 2) continue;
-
-                        // 从 segStart 出发，按标准模数推进
-                        double pos = segStart;
-                        while (pos + SlicingConfig.MinWallWidth < segEnd)
-                        {
-                            // 选最接近剩余长度均分的模数
-                            double remaining = segEnd - pos;
-                            int pieces = (int)Math.Ceiling(remaining / SlicingConfig.AbsoluteMaxSlabWidth);
-                            double ideal = remaining / pieces;
-                            double bestMod = stdModuli.OrderBy(m => Math.Abs(m - ideal)).First();
-                            pos += bestMod;
-                            pos = Math.Round(pos / 10.0) * 10.0;
-
-                            if (pos > segStart + 10.0 && pos < segEnd - 10.0
-                                && !stack.CandidateCuts.Any(c => Math.Abs(c.Position - pos) < 5.0))
-                            {
-                                stack.CandidateCuts.Add(new CandidateCutPoint
-                                {
-                                    Position = pos,
-                                    WeightType = CutWeightType.Optional_Modulus,
-                                    SourceElevation = 0
-                                });
-                            }
-                        }
-                    }
-
                     // ── D) 吸附合并 —— 消除 < MinWallWidth 的碎片 ──
                     stack.CandidateCuts = stack.CandidateCuts
                         .OrderBy(c => c.Position).ToList();
@@ -1185,6 +1121,245 @@ namespace Axisnetextr
             private double PointToLineDistance(DbPt pt, DbPt p1, DbPt p2) { double l2 = ((p1.X - p2.X) * (p1.X - p2.X)) + ((p1.Y - p2.Y) * (p1.Y - p2.Y)); if (l2 == 0) return Math.Sqrt(((pt.X - p1.X) * (pt.X - p1.X)) + ((pt.Y - p1.Y) * (pt.Y - p1.Y))); double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2)); DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), pt.Z); return Math.Sqrt(((pt.X - proj.X) * (pt.X - proj.X)) + ((pt.Y - proj.Y) * (pt.Y - proj.Y))); }
             private double ProjectLength(DbPt startPt, DbPt dir, DbPt targetPt) { return (targetPt.X - startPt.X) * dir.X + (targetPt.Y - startPt.Y) * dir.Y; }
             private DbPt GetIntersection(DbPt p1, DbPt p2, DbPt p3, DbPt p4) { double a1 = p2.Y - p1.Y; double b1 = p1.X - p2.X; double c1 = a1 * p1.X + b1 * p1.Y; double a2 = p4.Y - p3.Y; double b2 = p3.X - p4.X; double c2 = a2 * p3.X + b2 * p3.Y; double det = a1 * b2 - a2 * b1; if (Math.Abs(det) < 0.001) return null; return new DbPt((b2 * c1 - b1 * c2) / det, (a1 * c2 - a2 * c1) / det, p1.Z); }
+
+            // ============================================================
+            // 全局模具优化：Pass1 中间结果
+            // ============================================================
+            private class WallPass1Result
+            {
+                public EbWallPanel Wall, OrigMacroWall;
+                public string OrigMacroWallId;
+                public bool IsOuter;
+                public double CurrentElev;
+                public DbPt PhysStart, PhysEnd, WallDir;
+                public double PhysLen;
+                public List<double> CleanRigidCuts;
+                public List<Tuple<double, double>> ForbiddenZones;
+            }
+
+            // ============================================================
+            // 全局模具优化：评分选最优模数
+            // ============================================================
+            private double FindOptimalModulus(List<WallStack> wallStacks, double maxAllowWidth)
+            {
+                double[] candidates = { 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600, 3900, 4200 };
+                var validCandidates = candidates.Where(m => m <= maxAllowWidth).ToList();
+
+                double bestM = maxAllowWidth;
+                double bestScore = double.MinValue;
+                const double CONNECTION_COST = 40.0; // 每增加一块板≈14-20组螺栓连接，成本高昂
+
+                foreach (double M in validCandidates)
+                {
+                    int exactMatchPieces = 0;
+                    var tailSizes = new HashSet<double>();
+                    int totalPieces = 0;
+                    bool valid = true;
+
+                    // 遍历 WallStack（每个 Stack 只算一次，避免同轴墙体重复计数）
+                    foreach (var ws in wallStacks)
+                    {
+                        var cuts = ws.CandidateCuts.Select(c => c.Position).Distinct().OrderBy(x => x).ToList();
+                        if (cuts.Count == 0) { cuts = new List<double> { 0.0, ws.Length }; }
+                        else
+                        {
+                            if (cuts[0] > 10.0) cuts.Insert(0, 0.0);
+                            if (cuts.Last() < ws.Length - 10.0) cuts.Add(ws.Length);
+                        }
+                        if (cuts.Count < 2) continue;
+                        var clean = new List<double> { cuts[0] };
+                        for (int i = 1; i < cuts.Count; i++)
+                            if (cuts[i] - clean.Last() >= SlicingConfig.MinWallWidth || i == cuts.Count - 1)
+                                clean.Add(cuts[i]);
+
+                        for (int i = 0; i < clean.Count - 1; i++)
+                        {
+                            double L = clean[i + 1] - clean[i];
+                            int minPieces = (int)Math.Ceiling(L / maxAllowWidth);
+                            if (minPieces < 1) minPieces = 1;
+                            int pieces = Math.Max(minPieces, (int)(L / M));
+                            if (L - pieces * M > M * 0.3 && (pieces + 1) * SlicingConfig.MinWallWidth <= L) pieces++;
+                            double step = L / pieces;
+                            if (step < SlicingConfig.MinWallWidth || step > maxAllowWidth) { valid = false; break; }
+                            totalPieces += pieces;
+                            if (Math.Abs(step - M) < 10.0) exactMatchPieces += pieces;
+                            else tailSizes.Add(Math.Round(step / 10.0) * 10.0);
+                        }
+                        if (!valid) break;
+                    }
+
+                    if (!valid) continue;
+
+                    // 大模数权重更高：2700mm一板抵1200mm两板
+                    double score = exactMatchPieces * M / 10.0 - tailSizes.Count * 50.0 - totalPieces * CONNECTION_COST;
+                    if (score > bestScore || (Math.Abs(score - bestScore) < 0.01 && M > bestM))
+                    {
+                        bestScore = score;
+                        bestM = M;
+                    }
+                }
+
+                return bestM;
+            }
+
+            // ============================================================
+            // 竖向拼缝对齐：在 WallStack 层面计算统一切点
+            // ============================================================
+            private Dictionary<string, List<double>> ComputeWallStackCuts(
+                List<WallStack> wallStacks, double optimalModulus, double maxAllowWidth)
+            {
+                var lookup = new Dictionary<string, List<double>>();
+
+                foreach (var ws in wallStacks)
+                {
+                    // 取 WallStack 的刚性切点（已在 ResolveCutPoints 中计算好）
+                    var rigidPositions = ws.CandidateCuts
+                        .Select(c => c.Position).Distinct().OrderBy(x => x).ToList();
+
+                    // 防御：无 CandidateCuts 的 WallStack 至少保留端点
+                    if (rigidPositions.Count == 0)
+                    {
+                        rigidPositions = new List<double> { 0.0, ws.Length };
+                    }
+                    else
+                    {
+                        if (rigidPositions[0] > 10.0) rigidPositions.Insert(0, 0.0);
+                        if (rigidPositions.Last() < ws.Length - 10.0) rigidPositions.Add(ws.Length);
+                    }
+
+                    // 碎片抹杀
+                    var clean = new List<double> { rigidPositions[0] };
+                    for (int i = 1; i < rigidPositions.Count; i++)
+                        if (rigidPositions[i] - clean.Last() >= SlicingConfig.MinWallWidth || i == rigidPositions.Count - 1)
+                            clean.Add(rigidPositions[i]);
+
+                    // 等距均分填充
+                    var allCuts = new List<double> { clean[0] };
+                    for (int i = 0; i < clean.Count - 1; i++)
+                    {
+                        double start = clean[i];
+                        double end = clean[i + 1];
+                        double span = end - start;
+
+                        int minPieces = (int)Math.Ceiling(span / maxAllowWidth);
+                        if (minPieces < 1) minPieces = 1;
+
+                        if (minPieces > 1)
+                        {
+                            int pieces = Math.Max(minPieces, (int)(span / optimalModulus));
+                            if (span - pieces * optimalModulus > optimalModulus * 0.3 && (pieces + 1) * SlicingConfig.MinWallWidth <= span) pieces++;
+                            while (span / pieces > maxAllowWidth && pieces < 100) pieces++;
+                            double step = Math.Round((span / pieces) / 10.0) * 10.0;
+
+                            for (int j = 1; j < pieces; j++)
+                            {
+                                double proposedCut = start + j * step;
+                                if (proposedCut - allCuts.Last() >= SlicingConfig.MinWallWidth && end - proposedCut >= SlicingConfig.MinWallWidth)
+                                    allCuts.Add(Math.Round(proposedCut / 10.0) * 10.0);
+                            }
+                            // 限宽兜底
+                            double lastGap = end - allCuts.Last();
+                            if (lastGap > maxAllowWidth)
+                            {
+                                int forcePieces = (int)Math.Ceiling(lastGap / maxAllowWidth);
+                                double forceStep = lastGap / forcePieces;
+                                for (int j = 1; j < forcePieces; j++)
+                                {
+                                    double cut = allCuts.Last() + j * forceStep;
+                                    if (cut - allCuts.Last() >= SlicingConfig.MinWallWidth && end - cut >= SlicingConfig.MinWallWidth)
+                                        allCuts.Add(Math.Round(cut / 10.0) * 10.0);
+                                }
+                            }
+                        }
+                        allCuts.Add(end);
+                    }
+
+                    // 防碎尾
+                    if (allCuts.Count > 1 && Math.Abs(allCuts.Last() - ws.Length) < 1.0)
+                    {
+                        if (allCuts.Last() - allCuts[allCuts.Count - 2] < SlicingConfig.MinWallWidth)
+                            allCuts.RemoveAt(allCuts.Count - 2);
+                    }
+
+                    allCuts = allCuts.Distinct().OrderBy(x => x).ToList();
+
+                    // 分发给该 Stack 中的每面物理墙
+                    foreach (var pw in ws.PhysicalWalls)
+                        lookup[pw.UniqueId] = allCuts;
+                }
+
+                return lookup;
+            }
+
+            // ============================================================
+            // 全局模具优化：用最优模数拆分墙段间隙
+            // ============================================================
+            private async Task<List<double>> ApplyModulusSplitsAsync(
+                List<double> cleanRigidCuts, List<Tuple<double, double>> forbiddenZones,
+                double physLen, double modulus, double maxAllowWidth,
+                ISlicingAlgorithm algorithm, List<double> softSeams)
+            {
+                List<double> finalSafeCuts = new List<double> { cleanRigidCuts[0] };
+                for (int i = 0; i < cleanRigidCuts.Count - 1; i++)
+                {
+                    double start = cleanRigidCuts[i];
+                    double end = cleanRigidCuts[i + 1];
+                    double span = end - start;
+
+                    if (span > maxAllowWidth)
+                    {
+                        // 1. 提取当前白板段内部的期待对缝点 (转为局部坐标)
+                        List<double> localSeams = softSeams != null
+                            ? softSeams.Where(s => s > start + 10.0 && s < end - 10.0).Select(s => Math.Round(s - start, 1)).ToList()
+                            : new List<double>();
+
+                        // 2. 呼叫 AI 进行多目标对缝寻优
+                        var req = new SafeSegmentData {
+                            segment_id = Guid.NewGuid().ToString().Substring(0,8),
+                            length = Math.Round(span, 1), max_limit = maxAllowWidth, global_seams = localSeams
+                        };
+                        List<double> aiCuts = await algorithm.CalculateSegmentAsync(req);
+
+                        // 3. 吸纳 AI 切点并执行雷区防撞安检
+                        if (aiCuts != null && aiCuts.Count > 0)
+                        {
+                            foreach (double rawAiCut in aiCuts)
+                            {
+                                double proposedCut = start + rawAiCut;
+                                foreach (var fz in forbiddenZones) {
+                                    if (proposedCut > fz.Item1 && proposedCut < fz.Item2)
+                                        proposedCut = (proposedCut - fz.Item1 < fz.Item2 - proposedCut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
+                                }
+                                if (proposedCut - finalSafeCuts.Last() >= SlicingConfig.MinWallWidth && end - proposedCut >= SlicingConfig.MinWallWidth)
+                                    finalSafeCuts.Add(Math.Round(proposedCut / 10.0) * 10.0);
+                            }
+                        }
+
+                        // 4. C# 纯规则兜底：如果 AI 罢工或遗漏导致超宽，强行等距均分填补
+                        double lastGap = end - finalSafeCuts.Last();
+                        if (lastGap > maxAllowWidth)
+                        {
+                            int forcePieces = (int)Math.Ceiling(lastGap / maxAllowWidth);
+                            double forceStep = lastGap / forcePieces;
+                            for (int j = 1; j < forcePieces; j++)
+                            {
+                                double cut = finalSafeCuts.Last() + j * forceStep;
+                                if (cut - finalSafeCuts.Last() >= SlicingConfig.MinWallWidth && end - cut >= SlicingConfig.MinWallWidth)
+                                    finalSafeCuts.Add(Math.Round(cut / 10.0) * 10.0);
+                            }
+                        }
+                    }
+                    finalSafeCuts.Add(end);
+                }
+
+                // 防碎尾与去重
+                if (finalSafeCuts.Count > 1 && Math.Abs(finalSafeCuts.Last() - physLen) < 1.0) {
+                    if (physLen - finalSafeCuts[finalSafeCuts.Count - 2] < SlicingConfig.MinWallWidth) finalSafeCuts.RemoveAt(finalSafeCuts.Count - 2);
+                }
+                if (Math.Abs(finalSafeCuts.Last() - physLen) > 1.0) finalSafeCuts.Add(physLen);
+
+                return finalSafeCuts.Distinct().OrderBy(x => x).ToList();
+            }
         }
     }
 }

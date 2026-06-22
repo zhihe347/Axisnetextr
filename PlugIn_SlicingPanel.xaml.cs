@@ -33,7 +33,8 @@ namespace Axisnetextr
 
         private void btnGenerate_Click(object sender, RoutedEventArgs e)
         {
-            int schemeCount = cmbSchemeCount.SelectedIndex + 1;
+            bool isSpecialTransport = cmbTransportMode.SelectedIndex == 1;
+            string transportLabel = isSpecialTransport ? "特种超宽运输" : "常规标准运输";
             double.TryParse(txtVerticalGap.Text, out double vertGap);
             double.TryParse(txtSlabGap.Text, out double slabGap);
 
@@ -51,12 +52,12 @@ namespace Axisnetextr
                     var pipeline = new Cmd_06_ModularSlicing.ModularSlicingPipeline(doc, ui, algorithm, scoring);
 
                     // 2. 异步执行计算流水线 (此时不锁死主线程和 UI)
-                    var result = await pipeline.ExecuteRankedSchemesAsync(schemeCount, vertGap, slabGap);
+                    var result = await pipeline.ExecuteRankedSchemesAsync(isSpecialTransport, vertGap, slabGap);
 
                     // 3. 仅将“写入 Document”的动作封入事务并在主线程极速执行
                     ui.RunInMainThread(() =>
                     {
-                        using (new Transaction($"推演排布 {schemeCount} 种优选方案"))
+                        using (new Transaction($"构件拆分 - {transportLabel}"))
                         {
                             TransManager.TransClose = true;
                             if (result.ApplyModifications != null)
