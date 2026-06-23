@@ -42,10 +42,18 @@ namespace Axisnetextr
             public double length { get; set; }
             public double max_limit { get; set; }
             public List<double> global_seams { get; set; } = new List<double>();
+            public List<double> holes { get; set; } = new List<double>();
+            public List<double> nodes { get; set; } = new List<double>();
+            public List<int> bev_shape { get; set; } = new List<int>();
+            public List<int> bev_matrix { get; set; } = new List<int>();
             public string ToJsonString()
             {
                 string seamsStr = global_seams.Count > 0 ? string.Join(",", global_seams) : "";
-                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"global_seams\":[{seamsStr}]}}";
+                string holesStr = holes.Count > 0 ? string.Join(",", holes) : "";
+                string nodesStr = nodes.Count > 0 ? string.Join(",", nodes) : "";
+                string shapeStr = bev_shape.Count > 0 ? string.Join(",", bev_shape) : "";
+                string matrixStr = bev_matrix.Count > 0 ? string.Join(",", bev_matrix) : "";
+                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}]}}";
             }
         }
 
@@ -544,37 +552,34 @@ namespace Axisnetextr
                             }
 
                             double startAdjust = 0.0; double endAdjust = 0.0;
+                            Func<EbWallPanel, EbWallPanel, double, double> GetDynamicCornerAdjust = (thisW, compW, limit) => {
+                                if (compW == null) return -(thisW.Thickness + SlicingConfig.CornerGap);
+                                double thisLen = GMath.Distance2D(thisW.ConPts[0], thisW.ConPts[1]);
+                                double compLen = GMath.Distance2D(compW.ConPts[0], compW.ConPts[1]);
+                                if (limit >= 4000.0) {
+                                    if (thisLen + thisW.Thickness <= limit && compLen + compW.Thickness > limit) return 0.0;
+                                    if (compLen + compW.Thickness <= limit && thisLen + thisW.Thickness > limit) return -(thisW.Thickness + SlicingConfig.CornerGap);
+                                }
+                                if (thisLen <= compLen) return 0.0;
+                                return -(thisW.Thickness + SlicingConfig.CornerGap);
+                            };
                             if (startIsCorner || startHasCollinearDominant || startHasOuterPerp || startHasInnerPerp || startHasOuterColl || startHasInnerColl)
                             {
-                                bool effectiveDominant = isDominantAxis;
-                                if (thisIsOuter && !isDominantAxis) { if (!startHasOuterPerp && startHasInnerPerp) effectiveDominant = true; }
                                 if (!thisIsOuter && (startHasOuterPerp || startHasOuterColl)) { startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
                                 else
                                 {
-                                    if (effectiveDominant)
-                                    {
-                                        EbWallPanel competitor = null;
-                                        if (thisIsOuter && startHasOuterColl) competitor = startOuterCollWall; else if (!thisIsOuter && startHasCollinearDominant) competitor = startCollinear;
-                                        if (competitor != null) { DbPt cThis = new DbPt((wall.ConPts[0].X + wall.ConPts[1].X) / 2.0, (wall.ConPts[0].Y + wall.ConPts[1].Y) / 2.0, 0); DbPt cOther = new DbPt((competitor.ConPts[0].X + competitor.ConPts[1].X) / 2.0, (competitor.ConPts[0].Y + competitor.ConPts[1].Y) / 2.0, 0); if ((cThis.X + cThis.Y) > (cOther.X + cOther.Y)) startAdjust = 0.0; else startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); } else { startAdjust = 0.0; }
-                                    }
-                                    else { startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
+                                    EbWallPanel competitor = (thisIsOuter && startHasOuterColl) ? startOuterCollWall : (!thisIsOuter && startHasCollinearDominant) ? startCollinear : null;
+                                    startAdjust = GetDynamicCornerAdjust(wall, competitor, maxAllowWidth);
                                 }
                             }
 
                             if (endIsCorner || endHasCollinearDominant || endHasOuterPerp || endHasInnerPerp || endHasOuterColl || endHasInnerColl)
                             {
-                                bool effectiveDominant = isDominantAxis;
-                                if (thisIsOuter && !isDominantAxis) { if (!endHasOuterPerp && endHasInnerPerp) effectiveDominant = true; }
                                 if (!thisIsOuter && (endHasOuterPerp || endHasOuterColl)) { endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
                                 else
                                 {
-                                    if (effectiveDominant)
-                                    {
-                                        EbWallPanel competitor = null;
-                                        if (thisIsOuter && endHasOuterColl) competitor = endOuterCollWall; else if (!thisIsOuter && endHasCollinearDominant) competitor = endCollinear;
-                                        if (competitor != null) { DbPt cThis = new DbPt((wall.ConPts[0].X + wall.ConPts[1].X) / 2.0, (wall.ConPts[0].Y + wall.ConPts[1].Y) / 2.0, 0); DbPt cOther = new DbPt((competitor.ConPts[0].X + competitor.ConPts[1].X) / 2.0, (competitor.ConPts[0].Y + competitor.ConPts[1].Y) / 2.0, 0); if ((cThis.X + cThis.Y) > (cOther.X + cOther.Y)) endAdjust = 0.0; else endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); } else { endAdjust = 0.0; }
-                                    }
-                                    else { endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
+                                    EbWallPanel competitor = (thisIsOuter && endHasOuterColl) ? endOuterCollWall : (!thisIsOuter && endHasCollinearDominant) ? endCollinear : null;
+                                    endAdjust = GetDynamicCornerAdjust(wall, competitor, maxAllowWidth);
                                 }
                             }
 
@@ -703,13 +708,34 @@ namespace Axisnetextr
                                         softSeams.Add(Math.Round(local / 10.0) * 10.0);
                                 }
                             }
+                            foreach (var seamLine in allSlabSeamLines)
+                            {
+                                DbPt seamDir = GetDir(seamLine.Item1, seamLine.Item2);
+                                double dot = Math.Abs(pass1.WallDir.X * seamDir.X + pass1.WallDir.Y * seamDir.Y);
+                                if (dot < 0.2)
+                                {
+                                    DbPt inter = GetIntersection(pass1.PhysStart, pass1.PhysEnd, seamLine.Item1, seamLine.Item2);
+                                    if (inter != null)
+                                    {
+                                        double proj = ProjectLength(pass1.PhysStart, pass1.WallDir, inter);
+                                        if (proj > 10.0 && proj < pass1.PhysLen - 10.0)
+                                            softSeams.Add(Math.Round(proj / 10.0) * 10.0);
+                                    }
+                                }
+                            }
+                            softSeams = softSeams.Distinct().OrderBy(x => x).ToList();
                             mergedCuts = mergedCuts.Distinct().OrderBy(x => x).ToList();
 
                             // AI 混合决策引擎：刚性点 + 柔性对齐参考 → AI 多目标对缝寻优
+                            var intersectingHoles = floorHoles
+                                .Where(h => pass1.Wall.EleArea != null && h.EleArea != null && pass1.Wall.EleArea.IfCross(h.EleArea))
+                                .ToList();
+
                             List<double> compCuts = await ApplyModulusSplitsAsync(
                                 mergedCuts, pass1.ForbiddenZones,
                                 pass1.PhysLen, optimalModulus, maxAllowWidth,
-                                _algorithm, softSeams);
+                                _algorithm, softSeams,
+                                pass1.Wall, pass1.PhysStart, pass1.PhysEnd, intersectingHoles);
 
                             foreach (double cut in compCuts)
                             {
@@ -1297,8 +1323,38 @@ namespace Axisnetextr
             private async Task<List<double>> ApplyModulusSplitsAsync(
                 List<double> cleanRigidCuts, List<Tuple<double, double>> forbiddenZones,
                 double physLen, double modulus, double maxAllowWidth,
-                ISlicingAlgorithm algorithm, List<double> softSeams)
+                ISlicingAlgorithm algorithm, List<double> softSeams,
+                EbWallPanel wall, DbPt physStart, DbPt physEnd, List<EbWallHole> intersectingHoles)
             {
+                // ============================================================
+                // 0. 局部带状鸟瞰图 (Local Strip BEV) 生成 —— 每面墙一次
+                // ============================================================
+                List<int> bevShape = new List<int>();
+                List<int> bevMatrix = new List<int>();
+                try
+                {
+                    List<DbPt> jointNodes = cleanRigidCuts
+                        .Where(c => c > 10.0 && c < physLen - 10.0)
+                        .Select(c => new DbPt(physStart.X + (physEnd.X - physStart.X) / physLen * c,
+                                               physStart.Y + (physEnd.Y - physStart.Y) / physLen * c, 0))
+                        .ToList();
+
+                    BEVExtractor.GenerateLocalBEV(
+                        physStart, physEnd,
+                        new List<EbWallPanel> { wall },
+                        intersectingHoles ?? new List<EbWallHole>(),
+                        jointNodes,
+                        softSeams ?? new List<double>(),
+                        out bevShape,
+                        out bevMatrix);
+
+                    System.Diagnostics.Debug.WriteLine("[BEV Camera] 成功生成局部鸟瞰张量，形状: [" + string.Join(",", bevShape) + "]");
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine("[BEV Camera] 生成失败: " + ex.Message);
+                }
+
                 List<double> finalSafeCuts = new List<double> { cleanRigidCuts[0] };
                 for (int i = 0; i < cleanRigidCuts.Count - 1; i++)
                 {
@@ -1313,10 +1369,21 @@ namespace Axisnetextr
                             ? softSeams.Where(s => s > start + 10.0 && s < end - 10.0).Select(s => Math.Round(s - start, 1)).ToList()
                             : new List<double>();
 
+                        // 1b. 提取局部节点与洞口一维坐标
+                        List<double> localNodes = cleanRigidCuts.Where(c => c > 10.0 && c < physLen - 10.0).Select(c => Math.Round(c - start, 1)).ToList();
+                        List<double> localHoles = new List<double>();
+                        foreach(var h in intersectingHoles) {
+                            DbPt holeMid = new DbPt((h.ConPts[0].X + h.ConPts[1].X) / 2.0, (h.ConPts[0].Y + h.ConPts[1].Y) / 2.0, h.ConPts[0].Z);
+                            double hp = ProjectLength(physStart, GetDir(physStart, physEnd), holeMid);
+                            if (hp > start && hp < end) localHoles.Add(Math.Round(hp - start, 1));
+                        }
+
                         // 2. 呼叫 AI 进行多目标对缝寻优
                         var req = new SafeSegmentData {
                             segment_id = Guid.NewGuid().ToString().Substring(0,8),
-                            length = Math.Round(span, 1), max_limit = maxAllowWidth, global_seams = localSeams
+                            length = Math.Round(span, 1), max_limit = maxAllowWidth, global_seams = localSeams,
+                            holes = localHoles, nodes = localNodes,
+                            bev_shape = bevShape, bev_matrix = bevMatrix
                         };
                         List<double> aiCuts = await algorithm.CalculateSegmentAsync(req);
 
