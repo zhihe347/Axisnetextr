@@ -146,10 +146,10 @@ namespace Axisnetextr
                         if (Math.Abs(localX - seam) < SEAM_TOLERANCE) { ch3 = 1; break; }
                     }
 
-                    flatMatrix.Add(ch0);
-                    flatMatrix.Add(ch1);
-                    flatMatrix.Add(ch2);
-                    flatMatrix.Add(ch3);
+                    flatMatrix.Add(ch0 * 255);
+                    flatMatrix.Add(ch1 * 255);
+                    flatMatrix.Add(ch2 * 255);
+                    flatMatrix.Add(ch3 * 255);
                 }
             }
         }
