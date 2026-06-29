@@ -357,6 +357,50 @@ namespace Axisnetextr
         public override void EleTips(out string str1, out string str2) { str1 = "直钢板螺栓连接件"; str2 = $"宽:{Math.Round(PlateWidth)} 孔距:{Math.Round(BoltSpacing)} 孔径:{BoltDiameter}"; }
         public override void EleMove_s(double X, double Y) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y); Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y, Z); Activate(); }
+
+        public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
+        {
+            if (ConPts == null || ConPts.Count < 2) return;
+            Document doc = this.GetDocument();
+            if (doc == null) return;
+            View useView = view ?? this._view;
+            if (useView == null) return;
+            try
+            {
+                var allEles = new List<DbElement>(doc.GetElements(useView));
+                foreach (DbElement ele in allEles)
+                {
+                    if (ele is EbWallPanel wall)
+                    {
+                        bool nowCross = this.EleArea != null && this.EleArea.IfCross(wall.EleArea);
+                        bool oldCross = oldArea != null && oldArea.IfCross(wall.EleArea);
+                        if ((nowCross || oldCross) && !cutReleEles.Contains(ele))
+                            cutReleEles.Add(ele);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public override void EleBeDel()
+        {
+            Document doc = this.GetDocument();
+            if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
+            try
+            {
+                var affected = new List<DbElement>();
+                var allEles = new List<DbElement>(doc.GetElements(this._view, DimensionFilter.Only3D));
+                foreach (DbElement ele in allEles)
+                {
+                    if (ele is EbWallPanel && this.EleArea.IfCross(ele.EleArea))
+                        affected.Add(ele);
+                }
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Loaded,
+                    new Action(() => { foreach (var e in affected) { try { if (e is EbWallPanel w) { w.EleCut(); w.CalSolid(); } } catch { } } }));
+            }
+            catch { }
+        }
         #endregion
     }
 }

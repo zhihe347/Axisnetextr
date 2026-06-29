@@ -232,9 +232,35 @@ namespace Axisnetextr
             EleArea = new DbEleArea(this);
         }
 
+        private bool _holeIsRefreshingWalls = false;
+
         public override void CalSolid()
         {
             _solid = null;
+
+            // 洞口被删除时，EasyBIM 会调用 CalSolid() 做清理
+            // 此时需要刷新相交墙板，让墙板 EleCut/CalSolid 重新扫描文档
+            // 发现洞口已不在文档中 → 自动恢复为连续墙板
+            if (_holeIsRefreshingWalls) return;
+            Document doc = this.GetDocument();
+            if (doc != null && this._view != null && ConPts != null && ConPts.Count >= 2 && EleArea != null)
+            {
+                _holeIsRefreshingWalls = true;
+                try
+                {
+                    var allEles = new List<DbElement>(doc.GetElements(this._view, DimensionFilter.Only3D));
+                    foreach (DbElement ele in allEles)
+                    {
+                        if (ele is EbWallPanel wall && this.EleArea.IfCross(wall.EleArea))
+                        {
+                            wall.EleCut();
+                            wall.CalSolid();
+                        }
+                    }
+                }
+                catch { }
+                _holeIsRefreshingWalls = false;
+            }
         }
 
         #region 基本交互功能全展开
@@ -372,6 +398,35 @@ namespace Axisnetextr
                 ConPts[2].Z = (ConPts[0].Z + ConPts[1].Z) / 2;
             }
             Activate();
+        }
+
+        /// <summary>
+        /// EasyBIM 删除洞口时回调：将相交墙板加入刷新列表，框架自动重切墙板恢复连续
+        /// </summary>
+        public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
+        {
+            if (ConPts == null || ConPts.Count < 2) return;
+            Document doc = this.GetDocument();
+            if (doc == null) return;
+            View useView = view ?? this._view;
+            if (useView == null) return;
+
+            try
+            {
+                // 先拷贝再枚举，防止框架并发修改内部集合
+                var allEles = new List<DbElement>(doc.GetElements(useView));
+                foreach (DbElement ele in allEles)
+                {
+                    if (ele is EbWallPanel wall)
+                    {
+                        bool nowCross = this.EleArea != null && this.EleArea.IfCross(wall.EleArea);
+                        bool oldCross = oldArea != null && oldArea.IfCross(wall.EleArea);
+                        if ((nowCross || oldCross) && !cutReleEles.Contains(ele))
+                            cutReleEles.Add(ele);
+                    }
+                }
+            }
+            catch { }
         }
         #endregion
     }

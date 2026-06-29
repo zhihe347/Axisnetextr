@@ -137,31 +137,19 @@ namespace Axisnetextr
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
 
-            ui.RunInChildThread((obj) =>
+            // 直接在主线程执行，避免 RunInChildThread→RunInMainThread 的跨线程 COM 编组死锁
+            string res = "";
+            using (new Transaction("自动排布"))
             {
-                string res = "";
-                ui.RunInMainThread(() =>
-                {
-                    using (new Transaction("自动排布"))
-                    {
-                        TransManager.TransClose = true;
-                        Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui);
-
-                        // 将 bNum 传递给引擎方法执行布局
-                        // 注意：此处参数列表需与 I-SlabBoltLayout.cs 中的方法签名保持一致
-                        res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, 20.0,20.0, 20.0);
-
-                        TransManager.TransClose = false;
-                        ui.RedrawAllViews();
-                    }
-                });
-                this.Dispatcher.Invoke(() =>
-                {
-                    txtDetails.Text += "\n\n" + res;
-                    LoadingOverlay.Visibility = Visibility.Collapsed;
-                    btnGenerate.IsEnabled = true;
-                });
-            }, null, false);
+                TransManager.TransClose = true;
+                Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui);
+                res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, 20.0, 20.0, 20.0);
+                TransManager.TransClose = false;
+                ui.RedrawAllViews();
+            }
+            txtDetails.Text += "\n\n" + res;
+            LoadingOverlay.Visibility = Visibility.Collapsed;
+            btnGenerate.IsEnabled = true;
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)

@@ -128,33 +128,18 @@ namespace Axisnetextr
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
 
-            ui.RunInChildThread((obj) =>
+            string res = "";
+            using (new Transaction("三维墙板协同连接自动排布"))
             {
-                string res = "";
-                ui.RunInMainThread(() =>
-                {
-                    using (new Transaction("三维墙板协同连接自动排布"))
-                    {
-                        TransManager.TransClose = true;
-                        Cmd_10_WallSlabJoint.WallSlabEngine engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui);
-
-                        // 将面板读取的参数传递给算法引擎
-                        // 注意后方两个 20.0 是 GrooveExt 和 GrooveDepth，可以直接定死或后续添加到面板中
-                        res = engine.ExecuteLayout(strW, strH, lw, leg, thick, dia, edge, 20.0, 20.0, hDepth);
-
-                        TransManager.TransClose = false;
-                        ui.RedrawAllViews();
-                    }
-                });
-
-                // 将运行结果返回前台显示
-                this.Dispatcher.Invoke(() =>
-                {
-                    txtDetails.Text += "\n\n" + res;
-                    LoadingOverlay.Visibility = Visibility.Collapsed;
-                    btnGenerate.IsEnabled = true;
-                });
-            }, null, false);
+                TransManager.TransClose = true;
+                Cmd_10_WallSlabJoint.WallSlabEngine engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui);
+                res = engine.ExecuteLayout(strW, strH, lw, leg, thick, dia, edge, 20.0, 20.0, hDepth);
+                TransManager.TransClose = false;
+                ui.RedrawAllViews();
+            }
+            txtDetails.Text += "\n\n" + res;
+            LoadingOverlay.Visibility = Visibility.Collapsed;
+            btnGenerate.IsEnabled = true;
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)

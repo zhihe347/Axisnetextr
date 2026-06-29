@@ -309,8 +309,8 @@ namespace Axisnetextr
 
             public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(bool isSpecialTransport, double totalVertGap, double totalSlabGap)
             {
-                View activeView = doc.ActiveView2D;
-                if (activeView == null) return ("当前没有激活的平面视图。", null);
+                View activeView = doc.ActiveView2D ?? doc.ActiveView3D;
+                if (activeView == null) return ("请打开一个楼层平面或三维视图。", null);
 
                 double halfVertGap = totalVertGap / 2.0;
                 double halfSlabGap = totalSlabGap / 2.0;
@@ -413,45 +413,20 @@ namespace Axisnetextr
                         if (d01 > d12) { st1 = p0; ed1 = p1; st2 = p3; ed2 = p2; layLen = d01; spanLen = d12; }
                         else { st1 = p1; ed1 = p2; st2 = p0; ed2 = p3; layLen = d12; spanLen = d01; }
 
+                        // 均匀拆分：ceil(layLen/maxSlabWidth) 块等宽楼板
                         List<double> cutD = new List<double> { 0.0 };
-                        double curD = 0.0;
-                        double offset = sData.SlabOffset;
-
-                        if (offset > 0 && offset < SlicingConfig.MinSlabWidth) offset = SlicingConfig.MinSlabWidth;
-                        if (layLen - offset < SlicingConfig.MinSlabWidth && offset > 0)
+                        if (layLen > maxSlabWidth)
                         {
-                            offset = Math.Round((layLen / 2.0) / 300.0) * 300.0;
-                            if (offset == 0) offset = layLen;
-                        }
-
-                        if (offset > 0 && offset < layLen)
-                        {
-                            curD = offset;
-                            cutD.Add(curD);
-                        }
-
-                        double slabModulus = Math.Min(sData.Modulus, maxSlabWidth);
-
-                        while (layLen - curD > maxSlabWidth)
-                        {
-                            double nextD = curD + slabModulus;
-                            double tail = layLen - nextD;
-
-                            if (tail > 0 && tail < SlicingConfig.MinSlabWidth)
+                            int nPieces = (int)Math.Ceiling(layLen / maxSlabWidth);
+                            double evenWidth = layLen / nPieces;
+                            if (evenWidth >= SlicingConfig.MinSlabWidth)
                             {
-                                double combined = slabModulus + tail;
-                                double half = Math.Round((combined / 2.0) / 10.0) * 10.0;
-                                nextD = curD + half;
+                                for (int j = 1; j < nPieces; j++)
+                                    cutD.Add(Math.Round(j * evenWidth / 10.0) * 10.0);
                             }
-
-                            curD = nextD;
-                            cutD.Add(curD);
                         }
-
                         if (layLen - cutD.Last() > 10.0)
-                        {
                             cutD.Add(layLen);
-                        }
 
                         for (int i = 1; i < cutD.Count - 1; i++)
                         {
@@ -1429,6 +1404,7 @@ namespace Axisnetextr
                         }
 
                         // 4. C# 纯规则兜底：如果 AI 罢工或遗漏导致超宽，强行等距均分填补
+                        //    🔥 必须做禁切区安检，防止等距切点劈开 <1900mm 的小门洞
                         double lastGap = end - finalSafeCuts.Last();
                         if (lastGap > maxAllowWidth)
                         {
@@ -1437,12 +1413,27 @@ namespace Axisnetextr
                             for (int j = 1; j < forcePieces; j++)
                             {
                                 double cut = finalSafeCuts.Last() + j * forceStep;
+                                foreach (var fz in forbiddenZones)
+                                {
+                                    if (cut > fz.Item1 && cut < fz.Item2)
+                                        cut = (cut - fz.Item1 < fz.Item2 - cut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
+                                }
                                 if (cut - finalSafeCuts.Last() >= SlicingConfig.MinWallWidth && end - cut >= SlicingConfig.MinWallWidth)
                                     finalSafeCuts.Add(Math.Round(cut / 10.0) * 10.0);
                             }
                         }
                     }
                     finalSafeCuts.Add(end);
+                }
+
+                // 特种超宽运输：能不拆分就不拆分 → 合并相邻段，只要合起来不超限宽
+                if (maxAllowWidth >= 4000.0 && finalSafeCuts.Count > 2)
+                {
+                    for (int i = finalSafeCuts.Count - 2; i >= 1; i--)
+                    {
+                        if (finalSafeCuts[i + 1] - finalSafeCuts[i - 1] <= maxAllowWidth)
+                            finalSafeCuts.RemoveAt(i);
+                    }
                 }
 
                 // 防碎尾与去重

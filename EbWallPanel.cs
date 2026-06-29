@@ -257,6 +257,9 @@ namespace Axisnetextr
             Lines.Add(new DbLine(new DbPt(lineL.PtSt.X, lineL.PtSt.Y, z), new DbPt(lineR.PtSt.X, lineR.PtSt.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
             Lines.Add(new DbLine(new DbPt(lineL.PtEnd.X, lineL.PtEnd.Y, z), new DbPt(lineR.PtEnd.X, lineR.PtEnd.Y, z)) { ColorIndex = col, StyleIndex = styleIdx });
             EleArea = new DbEleArea(this);
+
+            // Activate 被 EasyBIM 在每次重绘时调用 → 趁机重切，自动感知洞口增删
+            try { EleCut(); } catch { }
         }
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)

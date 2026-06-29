@@ -118,28 +118,18 @@ namespace Axisnetextr
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
 
-            ui.RunInChildThread((obj) =>
+            string report = "";
+            using (new Transaction("自动直钢板螺栓排布"))
             {
-                string report = "";
-                ui.RunInMainThread(() =>
-                {
-                    using (new Transaction("自动直钢板螺栓排布"))
-                    {
-                        TransManager.TransClose = true;
-                        Cmd_07_BoltLayout.BoltEngine engine = new Cmd_07_BoltLayout.BoltEngine(doc, ui);
-                        report = engine.ExecuteLayout(pWidth, pHeight, pThick, gExt, gDepth, bDia);
-                        TransManager.TransClose = false;
-                        ui.RedrawAllViews();
-                    }
-                });
-
-                this.Dispatcher.Invoke(() =>
-                {
-                    txtDetails.Text += "\n\n" + report;
-                    LoadingOverlay.Visibility = Visibility.Collapsed;
-                    btnGenerate.IsEnabled = true;
-                });
-            }, null, false);
+                TransManager.TransClose = true;
+                Cmd_07_BoltLayout.BoltEngine engine = new Cmd_07_BoltLayout.BoltEngine(doc, ui);
+                report = engine.ExecuteLayout(pWidth, pHeight, pThick, gExt, gDepth, bDia);
+                TransManager.TransClose = false;
+                ui.RedrawAllViews();
+            }
+            txtDetails.Text += "\n\n" + report;
+            LoadingOverlay.Visibility = Visibility.Collapsed;
+            btnGenerate.IsEnabled = true;
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)

@@ -122,28 +122,18 @@ namespace Axisnetextr
             LoadingOverlay.Visibility = Visibility.Visible;
             btnRun.IsEnabled = false;
 
-            ui.RunInChildThread((obj) =>
+            string result = "";
+            using (new Transaction("L型钢板自动布置"))
             {
-                string result = "";
-                ui.RunInMainThread(() =>
-                {
-                    using (new Transaction("L型钢板自动布置"))
-                    {
-                        TransManager.TransClose = true;
-                        var engine = new Cmd_08_LBoltLayout.LBoltEngine(doc);
-                        result = engine.ExecuteLayout(baseLeg, pHeight, pThick, bDia, gExt, gDepth);
-                        TransManager.TransClose = false;
-                        ui.RedrawAllViews();
-                    }
-                });
-
-                this.Dispatcher.Invoke(() =>
-                {
-                    txtLog.Text += "\n\n" + result;
-                    LoadingOverlay.Visibility = Visibility.Collapsed;
-                    btnRun.IsEnabled = true;
-                });
-            }, null, false);
+                TransManager.TransClose = true;
+                var engine = new Cmd_08_LBoltLayout.LBoltEngine(doc);
+                result = engine.ExecuteLayout(baseLeg, pHeight, pThick, bDia, gExt, gDepth);
+                TransManager.TransClose = false;
+                ui.RedrawAllViews();
+            }
+            txtLog.Text += "\n\n" + result;
+            LoadingOverlay.Visibility = Visibility.Collapsed;
+            btnRun.IsEnabled = true;
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)

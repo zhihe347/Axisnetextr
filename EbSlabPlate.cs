@@ -372,6 +372,50 @@ namespace Axisnetextr
         public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; ele.BoltNumPerSide = BoltNumPerSide; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleMove_s(double X, double Y) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y); Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y, Z); Activate(); }
+
+        public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
+        {
+            if (ConPts == null || ConPts.Count < 2) return;
+            Document doc = this.GetDocument();
+            if (doc == null) return;
+            View useView = view ?? this._view;
+            if (useView == null) return;
+            try
+            {
+                var allEles = new List<DbElement>(doc.GetElements(useView));
+                foreach (DbElement ele in allEles)
+                {
+                    if (ele is EbSlab slab)
+                    {
+                        bool nowCross = this.EleArea != null && this.EleArea.IfCross(slab.EleArea);
+                        bool oldCross = oldArea != null && oldArea.IfCross(slab.EleArea);
+                        if ((nowCross || oldCross) && !cutReleEles.Contains(ele))
+                            cutReleEles.Add(ele);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public override void EleBeDel()
+        {
+            Document doc = this.GetDocument();
+            if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
+            try
+            {
+                var affected = new List<DbElement>();
+                var allEles = new List<DbElement>(doc.GetElements(this._view, DimensionFilter.Only3D));
+                foreach (DbElement ele in allEles)
+                {
+                    if (ele is EbSlab && this.EleArea.IfCross(ele.EleArea))
+                        affected.Add(ele);
+                }
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Loaded,
+                    new Action(() => { foreach (var e in affected) { try { if (e is EbSlab s) { s.Activate(); s.CalSolid(); } } catch { } } }));
+            }
+            catch { }
+        }
         #endregion
     }
 }
