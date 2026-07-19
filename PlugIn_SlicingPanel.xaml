@@ -49,6 +49,27 @@
                         <TextBlock Text="楼板间偏移(mm)：" VerticalAlignment="Center" Width="105"/>
                         <TextBox x:Name="txtSlabGap" Grid.Column="1" Text="10" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="钢板钢号：" VerticalAlignment="Center" Width="105"/>
+                        <ComboBox x:Name="cmbSteelGrade" Grid.Column="1" Height="24">
+                            <ComboBoxItem Content="Q235B (3.5元/kg)" IsSelected="True"/>
+                            <ComboBoxItem Content="Q355B (3.7元/kg)"/>
+                            <ComboBoxItem Content="Q390 (3.9元/kg)"/>
+                            <ComboBoxItem Content="Q420 (4.1元/kg)"/>
+                        </ComboBox>
+                    </Grid>
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="运输距离(km)：" VerticalAlignment="Center" Width="105"/>
+                        <TextBox x:Name="txtDistance" Grid.Column="1" Text="100" Height="24" VerticalContentAlignment="Center"/>
+                    </Grid>
                 </StackPanel>
             </Border>
 

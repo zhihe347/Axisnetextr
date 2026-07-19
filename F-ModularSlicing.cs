@@ -28,7 +28,7 @@ namespace Axisnetextr
         public static class SlicingConfig
         {
             public const double MinWallWidth = 900.0;
-            public const double MinSlabWidth = 900.0;
+            public const double MinSlabWidth = 1200.0;
             public const double AbsoluteMaxSlabWidth = 4200.0;
             public const double CornerGap = 10.0;
             public const int HttpTimeoutSeconds = 15;
@@ -48,6 +48,10 @@ namespace Axisnetextr
             public List<double> nodes { get; set; } = new List<double>();
             public List<int> bev_shape { get; set; } = new List<int>();
             public List<int> bev_matrix { get; set; } = new List<int>();
+            // 成本参数
+            public double steel_price_per_kg { get; set; }
+            public double distance_km { get; set; }
+            public double wall_height { get; set; }
             public string ToJsonString()
             {
                 string seamsStr = global_seams.Count > 0 ? string.Join(",", global_seams) : "";
@@ -56,7 +60,7 @@ namespace Axisnetextr
                 string nodesStr = nodes.Count > 0 ? string.Join(",", nodes) : "";
                 string shapeStr = bev_shape.Count > 0 ? string.Join(",", bev_shape) : "";
                 string matrixStr = bev_matrix.Count > 0 ? string.Join(",", bev_matrix) : "";
-                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}]}}";
+                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}], \"steel_price_per_kg\":{steel_price_per_kg}, \"distance_km\":{distance_km}, \"wall_height\":{wall_height}}}";
             }
         }
 
@@ -307,7 +311,9 @@ namespace Axisnetextr
                 _scoringStrategy = scoringStrategy;
             }
 
-            public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(bool isSpecialTransport, double totalVertGap, double totalSlabGap)
+            public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(
+                bool isSpecialTransport, double totalVertGap, double totalSlabGap,
+                string steelGrade, double steelPricePerKg, double distanceKm)
             {
                 View activeView = doc.ActiveView2D ?? doc.ActiveView3D;
                 if (activeView == null) return ("请打开一个楼层平面或三维视图。", null);
@@ -364,22 +370,6 @@ namespace Axisnetextr
                     foreach (var pw in ws.PhysicalWalls)
                         wallCutLookup[pw.UniqueId] = cutPositions;
                 }
-                // 派生楼板缝线（WallStack 切点投影到楼板铺设方向）
-                var allStackSeamLines = new List<Tuple<DbPt, DbPt>>();
-                foreach (var ws in wallStacks)
-                {
-                    foreach (var pos in ws.CandidateCuts.Select(c => c.Position).Distinct())
-                    {
-                        if (pos > 10.0 && pos < ws.Length - 10.0)
-                        {
-                            DbPt ptA = new DbPt(ws.AxisStart.X + ws.Direction.X * pos,
-                                                 ws.AxisStart.Y + ws.Direction.Y * pos, 0);
-                            DbPt ptB = new DbPt(ptA.X - ws.Direction.Y * 5000,
-                                                 ptA.Y + ws.Direction.X * 5000, 0);
-                            allStackSeamLines.Add(new Tuple<DbPt, DbPt>(ptA, ptB));
-                        }
-                    }
-                }
 
                 // 单方案模式：运输方式由用户选择，其余参数固定
                 double maxAllowableWidth = isSpecialTransport ? 4200.0 : 2700.0;
@@ -397,70 +387,6 @@ namespace Axisnetextr
                     OuterWallSeamCount = 0
                 };
                 foreach (var axis in originalAxes) { sData.ElementsWithView.Add(new Tuple<DbElement, string>(axis.EleCopy(true), originalToViewId[axis])); }
-
-                    int alignedSeamsCount = 0; int totalSeamsCount = 0;
-                    List<Tuple<DbPt, DbPt>> allSlabSeamLines = new List<Tuple<DbPt, DbPt>>();
-
-                    double maxSlabWidth = isSpecialTransport ? 3000.0 : 2700.0; // 楼板独立限宽，防挠度超标
-
-                    foreach (EbSlab slab in originalSlabs)
-                    {
-                        if (slab.ConPts.Count < 4) continue;
-                        DbPt p0 = slab.ConPts[0]; DbPt p1 = slab.ConPts[1]; DbPt p2 = slab.ConPts[2]; DbPt p3 = slab.ConPts[3];
-                        double d01 = GMath.Distance2D(p0, p1); double d12 = GMath.Distance2D(p1, p2);
-                        DbPt st1, ed1, st2, ed2; double layLen, spanLen;
-
-                        if (d01 > d12) { st1 = p0; ed1 = p1; st2 = p3; ed2 = p2; layLen = d01; spanLen = d12; }
-                        else { st1 = p1; ed1 = p2; st2 = p0; ed2 = p3; layLen = d12; spanLen = d01; }
-
-                        // 均匀拆分：ceil(layLen/maxSlabWidth) 块等宽楼板
-                        List<double> cutD = new List<double> { 0.0 };
-                        if (layLen > maxSlabWidth)
-                        {
-                            int nPieces = (int)Math.Ceiling(layLen / maxSlabWidth);
-                            double evenWidth = layLen / nPieces;
-                            if (evenWidth >= SlicingConfig.MinSlabWidth)
-                            {
-                                for (int j = 1; j < nPieces; j++)
-                                    cutD.Add(Math.Round(j * evenWidth / 10.0) * 10.0);
-                            }
-                        }
-                        if (layLen - cutD.Last() > 10.0)
-                            cutD.Add(layLen);
-
-                        for (int i = 1; i < cutD.Count - 1; i++)
-                        {
-                            DbPt pA = InterpolatePt(st1, ed1, cutD[i] / layLen);
-                            DbPt pB = InterpolatePt(st2, ed2, cutD[i] / layLen);
-                            allSlabSeamLines.Add(new Tuple<DbPt, DbPt>(pA, pB));
-                        }
-
-                        for (int i = 0; i < cutD.Count - 1; i++)
-                        {
-                            double offsetStart = (i == 0) ? 0 : halfSlabGap;
-                            double offsetEnd = (i == cutD.Count - 2) ? 0 : halfSlabGap;
-
-                            double pieceLen = cutD[i + 1] - cutD[i];
-                            double wStr = Math.Round(pieceLen, 0);
-                            double lStr = Math.Round(spanLen, 0);
-                            double tStr = Math.Round(slab.Thickness, 0);
-                            string sizeKey = $"{wStr} × {lStr} × {tStr} mm";
-                            if (sData.SlabStats.ContainsKey(sizeKey)) sData.SlabStats[sizeKey]++; else sData.SlabStats[sizeKey] = 1;
-
-                            double tStart = (cutD[i] + offsetStart) / layLen;
-                            double tEnd = (cutD[i + 1] - offsetEnd) / layLen;
-
-                            DbPt corner0 = InterpolatePt(st1, ed1, tStart);
-                            DbPt corner1 = InterpolatePt(st1, ed1, tEnd);
-                            DbPt corner2 = InterpolatePt(st2, ed2, tEnd);
-                            DbPt corner3 = InterpolatePt(st2, ed2, tStart);
-
-                            EbSlab smallSlab = new EbSlab(new List<DbPt> { corner0, corner1, corner2, corner3 }, slab.Elevation, slab.Thickness)
-                            { MaterialStrength = slab.MaterialStrength, IsPrefab = slab.IsPrefab };
-                            sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallSlab, originalToViewId[slab]));
-                            sData.SlabCount++;
-                        }
-                    }
 
                     // ============================================================
                     // Block A: Pass 1 — 收集所有墙面的刚性切点 + 禁切区
@@ -664,6 +590,7 @@ namespace Axisnetextr
                     // ============================================================
                     // Block C: Pass 2 —— 用 WallStack 对齐切点拆分所有墙段
                     // ============================================================
+                    int alignedSeamsCount = 0; int totalSeamsCount = 0;
                     List<DbPt> allFloorSeams = new List<DbPt>();
                     var elevGroups = allPass1Results.GroupBy(r => Math.Round(r.CurrentElev / 500.0) * 500.0);
 
@@ -713,7 +640,8 @@ namespace Axisnetextr
                                     mergedCuts, pass1.ForbiddenZones,
                                     pass1.PhysLen, optimalModulus, maxAllowWidth,
                                     _algorithm, softSeams,
-                                    pass1.Wall, pass1.PhysStart, pass1.PhysEnd, intersectingHoles, allSlabSeamLines, floorWalls);
+                                    pass1.Wall, pass1.PhysStart, pass1.PhysEnd, intersectingHoles, floorWalls,
+                                    steelPricePerKg, distanceKm);
                             }
 
                             foreach (double cut in compCuts)
@@ -791,6 +719,96 @@ namespace Axisnetextr
                         allFloorSeams.AddRange(currentFloorSeams);
                     }
 
+                    // ============================================================
+                    // Block D: 楼板跟随 — 墙板切点投影到楼板边界，强制对齐切分
+                    // ============================================================
+                    double slabTransportLimit = 2500.0;
+                    foreach (EbSlab slab in originalSlabs)
+                    {
+                        if (slab.ConPts.Count < 4) continue;
+                        DbPt s0 = slab.ConPts[0]; DbPt s1 = slab.ConPts[1];
+                        DbPt s2 = slab.ConPts[2]; DbPt s3 = slab.ConPts[3];
+                        double d01 = GMath.Distance2D(s0, s1);
+                        double d12 = GMath.Distance2D(s1, s2);
+
+                        DbPt longSt, longEd, shortSt, shortEd;
+                        double layLen, spanLen;
+                        if (d01 > d12) { longSt = s0; longEd = s1; shortSt = s3; shortEd = s2; layLen = d01; spanLen = d12; }
+                        else           { longSt = s1; longEd = s2; shortSt = s0; shortEd = s3; layLen = d12; spanLen = d01; }
+
+                        DbPt longDir = GetDir(longSt, longEd);
+
+                        // 收集墙板切点投影到楼板长边轴线 → 强制切点
+                        List<double> mandatoryCuts = new List<double>();
+                        foreach (DbPt seam in allFloorSeams)
+                        {
+                            double proj = ProjectLength(longSt, longDir, seam);
+                            if (proj > 10.0 && proj < layLen - 10.0)
+                                mandatoryCuts.Add(Math.Round(proj / 10.0) * 10.0);
+                        }
+                        mandatoryCuts = mandatoryCuts.Distinct().OrderBy(x => x).ToList();
+
+                        // 沿长边方向构建最终切点
+                        List<double> slabCuts = new List<double> { 0.0 };
+                        foreach (double cut in mandatoryCuts)
+                        {
+                            double segLen = cut - slabCuts.Last();
+                            if (segLen < SlicingConfig.MinSlabWidth) continue;
+                            while (segLen > slabTransportLimit + 10.0)
+                            {
+                                int nExtra = (int)Math.Ceiling(segLen / slabTransportLimit);
+                                double evenW = segLen / nExtra;
+                                double newCut = Math.Round((slabCuts.Last() + evenW) / 10.0) * 10.0;
+                                if (newCut - slabCuts.Last() < SlicingConfig.MinSlabWidth) break;
+                                slabCuts.Add(newCut);
+                                segLen = cut - slabCuts.Last();
+                            }
+                            slabCuts.Add(cut);
+                        }
+                        double lastSeg = layLen - slabCuts.Last();
+                        if (lastSeg < SlicingConfig.MinSlabWidth && slabCuts.Count > 1)
+                            slabCuts[slabCuts.Count - 1] = layLen;
+                        else if (lastSeg > slabTransportLimit + 10.0)
+                        {
+                            while (lastSeg > slabTransportLimit + 10.0)
+                            {
+                                int nExtra = (int)Math.Ceiling(lastSeg / slabTransportLimit);
+                                double evenW = lastSeg / nExtra;
+                                double newCut = Math.Round((slabCuts.Last() + evenW) / 10.0) * 10.0;
+                                if (newCut - slabCuts.Last() < SlicingConfig.MinSlabWidth) break;
+                                slabCuts.Add(newCut);
+                                lastSeg = layLen - slabCuts.Last();
+                            }
+                        }
+                        if (layLen - slabCuts.Last() > 10.0)
+                            slabCuts.Add(layLen);
+
+                        // 创建拆分后的楼板
+                        for (int i = 0; i < slabCuts.Count - 1; i++)
+                        {
+                            double offsetStart = (i == 0) ? 0 : halfSlabGap;
+                            double offsetEnd = (i == slabCuts.Count - 2) ? 0 : halfSlabGap;
+
+                            double pieceLen = slabCuts[i + 1] - slabCuts[i];
+                            string sizeKey = $"{Math.Round(pieceLen, 0)} × {Math.Round(spanLen, 0)} × {Math.Round(slab.Thickness, 0)} mm";
+                            if (sData.SlabStats.ContainsKey(sizeKey)) sData.SlabStats[sizeKey]++;
+                            else sData.SlabStats[sizeKey] = 1;
+
+                            double tStart = (slabCuts[i] + offsetStart) / layLen;
+                            double tEnd = (slabCuts[i + 1] - offsetEnd) / layLen;
+
+                            DbPt corner0 = InterpolatePt(longSt, longEd, tStart);
+                            DbPt corner1 = InterpolatePt(longSt, longEd, tEnd);
+                            DbPt corner2 = InterpolatePt(shortSt, shortEd, tEnd);
+                            DbPt corner3 = InterpolatePt(shortSt, shortEd, tStart);
+
+                            EbSlab smallSlab = new EbSlab(new List<DbPt> { corner0, corner1, corner2, corner3 }, slab.Elevation, slab.Thickness)
+                            { MaterialStrength = slab.MaterialStrength, IsPrefab = slab.IsPrefab };
+                            sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallSlab, originalToViewId[slab]));
+                            sData.SlabCount++;
+                        }
+                    }
+
                     int wallBolts = sData.WallCount * 4;
                     int slabBolts = (sData.SlabCount * 3 + 1) * 2;
                     sData.BoltCount = wallBolts + slabBolts;
@@ -810,6 +828,8 @@ namespace Axisnetextr
 
                 string transType = sData.IsSpecialTransport ? "特种超宽运输 (限宽4.2m)" : "常规标准运输 (限宽2.7m)";
                 finalReport.AppendLine($"══════ 构件拆分方案 ══════");
+                finalReport.AppendLine($"钢板钢号：{steelGrade}（{steelPricePerKg:F1}元/kg）");
+                finalReport.AppendLine($"运输距离：{distanceKm:F0} km");
                 finalReport.AppendLine($"运输方式：{transType}");
                 finalReport.AppendLine($"模数基准：{sData.Modulus} mm");
                 finalReport.AppendLine($"物理约束：墙肢≥400mm，墙板≥{SlicingConfig.MinWallWidth}mm，楼板≥{SlicingConfig.MinSlabWidth}mm");
@@ -1303,7 +1323,8 @@ namespace Axisnetextr
                 List<double> cleanRigidCuts, List<Tuple<double, double>> forbiddenZones,
                 double physLen, double modulus, double maxAllowWidth,
                 ISlicingAlgorithm algorithm, List<double> softSeams,
-                EbWallPanel wall, DbPt physStart, DbPt physEnd, List<EbWallHole> intersectingHoles, List<Tuple<DbPt, DbPt>> allSlabSeamLines, List<EbWallPanel> floorWalls)
+                EbWallPanel wall, DbPt physStart, DbPt physEnd, List<EbWallHole> intersectingHoles, List<EbWallPanel> floorWalls,
+                double steelPricePerKg, double distanceKm)
             {
                 // ============================================================
                 // 0. 局部带状鸟瞰图 (Local Strip BEV) 生成 —— 每面墙一次
@@ -1347,19 +1368,6 @@ namespace Axisnetextr
 
                     if (span > maxAllowWidth)
                     {
-                        if (allSlabSeamLines != null && softSeams != null) {
-                            foreach (var seamLine in allSlabSeamLines) {
-                                DbPt seamDir = GetDir(seamLine.Item1, seamLine.Item2);
-                                if (Math.Abs(GetDir(physStart, physEnd).X * seamDir.X + GetDir(physStart, physEnd).Y * seamDir.Y) < 0.2) {
-                                    DbPt inter = GetIntersection(physStart, physEnd, seamLine.Item1, seamLine.Item2);
-                                    if (inter != null) {
-                                        double proj = ProjectLength(physStart, GetDir(physStart, physEnd), inter);
-                                        if (proj > 10.0 && proj < physLen - 10.0) softSeams.Add(Math.Round(proj / 10.0) * 10.0);
-                                    }
-                                }
-                            }
-                            softSeams = softSeams.Distinct().OrderBy(x => x).ToList();
-                        }
                         // 1. 提取当前白板段内部的期待对缝点 (转为局部坐标)
                         List<double> localSeams = softSeams != null
                             ? softSeams.Where(s => s > start + 10.0 && s < end - 10.0).Select(s => Math.Round(s - start, 1)).ToList()
@@ -1384,7 +1392,10 @@ namespace Axisnetextr
                             length = Math.Round(span, 1), max_limit = maxAllowWidth, optimal_modulus = modulus,
                             global_seams = localSeams,
                             holes = localHoles, hole_widths = localHoleWidths, nodes = localNodes,
-                            bev_shape = bevShape, bev_matrix = bevMatrix
+                            bev_shape = bevShape, bev_matrix = bevMatrix,
+                            steel_price_per_kg = steelPricePerKg,
+                            distance_km = distanceKm,
+                            wall_height = Math.Round(wall.TopBaseElev - wall.BotBaseElev, 0)
                         };
                         List<double> aiCuts = await algorithm.CalculateSegmentAsync(req);
 

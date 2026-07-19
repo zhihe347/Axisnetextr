@@ -38,21 +38,32 @@ namespace Axisnetextr
             double.TryParse(txtVerticalGap.Text, out double vertGap);
             double.TryParse(txtSlabGap.Text, out double slabGap);
 
+            string steelGrade = "Q235B";
+            double steelPricePerKg = 3.5;
+            switch (cmbSteelGrade.SelectedIndex)
+            {
+                case 0: steelGrade = "Q235B"; steelPricePerKg = 3.5; break;
+                case 1: steelGrade = "Q355B"; steelPricePerKg = 3.7; break;
+                case 2: steelGrade = "Q390";  steelPricePerKg = 3.9; break;
+                case 3: steelGrade = "Q420";  steelPricePerKg = 4.1; break;
+            }
+            double.TryParse(txtDistance.Text, out double distanceKm);
+            if (distanceKm <= 0) distanceKm = 100.0;
+
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
 
-            // 核心重构：彻底利用子线程处理重度计算和异步网络 I/O
             ui.RunInChildThread(async (obj) =>
             {
                 try
                 {
-                    // 1. 初始化依赖注入 (利用解耦的接口)
                     var algorithm = new Cmd_06_ModularSlicing.DrlSlicingAlgorithm();
                     var scoring = new Cmd_06_ModularSlicing.DefaultScoringStrategy();
                     var pipeline = new Cmd_06_ModularSlicing.ModularSlicingPipeline(doc, ui, algorithm, scoring);
 
-                    // 2. 异步执行计算流水线 (此时不锁死主线程和 UI)
-                    var result = await pipeline.ExecuteRankedSchemesAsync(isSpecialTransport, vertGap, slabGap);
+                    var result = await pipeline.ExecuteRankedSchemesAsync(
+                        isSpecialTransport, vertGap, slabGap,
+                        steelGrade, steelPricePerKg, distanceKm);
 
                     // 3. 仅将“写入 Document”的动作封入事务并在主线程极速执行
                     ui.RunInMainThread(() =>
