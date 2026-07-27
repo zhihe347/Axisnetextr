@@ -120,6 +120,7 @@
   <ItemGroup>
     <Compile Include="BEVExtractor.cs" />
     <Compile Include="BuildingSkeletonCmd.cs" />
+    <Compile Include="DwgAutoClassifier.cs" />
     <Compile Include="DwgToEbAxis.cs" />
     <Compile Include="DwgToWallPanel.cs" />
     <Compile Include="EbLShapedPlate.cs" />

@@ -343,11 +343,41 @@ namespace Axisnetextr
             }
             if (rawPanels.Count == 0) return null;
 
+            // 端点吸附（并查集）：300mm 内的墙板端点归组取平均，保证图连通
+            {
+                int n = rawPanels.Count;
+                var pts = new DbPt[n * 2]; // [i*2]=start, [i*2+1]=end
+                for (int i = 0; i < n; i++) { pts[i * 2] = rawPanels[i].ConPts[0]; pts[i * 2 + 1] = rawPanels[i].ConPts[1]; }
+
+                var parent = new int[n * 2];
+                for (int i = 0; i < parent.Length; i++) parent[i] = i;
+                int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+
+                for (int i = 0; i < n * 2; i++)
+                    for (int j = i + 1; j < n * 2; j++)
+                        if (GMath.Distance2D(pts[i], pts[j]) < 300.0)
+                            { int ri = Find(i), rj = Find(j); if (ri != rj) parent[rj] = ri; }
+
+                var groups = new Dictionary<int, List<int>>();
+                for (int i = 0; i < n * 2; i++) { int r = Find(i); if (!groups.ContainsKey(r)) groups[r] = new List<int>(); groups[r].Add(i); }
+
+                foreach (var g in groups.Values)
+                {
+                    if (g.Count < 2) continue;
+                    double ax = 0, ay = 0;
+                    foreach (int idx in g) { ax += pts[idx].X; ay += pts[idx].Y; }
+                    DbPt snap = new DbPt(ax / g.Count, ay / g.Count, pts[0].Z);
+                    foreach (int idx in g) { int wi = idx / 2; if (idx % 2 == 0) rawPanels[wi].ConPts[0] = snap; else rawPanels[wi].ConPts[1] = snap; }
+                }
+
+                foreach (var w in rawPanels) { w.ConPts[2] = GMath.GetMidPt(w.ConPts[0], w.ConPts[1]); w.ConPts[2].PtType = 3; }
+            }
+
             // —— 图论：半企口 + 榫槽方向 ——
             List<HNode> nodes = new List<HNode>();
             HNode GetOrAddNode(DbPt p)
             {
-                foreach (var n in nodes) if (GMath.Distance2D(n.Pt, p) < 1.0) return n;
+                foreach (var n in nodes) if (GMath.Distance2D(n.Pt, p) < 10.0) return n;
                 var nd = new HNode { Pt = p }; nodes.Add(nd); return nd;
             }
             List<HEdge> allEdges = new List<HEdge>();
@@ -365,17 +395,22 @@ namespace Axisnetextr
             foreach (var n in nodes) n.Edges.Sort((a, b) => a.Angle.CompareTo(b.Angle));
 
             List<List<HNode>> components = new List<List<HNode>>();
-            HashSet<HNode> visited = new HashSet<HNode>();
+            HashSet<HNode> visitedN = new HashSet<HNode>();
             foreach (var n in nodes)
             {
-                if (!visited.Contains(n))
+                if (!visitedN.Contains(n))
                 {
                     var comp = new List<HNode>();
-                    var q = new Queue<HNode>(); q.Enqueue(n); visited.Add(n);
-                    while (q.Count > 0) { var c = q.Dequeue(); comp.Add(c); foreach (var e in c.Edges) if (!visited.Contains(e.To)) { visited.Add(e.To); q.Enqueue(e.To); } }
+                    var q = new Queue<HNode>(); q.Enqueue(n); visitedN.Add(n);
+                    while (q.Count > 0) { var c = q.Dequeue(); comp.Add(c); foreach (var e in c.Edges) if (!visitedN.Contains(e.To)) { visitedN.Add(e.To); q.Enqueue(e.To); } }
                     components.Add(comp);
                 }
             }
+            // 诊断：连通分量数
+            ui.WriteCmdLine($"[图论诊断] 节点{ nodes.Count}个 连通分量{ components.Count}个 墙板{ rawPanels.Count}块", null, null, false);
+            for (int ci = 0; ci < Math.Min(components.Count, 5); ci++)
+                ui.WriteCmdLine($"  分量{ci}: {components[ci].Count}节点, 代表位置({components[ci][0].Pt.X:F0},{components[ci][0].Pt.Y:F0})", null, null, false);
+
             Dictionary<EbWallPanel, int> visitCount = new Dictionary<EbWallPanel, int>();
             foreach (var comp in components)
             {
@@ -388,10 +423,10 @@ namespace Axisnetextr
                     if (!visitCount.ContainsKey(curr.Wall)) visitCount[curr.Wall] = 0;
                     visitCount[curr.Wall]++;
                     bool sameDir = (Math.Abs(curr.From.Pt.X - curr.Wall.ConPts[0].X) < 1.0 && Math.Abs(curr.From.Pt.Y - curr.Wall.ConPts[0].Y) < 1.0);
-                    curr.Wall.NotchSide = sameDir ? NotchSideType.右侧 : NotchSideType.左侧;
+                    curr.Wall.NotchSide = sameDir ? NotchSideType.左侧 : NotchSideType.右侧; // 逆时针遍历→建筑内部在右侧→sameDir时企口在左
                     HNode nextNode = curr.To;
                     int twinIdx = nextNode.Edges.IndexOf(curr.Twin);
-                    int nextIdx = (twinIdx - 1 + nextNode.Edges.Count) % nextNode.Edges.Count;
+                    int nextIdx = (twinIdx + 1) % nextNode.Edges.Count;  // 逆时针=外轮廓
                     curr = nextNode.Edges[nextIdx];
                 } while (curr != startEdge);
             }
@@ -400,6 +435,9 @@ namespace Axisnetextr
                 if (visitCount.ContainsKey(wall)) { wall.TopBaseElev = floorTopElev; wall.HasNotch = true; wall.HasRabbet = true; wall.HasBottomRabbet = !isGroundFloor; }
                 else { wall.TopBaseElev = floorTopElev - LAP_DEPTH; wall.HasNotch = false; wall.HasRabbet = false; wall.HasBottomRabbet = false; }
             }
+            int extW = visitCount.Count;
+            int intW = rawPanels.Count - extW;
+            ui.WriteCmdLine($"[内外墙] 外墙{extW}块 内墙{intW}块 (遍历了{components.Count}个分量的外边界)", null, null, false);
 
             List<EbWallPanel> validPanels = new List<EbWallPanel>();
             foreach (EbWallPanel wall in rawPanels) if (wall.WallLength >= 300.0) validPanels.Add(wall);

@@ -28,7 +28,12 @@
                     </StackPanel>
                 </GroupBox>
 
-                <GroupBox x:Name="grpAxis" Header="2. 轴网提取" Margin="0,0,0,5" BorderBrush="LightGray">
+                <Button x:Name="btnSmartDetect" Content="一键智能识别" Width="130" Height="32"
+                        Background="#4CAF50" Foreground="White" FontWeight="Bold"
+                        Click="btnSmartDetect_Click" Margin="0,5,0,8" ToolTip="自动识别轴网/墙体/门窗，无需手动指定图层" />
+                <Separator Margin="0,0,0,5" />
+
+                <GroupBox x:Name="grpAxis" Header="2. 轴网提取 (手动微调)" Margin="0,0,0,5" BorderBrush="LightGray">
                     <StackPanel Orientation="Vertical" Margin="0,5,0,0" HorizontalAlignment="Center">
                         <Button x:Name="btnPickAxis" Content="指定轴网图层" Width="130" Height="25" Click="btnPickAxis_Click" Margin="0,0,0,5" Background="#FFE6F7FF"/>
                         <Button x:Name="btnClearAxis" Content="清除轴网指定" Width="130" Height="25" Click="btnClearAxis_Click" Margin="0,5,0,5" />

@@ -52,6 +52,7 @@ namespace Axisnetextr
             public double steel_price_per_kg { get; set; }
             public double distance_km { get; set; }
             public double wall_height { get; set; }
+            public double wall_thickness { get; set; }
             public string ToJsonString()
             {
                 string seamsStr = global_seams.Count > 0 ? string.Join(",", global_seams) : "";
@@ -60,7 +61,7 @@ namespace Axisnetextr
                 string nodesStr = nodes.Count > 0 ? string.Join(",", nodes) : "";
                 string shapeStr = bev_shape.Count > 0 ? string.Join(",", bev_shape) : "";
                 string matrixStr = bev_matrix.Count > 0 ? string.Join(",", bev_matrix) : "";
-                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}], \"steel_price_per_kg\":{steel_price_per_kg}, \"distance_km\":{distance_km}, \"wall_height\":{wall_height}}}";
+                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}], \"steel_price_per_kg\":{steel_price_per_kg}, \"distance_km\":{distance_km}, \"wall_height\":{wall_height}, \"wall_thickness\":{wall_thickness}}}";
             }
         }
 
@@ -1395,7 +1396,8 @@ namespace Axisnetextr
                             bev_shape = bevShape, bev_matrix = bevMatrix,
                             steel_price_per_kg = steelPricePerKg,
                             distance_km = distanceKm,
-                            wall_height = Math.Round(wall.TopBaseElev - wall.BotBaseElev, 0)
+                            wall_height = Math.Round(wall.TopBaseElev - wall.BotBaseElev, 0),
+                            wall_thickness = Math.Round(wall.Thickness, 0)
                         };
                         List<double> aiCuts = await algorithm.CalculateSegmentAsync(req);
 

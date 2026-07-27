@@ -377,11 +377,11 @@ namespace Axisnetextr
                         visitCount[curr.Wall]++;
 
                         bool sameDir = (Math.Abs(curr.From.Pt.X - curr.Wall.ConPts[0].X) < 1.0 && Math.Abs(curr.From.Pt.Y - curr.Wall.ConPts[0].Y) < 1.0);
-                        curr.Wall.NotchSide = sameDir ? NotchSideType.右侧 : NotchSideType.左侧;
+                        curr.Wall.NotchSide = sameDir ? NotchSideType.左侧 : NotchSideType.右侧;
 
                         HNode nextNode = curr.To;
                         int twinIdx = nextNode.Edges.IndexOf(curr.Twin);
-                        int nextIdx = (twinIdx - 1 + nextNode.Edges.Count) % nextNode.Edges.Count;
+                        int nextIdx = (twinIdx + 1) % nextNode.Edges.Count;  // 逆时针=外轮廓
                         curr = nextNode.Edges[nextIdx];
 
                     } while (curr != startEdge);

@@ -74,7 +74,14 @@ namespace Axisnetextr
                 try
                 {
                     doc.AttachDwgRef(strFile);
-                    elesTemp.AddRange(doc.GetDwgRefData().Last().Eles);
+                    var dwgData = doc.GetDwgRefData();
+                    if (dwgData != null && dwgData.Count > 0)
+                    {
+                        elesTemp.Clear();
+                        foreach (var block in dwgData)
+                            if (block?.Eles != null)
+                                elesTemp.AddRange(block.Eles);
+                    }
                     doc.DetachDwgRef(strFile);
                     ifOpen = true;
                 }
@@ -158,7 +165,7 @@ namespace Axisnetextr
 
             ui.RunInChildThread((obj) =>
             {
-                ApiElementFilter filter = new ApiElementFilter(new HashSet<Type> { typeof(Line) });
+                ApiElementFilter filter = new ApiElementFilter(new HashSet<Type> { typeof(Line), typeof(ElementBlock) });
                 List<DbElement> pickedEles = ui.BoxSelect("拾取[墙线]图层 (右键确认)", out string key, filter);
 
                 if (pickedEles != null && pickedEles.Count > 0)
@@ -271,14 +278,32 @@ namespace Axisnetextr
             }
 
             convertedWallLines.Clear();
-
+            List<DbLine> rawLines = new List<DbLine>();
             foreach (DbElement ele in doc.GetElements(gView))
             {
-                if (wallLayerIds.Contains(ele.LayerId) && ele is Line lineEle && lineEle.Lines.Count > 0)
+                if (!wallLayerIds.Contains(ele.LayerId)) continue;
+                if (ele is ElementBlock block)
                 {
-                    convertedWallLines.Add(new DbLine(lineEle.Lines[0].PtSt.EleCopy(), lineEle.Lines[0].PtEnd.EleCopy()));
+                    double offX = block._solid2D != null ? block._solid2D.minX : 0;
+                    double offY = block._solid2D != null ? block._solid2D.minY : 0;
+                    foreach (var bEle in GuiFunction.GFunc.GetElesinBlock(block))
+                    {
+                        if (bEle.Lines.Count > 0)
+                            foreach (DbLine dl in bEle.Lines)
+                            {
+                                DbLine nd = new DbLine(dl.PtSt.EleCopy(), dl.PtEnd.EleCopy());
+                                nd.PtSt.MoveSelf(offX, offY); nd.PtEnd.MoveSelf(offX, offY);
+                                rawLines.Add(nd);
+                            }
+                    }
+                }
+                else if (ele.Lines.Count > 0)
+                {
+                    foreach (DbLine dl in ele.Lines)
+                        rawLines.Add(new DbLine(dl.PtSt.EleCopy(), dl.PtEnd.EleCopy()));
                 }
             }
+            convertedWallLines.AddRange(rawLines);
 
             IfCanceled = false;
             this.Close();

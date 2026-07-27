@@ -305,7 +305,14 @@ namespace Axisnetextr
                 try
                 {
                     doc.AttachDwgRef(strFile);
-                    elesTemp.AddRange(doc.GetDwgRefData().Last().Eles);
+                    var dwgData = doc.GetDwgRefData();
+                    if (dwgData != null && dwgData.Count > 0)
+                    {
+                        elesTemp.Clear();
+                        foreach (var block in dwgData)
+                            if (block?.Eles != null)
+                                elesTemp.AddRange(block.Eles);
+                    }
                     doc.DetachDwgRef(strFile);
                     ifOpen = true;
                 }

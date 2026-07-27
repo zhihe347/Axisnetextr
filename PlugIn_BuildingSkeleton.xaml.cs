@@ -20,6 +20,7 @@ namespace Axisnetextr
         // 输出数据（内存接力给命令层）
         public static List<DbElement> ConvertedAxisLines = new List<DbElement>();
         public static List<DbLine> ConvertedWallLines = new List<DbLine>();
+        public static HashSet<int> ExteriorWallIndices = new HashSet<int>();  // 外墙索引
         public static List<DbElement> ExtractedTexts = new List<DbElement>();
         public static List<DbElement> ExtractedDoorGraphics = new List<DbElement>();
         public static List<DbElement> ExtractedWindowGraphics = new List<DbElement>();
@@ -75,7 +76,50 @@ namespace Axisnetextr
             if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
             string strFile = System.IO.Path.GetFullPath(dialog.FileName);
             txtDwgPath.Text = System.IO.Path.GetFileName(strFile);
-            try { doc.AttachDwgRef(strFile); elesTemp.AddRange(doc.GetDwgRefData().Last().Eles); doc.DetachDwgRef(strFile); ifOpen = true; }
+            try
+            {
+                doc.AttachDwgRef(strFile);
+                var dwgData = doc.GetDwgRefData();
+                if (dwgData == null || dwgData.Count == 0) { doc.DetachDwgRef(strFile); return; }
+
+                // 合并所有数据块（不止 .Last()，防止天正/多布局图纸数据分散）
+                elesTemp.Clear();
+                int blockIdx = 0;
+                foreach (var block in dwgData)
+                {
+                    if (block?.Eles == null) continue;
+                    elesTemp.AddRange(block.Eles);
+                    blockIdx++;
+                }
+
+                // 诊断输出：列出每块的元素数量，帮助定位不同CAD格式的兼容性
+                if (dwgData.Count > 1)
+                {
+                    var infoParts = new List<string>();
+                    for (int i = 0; i < dwgData.Count; i++)
+                    {
+                        int cnt = dwgData[i]?.Eles?.Count ?? 0;
+                        infoParts.Add($"块{i}({cnt}个)");
+                    }
+                    ui.WriteCmdLine($"DWG含{dwgData.Count}个数据块，合并共{elesTemp.Count}个图元: {string.Join(", ", infoParts)}", null, null, false);
+                }
+                else
+                {
+                    ui.WriteCmdLine($"DWG读取完成: {elesTemp.Count} 个图元。", null, null, false);
+                }
+
+                doc.DetachDwgRef(strFile);
+                ifOpen = true;
+
+                // 诊断：图元过少 → 可能是天正自定义对象无法解析
+                if (elesTemp.Count < 20)
+                {
+                    ui.WriteCmdLine(
+                        $"警告：仅读取到 {elesTemp.Count} 个图元，可能因图纸使用了天正/TSSD等专业软件的自定义对象，"
+                        + "EasyBIM无法解析。请在天正中用【图形导出】→ 选择【天正3】格式重新保存DWG后再导入。",
+                        null, null, true);
+                }
+            }
             catch { ui.WriteCmdLine("读取错误", null, null); return; }
             if (elesTemp.Count == 0) return;
             double dx_Min = elesTemp.Min(ele => ele.EleArea.MinX), dx_Max = elesTemp.Max(ele => ele.EleArea.MaxX);
@@ -104,6 +148,159 @@ namespace Axisnetextr
                 if (pt != null) { PtBase = new DbPt(pt.X, pt.Y); ui.RunInMainThread(() => txtBasePt.Text = $"基点: ({pt.X:F0}, {pt.Y:F0})"); }
                 commandRunning = false;
             }, null, false);
+        }
+        #endregion
+
+        #region 智能识别
+        private void btnSmartDetect_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ifOpen || commandRunning)
+            {
+                if (!ifOpen) ui.WriteCmdLine("请先打开 DWG 底图。", null, null, true);
+                return;
+            }
+            commandRunning = true;
+
+            try
+            {
+                // 1. 通用提取所有线段
+                var allLines = DwgAutoClassifier.ExtractAllLines(elesTemp);
+                if (allLines.Count == 0)
+                {
+                    ui.WriteCmdLine("底图中未检测到任何线段，请检查图纸内容。", null, null, true);
+                    commandRunning = false;
+                    return;
+                }
+
+                // 2. 计算图纸范围
+                DwgAutoClassifier.ComputeExtent(allLines, out double minX, out double maxX, out double minY, out double maxY);
+                double extentX = maxX - minX;
+                double extentY = maxY - minY;
+
+                // 3. 轴网自动分类
+                var axisLines = DwgAutoClassifier.ClassifyAxes(allLines, extentX, extentY);
+                ConvertedAxisLines.Clear();
+                if (axisLines.Count > 0)
+                {
+                    var axes = DwgAutoClassifier.GenerateAxesFromLines(axisLines);
+                    ConvertedAxisLines.AddRange(axes);
+                    // 预览高亮：轴网线变红
+                    HighlightDetectedAxesInPreview(axisLines);
+                }
+
+                // 4. 墙体自动分类
+                var wallLines = DwgAutoClassifier.ExtractWallCenterlines(allLines, axisLines);
+                ConvertedWallLines.Clear();
+                ConvertedWallLines.AddRange(wallLines);
+
+                // 预览高亮：墙线变蓝
+                HighlightDetectedWallsInPreview(wallLines);
+
+                // 5. 门窗识别（传原始线段用于图形精确定位）
+                // 注：内外墙判断由 BuildingSkeletonCmd.GenerateWallPanels 的图论法负责
+                var openings = DwgAutoClassifier.DetectOpenings(elesTemp, allLines, wallLines, 0, 0);
+                ExtractedTexts.Clear();
+                ExtractedDoorGraphics.Clear();
+                ExtractedWindowGraphics.Clear();
+                UserSillHeight = 900.0;
+                double.TryParse(txtSill.Text, out UserSillHeight);
+
+                foreach (var op in openings)
+                {
+                    if (op.TextElement != null)
+                        ExtractedTexts.Add(op.TextElement);
+                }
+
+                // 7. 统计并输出摘要
+                int axisCount = ConvertedAxisLines.Count;
+                int wallCount = ConvertedWallLines.Count;
+                int openingCount = openings.Count;
+                int doorCount = openings.Count(o => o.IsDoor);
+                int winCount = openings.Count(o => !o.IsDoor);
+
+                string summary = $"智能识别完成！轴网 {axisCount} 根，墙体 {wallCount} 段，"
+                               + $"门窗 {openingCount} 樘（门 {doorCount} / 窗 {winCount}）";
+                ui.WriteCmdLine(summary, null, null, false);
+
+                if (axisCount == 0)
+                    ui.WriteCmdLine("未检测到轴网，如需要请手动拾取。", null, null, true);
+                if (wallCount == 0)
+                    ui.WriteCmdLine("未检测到墙体，请检查图纸是否包含双线墙或单线墙。", null, null, true);
+            }
+            catch (Exception ex)
+            {
+                ui.WriteCmdLine($"智能识别异常: {ex.Message}", null, null, true);
+            }
+            finally
+            {
+                commandRunning = false;
+            }
+        }
+
+        private void HighlightDetectedAxesInPreview(List<DbLine> axisLines)
+        {
+            // 遍历预览视图中的元素，将与轴网线重合的标记为红色
+            foreach (DbElement ele in doc.GetElements(gView))
+            {
+                foreach (var axLine in axisLines)
+                {
+                    if (ele.Lines != null && ele.Lines.Count > 0)
+                    {
+                        bool match = false;
+                        foreach (DbLine dl in ele.Lines)
+                        {
+                            double dist = DwgAutoClassifier.PointToLineDist(
+                                new DbPt((dl.PtSt.X + dl.PtEnd.X) / 2.0, (dl.PtSt.Y + dl.PtEnd.Y) / 2.0, 0),
+                                axLine.PtSt, axLine.PtEnd);
+                            double angDiff = Math.Abs(DwgAutoClassifier.LineAngle(dl) - DwgAutoClassifier.LineAngle(axLine));
+                            if (angDiff > 180.0) angDiff = 360.0 - angDiff;
+                            if (dist < 50.0 && (angDiff < 8.0 || Math.Abs(angDiff - 180.0) < 8.0))
+                            { match = true; break; }
+                        }
+                        if (match)
+                        {
+                            ele.ColorIndex = 1;  // 红色 = 轴网
+                            ele.WidthIndex = 3;
+                            break;
+                        }
+                    }
+                }
+            }
+            ui.RedrawActiveView();
+        }
+
+        private void HighlightDetectedWallsInPreview(List<DbLine> wallLines)
+        {
+            foreach (DbElement ele in doc.GetElements(gView))
+            {
+                // 跳过已标记为轴网的元素
+                if (ele.ColorIndex == 1) continue;
+
+                foreach (var wLine in wallLines)
+                {
+                    if (ele.Lines != null && ele.Lines.Count > 0)
+                    {
+                        bool match = false;
+                        foreach (DbLine dl in ele.Lines)
+                        {
+                            double dist = DwgAutoClassifier.PointToLineDist(
+                                new DbPt((dl.PtSt.X + dl.PtEnd.X) / 2.0, (dl.PtSt.Y + dl.PtEnd.Y) / 2.0, 0),
+                                wLine.PtSt, wLine.PtEnd);
+                            double angDiff = Math.Abs(DwgAutoClassifier.LineAngle(dl) - DwgAutoClassifier.LineAngle(wLine));
+                            if (angDiff > 180.0) angDiff = 360.0 - angDiff;
+                            if (dist < 100.0 && (angDiff < 8.0 || Math.Abs(angDiff - 180.0) < 8.0))
+                            { match = true; break; }
+                        }
+                        if (match)
+                        {
+                            ele.ColorIndex = 4;  // 蓝色 = 墙体
+                            ele.WidthIndex = 3;
+                            break;
+                        }
+                    }
+                }
+            }
+            ui.RedrawActiveView();
         }
         #endregion
 
@@ -210,9 +407,17 @@ namespace Axisnetextr
         private void ProcessWalls()
         {
             ConvertedWallLines.Clear();
+            List<DbLine> rawLines = new List<DbLine>();
             foreach (DbElement ele in doc.GetElements(gView))
-                if (wallLayerIds.Contains(ele.LayerId) && ele is Line lineEle && lineEle.Lines.Count > 0)
-                    ConvertedWallLines.Add(new DbLine(lineEle.Lines[0].PtSt.EleCopy(), lineEle.Lines[0].PtEnd.EleCopy()));
+            {
+                if (!wallLayerIds.Contains(ele.LayerId)) continue;
+                if (ele is ElementBlock block)
+                    ExtractLinesFromBlock(block, rawLines);
+                else if (ele.Lines.Count > 0)
+                    foreach (DbLine dl in ele.Lines)
+                        rawLines.Add(new DbLine(dl.PtSt.EleCopy(), dl.PtEnd.EleCopy()));
+            }
+            ConvertedWallLines.AddRange(rawLines);
         }
         private void ProcessOpenings()
         {
@@ -232,10 +437,18 @@ namespace Axisnetextr
         {
             if (!ifOpen) return;
             int cnt = 0;
+
+            // 优先使用手动拾取结果，其次使用智能识别结果
             if (axisPenId.Count > 0 && axisEleList.Count > 0) { ProcessAxis(); cnt++; }
+            else if (ConvertedAxisLines.Count > 0) { cnt++; }  // 智能识别已生成轴网
+
             if (wallLayerIds.Count > 0) { ProcessWalls(); cnt++; }
+            else if (ConvertedWallLines.Count > 0) { cnt++; }  // 智能识别已生成墙线
+
             if (textLayerIds.Count > 0) { ProcessOpenings(); cnt++; }
-            if (cnt == 0) { ui.WriteCmdLine("请至少完成一项提取。", null, null, true); return; }
+            else if (ExtractedTexts.Count > 0) { double.TryParse(txtSill.Text, out UserSillHeight); cnt++; }  // 智能识别
+
+            if (cnt == 0) { ui.WriteCmdLine("请先使用智能识别或手动指定至少一项提取。", null, null, true); return; }
             IfCanceled = false; this.Close();
         }
         private void btnCancel_Click(object sender, RoutedEventArgs e) { IfCanceled = true; this.Close(); }
