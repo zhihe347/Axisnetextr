@@ -56,10 +56,10 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="钢板钢号：" VerticalAlignment="Center" Width="105"/>
                         <ComboBox x:Name="cmbSteelGrade" Grid.Column="1" Height="24">
-                            <ComboBoxItem Content="Q235B (3.5元/kg)" IsSelected="True"/>
-                            <ComboBoxItem Content="Q355B (3.7元/kg)"/>
-                            <ComboBoxItem Content="Q390 (3.9元/kg)"/>
-                            <ComboBoxItem Content="Q420 (4.1元/kg)"/>
+                            <ComboBoxItem Content="Q235B (5.1元/kg·含加工运费)" IsSelected="True"/>
+                            <ComboBoxItem Content="Q355B (5.3元/kg·含加工运费)"/>
+                            <ComboBoxItem Content="Q390 (5.5元/kg·含加工运费)"/>
+                            <ComboBoxItem Content="Q420 (5.7元/kg·含加工运费)"/>
                         </ComboBox>
                     </Grid>
                     <Grid Margin="0,5">
@@ -70,17 +70,52 @@
                         <TextBlock Text="运输距离(km)：" VerticalAlignment="Center" Width="105"/>
                         <TextBox x:Name="txtDistance" Grid.Column="1" Text="100" Height="24" VerticalContentAlignment="Center"/>
                     </Grid>
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="项目地区：" VerticalAlignment="Center" Width="105"/>
+                        <ComboBox x:Name="cmbRegion" Grid.Column="1" Height="24">
+                            <ComboBoxItem Content="大同·中部地区（自产模式）" IsSelected="True" Tag="datong"/>
+                            <ComboBoxItem Content="金堂·出口海运（外包预制）" Tag="jintang"/>
+                        </ComboBox>
+                    </Grid>
                 </StackPanel>
             </Border>
 
             <Border Grid.Row="1" BorderBrush="DarkGray" BorderThickness="1" Background="White" Margin="0,0,0,10">
+                
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <TextBlock x:Name="txtDetails" Text="等待执行...&#x0a;&#x0a;【核心规则】&#x0a;★强制: 门窗大洞(≥1800)中分，小洞包容&#x0a;★强制: 任何洞口边缘500mm为绝对禁切区&#x0a;★强制: 构件宽度强制10mm模数(尾板除外)&#x0a;★强制: 物理尺寸限值 1000~3000mm&#x0a;★强制: 切开的门窗同步退缩展示拼缝&#x0a;&#x0a;☆寻优: 钢板螺栓造价最省 (大板优先原则)&#x0a;☆寻优: T/L/十字节点强制断开并优先级退让&#x0a;☆寻优: 标准构件种类数量最大化&#x0a;☆寻优: 楼墙拼缝十字对齐数量最大化&#x0a;&#x0a;点击下方生成，系统将按综合评分排序输出。" TextWrapping="Wrap" LineHeight="20"/>
+                    <TextBlock x:Name="txtDetails" TextWrapping="Wrap" LineHeight="20"><![CDATA[等待生成拆分方案...goujia
+
+【智能拆分流程】
+
+Block A — 刚性规则 (C#)
+  · 拐角包边退让  · 门窗≥1900mm强制中分
+  · 洞口禁切区±400mm  · T/L节点强制断开
+  · 碎片自动合并（<1200mm）
+
+Block B — 全局模数优选 (C#)
+  · 12种标模(900~4200)遍历评分
+  · 全楼统一最优模数
+
+Block C — AI柔性切分 (C#→Python PPO v4)
+  · BEV鸟瞰图 + 成本画像驱动决策
+  · 运输满载 · 模具复用 · 门洞居中
+  · 多区域单价 (大同/金堂可选)
+
+Block D — 楼板跟随切分 (C#)
+  · 墙板切点→楼板强制对缝 (零错位)
+
+选择项目地区、钢号、运距后，点击「布置生成」。
+完成后可「导出成本测算」生成 Excel 报表。]]></TextBlock>
                 </ScrollViewer>
             </Border>
 
             <StackPanel Grid.Row="2" Orientation="Vertical">
                 <Button x:Name="btnGenerate" Content="布置生成" Height="35" Margin="0,3" Background="#D5E8D4" FontWeight="Bold" Click="btnGenerate_Click"/>
+                <Button x:Name="btnExport" Content="导出成本测算" Height="30" Margin="0,3" Background="#D4E0F0" Click="btnExport_Click" IsEnabled="False"/>
                 <Button x:Name="btnClear" Content="清理恢复" Height="30" Margin="0,3" Background="#FAD7D4" Click="btnClear_Click"/>
                 <Button x:Name="btnClose" Content="关闭" Height="30" Margin="0,3" Background="#E1E1E1" Click="btnClose_Click"/>
             </StackPanel>

@@ -53,6 +53,15 @@ namespace Axisnetextr
             public double distance_km { get; set; }
             public double wall_height { get; set; }
             public double wall_thickness { get; set; }
+            // 区域选择（新增: datong / jintang）
+            public string region { get; set; } = "datong";
+            // 自定义覆盖（null=使用区域预设值）
+            public double? custom_concrete_per_m3 { get; set; }
+            public double? custom_rebar_per_ton { get; set; }
+            public double? custom_bolt_per_set { get; set; }
+            public double? custom_production_labor_per_m3 { get; set; }
+            public double? custom_installation_labor_per_m3 { get; set; }
+
             public string ToJsonString()
             {
                 string seamsStr = global_seams.Count > 0 ? string.Join(",", global_seams) : "";
@@ -61,7 +70,22 @@ namespace Axisnetextr
                 string nodesStr = nodes.Count > 0 ? string.Join(",", nodes) : "";
                 string shapeStr = bev_shape.Count > 0 ? string.Join(",", bev_shape) : "";
                 string matrixStr = bev_matrix.Count > 0 ? string.Join(",", bev_matrix) : "";
-                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}], \"steel_price_per_kg\":{steel_price_per_kg}, \"distance_km\":{distance_km}, \"wall_height\":{wall_height}, \"wall_thickness\":{wall_thickness}}}";
+
+                // 构建 JSON，只输出非 null 的自定义字段
+                var customParts = new List<string>();
+                if (custom_concrete_per_m3.HasValue)
+                    customParts.Add($"\"custom_concrete_per_m3\":{custom_concrete_per_m3.Value}");
+                if (custom_rebar_per_ton.HasValue)
+                    customParts.Add($"\"custom_rebar_per_ton\":{custom_rebar_per_ton.Value}");
+                if (custom_bolt_per_set.HasValue)
+                    customParts.Add($"\"custom_bolt_per_set\":{custom_bolt_per_set.Value}");
+                if (custom_production_labor_per_m3.HasValue)
+                    customParts.Add($"\"custom_production_labor_per_m3\":{custom_production_labor_per_m3.Value}");
+                if (custom_installation_labor_per_m3.HasValue)
+                    customParts.Add($"\"custom_installation_labor_per_m3\":{custom_installation_labor_per_m3.Value}");
+                string customJson = customParts.Count > 0 ? "," + string.Join(",", customParts) : "";
+
+                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}], \"steel_price_per_kg\":{steel_price_per_kg}, \"distance_km\":{distance_km}, \"wall_height\":{wall_height}, \"wall_thickness\":{wall_thickness}, \"region\":\"{region}\"{customJson}}}";
             }
         }
 
@@ -172,6 +196,8 @@ namespace Axisnetextr
             public int SlabCount { get; set; }
             public int HoleCount { get; set; }
             public int BoltCount { get; set; }
+            public int TotalSeams { get; set; }
+            public double TotalSteelPlateKg { get; set; }
 
             public int OuterWallSeamCount { get; set; }
             public double OuterScore { get; set; }
@@ -304,6 +330,9 @@ namespace Axisnetextr
             private readonly ISlicingAlgorithm _algorithm;
             private readonly ISchemeScoringStrategy _scoringStrategy;
 
+            /// <summary>最后一次拆分的统计数据（供导出用）</summary>
+            public SchemeData LastSchemeData { get; private set; }
+
             public ModularSlicingPipeline(Document document, UserInterface userInterface, ISlicingAlgorithm algorithm, ISchemeScoringStrategy scoringStrategy)
             {
                 doc = document;
@@ -314,7 +343,8 @@ namespace Axisnetextr
 
             public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(
                 bool isSpecialTransport, double totalVertGap, double totalSlabGap,
-                string steelGrade, double steelPricePerKg, double distanceKm)
+                string steelGrade, double steelPricePerKg, double distanceKm,
+                string region = "datong")
             {
                 View activeView = doc.ActiveView2D ?? doc.ActiveView3D;
                 if (activeView == null) return ("请打开一个楼层平面或三维视图。", null);
@@ -642,7 +672,7 @@ namespace Axisnetextr
                                     pass1.PhysLen, optimalModulus, maxAllowWidth,
                                     _algorithm, softSeams,
                                     pass1.Wall, pass1.PhysStart, pass1.PhysEnd, intersectingHoles, floorWalls,
-                                    steelPricePerKg, distanceKm);
+                                    steelPricePerKg, distanceKm, region);
                             }
 
                             foreach (double cut in compCuts)
@@ -813,6 +843,8 @@ namespace Axisnetextr
                     int wallBolts = sData.WallCount * 4;
                     int slabBolts = (sData.SlabCount * 3 + 1) * 2;
                     sData.BoltCount = wallBolts + slabBolts;
+                    sData.TotalSeams = totalSeamsCount;
+                    sData.TotalSteelPlateKg = totalSeamsCount * 8.59; // 4块×240×190×6mm×7850kg/m³
 
                     sData.AlignRate = totalSeamsCount > 0 ? (double)alignedSeamsCount / totalSeamsCount * 100.0 : 100.0;
 
@@ -861,6 +893,7 @@ namespace Axisnetextr
                     }
                 };
 
+                LastSchemeData = sData;
                 return (finalReport.ToString(), applyModifications);
             }
 
@@ -1325,7 +1358,7 @@ namespace Axisnetextr
                 double physLen, double modulus, double maxAllowWidth,
                 ISlicingAlgorithm algorithm, List<double> softSeams,
                 EbWallPanel wall, DbPt physStart, DbPt physEnd, List<EbWallHole> intersectingHoles, List<EbWallPanel> floorWalls,
-                double steelPricePerKg, double distanceKm)
+                double steelPricePerKg, double distanceKm, string region = "datong")
             {
                 // ============================================================
                 // 0. 局部带状鸟瞰图 (Local Strip BEV) 生成 —— 每面墙一次
@@ -1397,7 +1430,8 @@ namespace Axisnetextr
                             steel_price_per_kg = steelPricePerKg,
                             distance_km = distanceKm,
                             wall_height = Math.Round(wall.TopBaseElev - wall.BotBaseElev, 0),
-                            wall_thickness = Math.Round(wall.Thickness, 0)
+                            wall_thickness = Math.Round(wall.Thickness, 0),
+                            region = region
                         };
                         List<double> aiCuts = await algorithm.CalculateSegmentAsync(req);
 
