@@ -484,13 +484,10 @@ namespace Axisnetextr
 
                     doc.AddElements(elementsToAdd, targetFloorView);
 
-                    foreach (EbWallPanel wall in rawPanels)
-                    {
-                        wall.Activate();
-                        wall.ElePreCut();
-                        wall.EleCut();
-                        wall.CalSolid();
-                    }
+                    for (int i = 0; i < rawPanels.Count; i++) { try { rawPanels[i].Activate(); } catch { } }
+                    for (int i = 0; i < rawPanels.Count; i++) { try { rawPanels[i].ElePreCut(); } catch { } }
+                    for (int i = 0; i < rawPanels.Count; i++) { try { rawPanels[i].CalSolid(); } catch { } }
+                    for (int i = 0; i < rawPanels.Count; i++) { try { rawPanels[i].EleCut(); } catch { } }
                 }
 
                 TransManager.TransClose = false;

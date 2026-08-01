@@ -208,6 +208,7 @@ namespace Axisnetextr
                 foreach (var op in openings)
                 {
                     if (op.TextElement != null)
+
                         ExtractedTexts.Add(op.TextElement);
                 }
 

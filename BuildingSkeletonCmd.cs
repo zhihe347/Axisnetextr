@@ -467,9 +467,22 @@ namespace Axisnetextr
             if (validPanels.Count > 0)
             {
                 doc.AddElements(validPanels.Cast<DbElement>().ToList(), targetFloorView);
-                foreach (EbWallPanel wall in validPanels)
+                // 分两步避免 EleCut 内部枚举 doc.GetElements 时集合被修改
+                for (int i = 0; i < validPanels.Count; i++)
                 {
-                    wall.Activate(); wall.ElePreCut(); wall.EleCut(); wall.CalSolid();
+                    try { validPanels[i].Activate(); } catch { }
+                }
+                for (int i = 0; i < validPanels.Count; i++)
+                {
+                    try { validPanels[i].ElePreCut(); } catch { }
+                }
+                for (int i = 0; i < validPanels.Count; i++)
+                {
+                    try { validPanels[i].CalSolid(); } catch { }
+                }
+                for (int i = 0; i < validPanels.Count; i++)
+                {
+                    try { validPanels[i].EleCut(); } catch { }
                 }
             }
             return validPanels;
@@ -622,6 +635,25 @@ namespace Axisnetextr
             if (Math.Abs(det) < 0.001) return null;
             double x = (b2 * c1 - b1 * c2) / det, y = (a1 * c2 - a2 * c1) / det;
             return new DbPt(x, y, p1.Z);
+        }
+    }
+
+    [CommandType("Complex", "07. 扫描数据对比")]
+    public class Cmd_07_ScanCompare : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData)
+        {
+            if (PlugIn_ScanCompare._inst != null)
+            {
+                PlugIn_ScanCompare._inst.Activate();
+                return Result.Succeeded;
+            }
+            commandData.UI.RunInMainThread(() =>
+            {
+                try { var dlg = new PlugIn_ScanCompare(commandData); dlg.Show(); }
+                catch { }
+            });
+            return Result.Succeeded;
         }
     }
 }

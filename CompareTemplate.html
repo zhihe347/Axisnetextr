@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html><head><meta charset='utf-8'><title>扫描对比 - 色差图</title>
+<style>
+body{margin:0;overflow:hidden;font-family:Arial;background:#2a2a3e}
+#info{position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.85);color:#fff;padding:10px 14px;border-radius:4px;font-size:12px;z-index:10;max-width:460px;line-height:1.5}
+#legend{position:absolute;bottom:20px;right:20px;background:rgba(0,0,0,0.85);color:#fff;padding:10px;border-radius:6px;font-size:12px;z-index:10}
+#legend canvas{display:block;margin:4px 0}
+#loading{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-size:18px;z-index:100;text-align:center}
+#hint{position:absolute;bottom:20px;left:20px;background:rgba(0,0,0,0.6);color:#aaa;padding:6px 12px;border-radius:4px;font-size:11px;z-index:10}
+</style></head>
+<body>
+<div id='loading'>加载中...</div>
+<div id='info' style='display:none'></div>
+<div id='legend'><div>偏差(mm)</div><canvas id='lg' width='24' height='180'></canvas>
+<div style='text-align:right'>+{DEVMAX}</div><div style='text-align:right'>0</div><div style='text-align:right'>-{DEVMAX}</div></div>
+<div id='hint'>左键旋转 | 滚轮缩放 | Ctrl+左键平移</div>
+
+<script>
+window.onerror=function(msg,url,line){
+  document.getElementById('loading').innerHTML='JS错误(行'+line+'): '+msg;
+};
+
+(function(){
+  var s=document.createElement('script');
+  s.src='https://registry.npmmirror.com/three/0.150.0/files/build/three.min.js';
+  s.onerror=function(){
+    var s2=document.createElement('script');
+    s2.src='https://unpkg.com/three@0.150.0/build/three.min.js';
+    s2.onerror=function(){document.getElementById('loading').innerHTML='Three.js加载失败';};
+    s2.onload=startViewer;
+    document.head.appendChild(s2);
+  };
+  s.onload=startViewer;
+  document.head.appendChild(s);
+})();
+
+// 合并重复顶点: 容差0.1mm内的顶点合并为同一顶点
+function mergeVerticesInline(geo){
+  var pos=geo.getAttribute('position');if(!pos)return geo;
+  var idx=geo.getIndex();if(!idx)return geo;
+  var arr=pos.array, n=arr.length/3;
+  var map={}, newVerts=[], newIdx=[], vIdx=0;
+  for(var i=0;i<idx.count;i++){
+    var vi=idx.getX(i);
+    var key=arr[vi*3].toFixed(1)+','+arr[vi*3+1].toFixed(1)+','+arr[vi*3+2].toFixed(1);
+    if(map[key]===undefined){
+      map[key]=vIdx;
+      newVerts.push(arr[vi*3],arr[vi*3+1],arr[vi*3+2]);
+      vIdx++;
+    }
+    newIdx.push(map[key]);
+  }
+  var out=new THREE.BufferGeometry();
+  out.setAttribute('position',new THREE.BufferAttribute(new Float32Array(newVerts),3));
+  out.setIndex(newIdx);
+  return out;
+}
+
+function startViewer(){
+try{
+document.getElementById('loading').style.display='none';
+document.getElementById('info').style.display='block';
+
+var devMax={DEVFLOAT};
+var scanRaw=new Float32Array([{SCANVERTS}]);
+var scanTris=[{SCANTRIS}];
+var bimRaw=new Float32Array([{BIMVERTS}]);
+var bimTris=[{BIMTRIS}];
+
+var nScan=Math.floor(scanRaw.length/3);
+var nBim=Math.floor(bimRaw.length/3);
+
+// 坐标转换: EasyBIM的Z-Up → Three.js的Y-Up
+function ezToThree(arr){
+  var out=new Float32Array(arr.length);
+  for(var i=0;i<arr.length;i+=3){
+    out[i]=arr[i]; out[i+1]=arr[i+2]; out[i+2]=-arr[i+1];
+  }
+  return out;
+}
+// BIM数据始终用EasyBIM坐标→需要转换; 扫描数据可能是扫描仪全局坐标→尝试不转换
+var scanVerts=scanRaw;  // 扫描仪可能已是全局坐标或Y-Up
+var bimVerts=ezToThree(bimRaw);
+
+// ======= 包围盒 =======
+var sxMin=1e9,sxMax=-1e9,syMin=1e9,syMax=-1e9,szMin=1e9,szMax=-1e9;
+for(var i=0;i<scanVerts.length;i+=3){
+  var x=scanVerts[i],y=scanVerts[i+1],z=scanVerts[i+2];
+  if(x<sxMin)sxMin=x;if(x>sxMax)sxMax=x;
+  if(y<syMin)syMin=y;if(y>syMax)syMax=y;
+  if(z<szMin)szMin=z;if(z>szMax)szMax=z;
+}
+var bxMin=1e9,bxMax=-1e9,byMin=1e9,byMax=-1e9,bzMin=1e9,bzMax=-1e9;
+for(var i=0;i<bimVerts.length;i+=3){
+  var x=bimVerts[i],y=bimVerts[i+1],z=bimVerts[i+2];
+  if(x<bxMin)bxMin=x;if(x>bxMax)bxMax=x;
+  if(y<byMin)byMin=y;if(y>byMax)byMax=y;
+  if(z<bzMin)bzMin=z;if(z>bzMax)bzMax=z;
+}
+
+// 合并包围盒: 如果某个数据集为空，用另一个的
+var tMinX,tMaxX,tMinY,tMaxY,tMinZ,tMaxZ;
+if(nScan>0 && nBim>0){
+  tMinX=Math.min(sxMin,bxMin);tMaxX=Math.max(sxMax,bxMax);
+  tMinY=Math.min(syMin,byMin);tMaxY=Math.max(syMax,byMax);
+  tMinZ=Math.min(szMin,bzMin);tMaxZ=Math.max(szMax,bzMax);
+}else if(nScan>0){
+  tMinX=sxMin;tMaxX=sxMax;tMinY=syMin;tMaxY=syMax;tMinZ=szMin;tMaxZ=szMax;
+}else{
+  tMinX=bxMin;tMaxX=bxMax;tMinY=byMin;tMaxY=byMax;tMinZ=bzMin;tMaxZ=bzMax;
+}
+var maxDim=Math.max(tMaxX-tMinX,tMaxY-tMinY,tMaxZ-tMinZ);
+if(maxDim<100)maxDim=10000;
+var ctX=(tMinX+tMaxX)/2,ctY=(tMinY+tMaxY)/2,ctZ=(tMinZ+tMaxZ)/2;
+
+var scanW=sxMax-sxMin,scanH=syMax-syMin,scanD=szMax-szMin;
+var bimW=bxMax-bxMin,bimH=byMax-byMin,bimD=bzMax-bzMin;
+
+// 用原始数据算范围（不加转换），看扫描和BIM是否在同一个坐标系
+var scanRawMinX=1e9,scanRawMaxX=-1e9,scanRawMinY=1e9,scanRawMaxY=-1e9,scanRawMinZ=1e9,scanRawMaxZ=-1e9;
+for(var i=0;i<scanRaw.length;i+=3){
+  var x=scanRaw[i],y=scanRaw[i+1],z=scanRaw[i+2];
+  if(x<scanRawMinX)scanRawMinX=x;if(x>scanRawMaxX)scanRawMaxX=x;
+  if(y<scanRawMinY)scanRawMinY=y;if(y>scanRawMaxY)scanRawMaxY=y;
+  if(z<scanRawMinZ)scanRawMinZ=z;if(z>scanRawMaxZ)scanRawMaxZ=z;
+}
+var bimRawMinX=1e9,bimRawMaxX=-1e9,bimRawMinY=1e9,bimRawMaxY=-1e9,bimRawMinZ=1e9,bimRawMaxZ=-1e9;
+for(var i=0;i<bimRaw.length;i+=3){
+  var x=bimRaw[i],y=bimRaw[i+1],z=bimRaw[i+2];
+  if(x<bimRawMinX)bimRawMinX=x;if(x>bimRawMaxX)bimRawMaxX=x;
+  if(y<bimRawMinY)bimRawMinY=y;if(y>bimRawMaxY)bimRawMaxY=y;
+  if(z<bimRawMinZ)bimRawMinZ=z;if(z>bimRawMaxZ)bimRawMaxZ=z;
+}
+
+document.getElementById('info').innerHTML=
+  '<span style="color:#ff0">扫描原始坐标</span>: '+nScan.toLocaleString()+'点<br>'+
+  'X:['+Math.round(scanRawMinX)+'~'+Math.round(scanRawMaxX)+'] '+
+  'Y:['+Math.round(scanRawMinY)+'~'+Math.round(scanRawMaxY)+'] '+
+  'Z:['+Math.round(scanRawMinZ)+'~'+Math.round(scanRawMaxZ)+']mm<br>'+
+  '<span style="color:#4af">BIM原始坐标</span>: '+nBim.toLocaleString()+'顶点<br>'+
+  'X:['+Math.round(bimRawMinX)+'~'+Math.round(bimRawMaxX)+'] '+
+  'Y:['+Math.round(bimRawMinY)+'~'+Math.round(bimRawMaxY)+'] '+
+  'Z:['+Math.round(bimRawMinZ)+'~'+Math.round(bimRawMaxZ)+']mm<br>'+
+  (nScan>0&&nBim>0?'<b>坐标系差异</b>: ΔX='+Math.round((scanRawMinX+scanRawMaxX)/2-(bimRawMinX+bimRawMaxX)/2)+
+  ' ΔY='+Math.round((scanRawMinY+scanRawMaxY)/2-(bimRawMinY+bimRawMaxY)/2)+
+  ' ΔZ='+Math.round((scanRawMinZ+scanRawMaxZ)/2-(bimRawMinZ+bimRawMaxZ)/2)+'mm':
+  '<span style="color:#f88">缺少数据</span>');
+
+// ======= 场景 =======
+var scene=new THREE.Scene();
+scene.background=new THREE.Color(0x2a2a3e);
+scene.fog=new THREE.Fog(0x2a2a3e,maxDim*2,maxDim*5);
+
+var cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,10,500000);
+var target=new THREE.Vector3(ctX,ctY,ctZ);
+var renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+document.body.appendChild(renderer.domElement);
+
+// ======= 鼠标轨道控制 =======
+var isDown=false,lastX=0,lastY=0;
+var spherical=new THREE.Spherical(maxDim*1.4,Math.PI/3,Math.PI/4);
+renderer.domElement.addEventListener('mousedown',function(e){isDown=true;lastX=e.clientX;lastY=e.clientY;this.style.cursor='grabbing';});
+window.addEventListener('mouseup',function(){isDown=false;renderer.domElement.style.cursor='grab';});
+window.addEventListener('mousemove',function(e){
+  if(!isDown)return;
+  var dx=e.clientX-lastX,dy=e.clientY-lastY;
+  if(e.ctrlKey||e.button===2){
+    var lookDir=new THREE.Vector3().subVectors(target,cam.position).normalize();
+    var right=new THREE.Vector3().crossVectors(cam.up,lookDir).normalize();
+    var up=new THREE.Vector3().crossVectors(lookDir,right).normalize();
+    var ps=maxDim*0.0004;
+    target.add(right.multiplyScalar(-dx*ps)).add(up.multiplyScalar(dy*ps));
+  }else{
+    spherical.theta-=dx*0.005;
+    spherical.phi-=dy*0.005;
+    spherical.phi=Math.max(0.05,Math.min(Math.PI-0.05,spherical.phi));
+  }
+  lastX=e.clientX;lastY=e.clientY;
+});
+renderer.domElement.addEventListener('wheel',function(e){
+  spherical.radius*=1+Math.sign(e.deltaY)*0.1;
+  spherical.radius=Math.max(maxDim*0.02,Math.min(500000,spherical.radius));
+  e.preventDefault();
+},{passive:false});
+renderer.domElement.style.cursor='grab';
+renderer.domElement.addEventListener('contextmenu',function(e){e.preventDefault();});
+
+// ======= 光照 =======
+scene.add(new THREE.AmbientLight(0xffffff,0.55));
+var dl=new THREE.DirectionalLight(0xffffff,0.7);dl.position.set(1,1,0.8);scene.add(dl);
+var dl2=new THREE.DirectionalLight(0xffffff,0.4);dl2.position.set(-1,-0.5,-0.5);scene.add(dl2);
+
+// ======= 参考线 =======
+scene.add(new THREE.GridHelper(Math.max(maxDim*3,20000),50,0x444466,0x222244));
+var al=maxDim*0.25;
+scene.add(new THREE.ArrowHelper(new THREE.Vector3(1,0,0),new THREE.Vector3(tMinX,tMinY,tMinZ),al,0xff4444,al*0.04,al*0.02));
+scene.add(new THREE.ArrowHelper(new THREE.Vector3(0,1,0),new THREE.Vector3(tMinX,tMinY,tMinZ),al,0x44ff44,al*0.04,al*0.02));
+scene.add(new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(tMinX,tMinY,tMinZ),al,0x4488ff,al*0.04,al*0.02));
+
+// ======= BIM模型 =======
+if(bimVerts.length>0){
+  var bGeo=new THREE.BufferGeometry();
+  bGeo.setAttribute('position',new THREE.BufferAttribute(bimVerts,3));
+  bGeo.setIndex(bimTris);
+  // 合并重复顶点（消除平面上三角面的棱线）
+  bGeo=mergeVerticesInline(bGeo);
+  bGeo.computeVertexNormals();
+  var bMat=new THREE.MeshStandardMaterial({color:0x5599cc,transparent:true,opacity:0.45,roughness:0.7,metalness:0.1,side:THREE.FrontSide});
+  scene.add(new THREE.Mesh(bGeo,bMat));
+  // 轮廓线框（仅显示外轮廓，不显示每个三角面）
+  var edgeGeo=new THREE.EdgesGeometry(bGeo,15);
+  scene.add(new THREE.LineSegments(edgeGeo,new THREE.LineBasicMaterial({color:0x2266aa,transparent:true,opacity:0.3})));
+}
+
+// ======= 扫描数据 =======
+var sGeo=new THREE.BufferGeometry();
+sGeo.setAttribute('position',new THREE.BufferAttribute(scanVerts,3));
+
+if(scanTris.length===0 && scanVerts.length>0){
+  // === 点云模式 ===
+  // 1. 点云本身：橙黄色
+  var ptColors=new Float32Array(scanVerts.length);
+  for(var i=0;i<ptColors.length;i+=3){ptColors[i]=1;ptColors[i+1]=0.7;ptColors[i+2]=0.1;}
+  if(bimVerts.length>0){
+    // 有BIM→色差标注点云
+    var bimTriData=[];
+    for(var i=0;i<bimTris.length;i+=3){
+      var a=bimTris[i]*3,b=bimTris[i+1]*3,c=bimTris[i+2]*3;
+      bimTriData.push({cx:(bimVerts[a]+bimVerts[b]+bimVerts[c])/3,cy:(bimVerts[a+1]+bimVerts[b+1]+bimVerts[c+1])/3,cz:(bimVerts[a+2]+bimVerts[b+2]+bimVerts[c+2])/3});
+    }
+    for(var i=0;i<scanVerts.length;i+=3){
+      var bestD=1e9;
+      for(var j=0;j<bimTriData.length;j++){
+        var t=bimTriData[j];var dx=scanVerts[i]-t.cx,dy=scanVerts[i+1]-t.cy,dz=scanVerts[i+2]-t.cz;
+        var dd=dx*dx+dy*dy+dz*dz;if(dd<bestD)bestD=dd;
+      }
+      var d=Math.sqrt(bestD),c=Math.max(-1,Math.min(1,d/devMax));
+      ptColors[i]=c>0?c:0;ptColors[i+1]=1-Math.abs(c);ptColors[i+2]=c<0?-c:0;
+    }
+  }
+  sGeo.setAttribute('color',new THREE.BufferAttribute(ptColors,3));
+  var ptSize=nScan>500000?3:(nScan>50000?6:15);
+  scene.add(new THREE.Points(sGeo,new THREE.PointsMaterial({size:ptSize,vertexColors:true,sizeAttenuation:true})));
+
+  // 2. 扫描包围盒
+  var boxGeo=new THREE.BoxGeometry(sxMax-sxMin,syMax-syMin,szMax-szMin);
+  boxGeo.translate((sxMin+sxMax)/2,(syMin+syMax)/2,(szMin+szMax)/2);
+  scene.add(new THREE.Mesh(boxGeo,new THREE.MeshBasicMaterial({color:0xff8800,wireframe:true,transparent:true,opacity:0.4})));
+
+  // 色差统计（仅信息展示）
+  if(bimVerts.length>0 && nScan>100){
+    var sumD=0,minD=1e9,maxD=0;
+    var step=Math.max(1,Math.floor(nScan/2000));
+    for(var j=0;j<scanVerts.length;j+=step*3){
+      var bestD2=1e9;
+      for(var k=0;k<bimTriData.length;k++){
+        var t=bimTriData[k];var dx=scanVerts[j]-t.cx,dy=scanVerts[j+1]-t.cy,dz=scanVerts[j+2]-t.cz;
+        var dd=dx*dx+dy*dy+dz*dz;if(dd<bestD2)bestD2=dd;
+      }
+      var d=Math.sqrt(bestD2);sumD+=d;if(d<minD)minD=d;if(d>maxD)maxD=d;
+    }
+    var n=Math.floor(nScan/step);
+    if(n>0)document.getElementById('info').innerHTML+='<br>偏差: 最小'+Math.round(minD)+' 平均'+Math.round(sumD/n)+' 最大'+Math.round(maxD)+'mm';
+  }
+}else if(scanVerts.length>0){
+  // === STL网格模式 ===
+  sGeo.setIndex(scanTris);
+  sGeo.computeVertexNormals();
+  scene.add(new THREE.Mesh(sGeo,new THREE.MeshStandardMaterial({color:0xff8800,transparent:true,opacity:0.65,roughness:0.6,side:THREE.DoubleSide})));
+}
+
+// ======= 图例 =======
+setTimeout(function(){
+  var lg=document.getElementById('lg');if(!lg)return;
+  var ctx=lg.getContext('2d');
+  for(var y=0;y<180;y++){
+    var t=1-y/180,r=t>0.5?1:0,g=1-Math.abs(t*2-1),b=t<0.5?1:0;
+    ctx.fillStyle='rgb('+Math.round(r*255)+','+Math.round(g*255)+','+Math.round(b*255)+')';
+    ctx.fillRect(0,y,24,1);
+  }
+},100);
+
+// ======= 动画循环 =======
+function animate(){
+  requestAnimationFrame(animate);
+  cam.position.set(
+    target.x+spherical.radius*Math.sin(spherical.phi)*Math.cos(spherical.theta),
+    target.y+spherical.radius*Math.cos(spherical.phi),
+    target.z+spherical.radius*Math.sin(spherical.phi)*Math.sin(spherical.theta)
+  );
+  cam.lookAt(target);
+  renderer.render(scene,cam);
+}
+animate();
+window.addEventListener('resize',function(){
+  cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+}catch(e){
+  document.getElementById('loading').innerHTML='错误: '+e.message+'<br>行:'+e.lineNumber;
+}
+}
+</script></body></html>
