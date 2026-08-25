@@ -1,0 +1,77 @@
+{
+  "schema_id": "engineering-rule-profile",
+  "schema_version": "1.0.0",
+  "profile_id": "wall-p1-cn",
+  "profile_version": "1.0.0",
+  "status": "frozen-research-profile",
+  "scope": "p1_wall_legality_only",
+  "coordinate_policy": {
+    "length_unit": "mm",
+    "coordinate_grid_mm": 1,
+    "local_origin": "normalized_wall_axis_start",
+    "positive_direction": "normalized_wall_axis_end",
+    "cad_conversion_rounding": "round_half_even",
+    "max_conversion_error_mm": 0.5
+  },
+  "panel_interval_policy": {
+    "representation": "half_open",
+    "domain": "[0,length_mm)",
+    "adjacency": "end_i_equals_start_i_plus_1",
+    "cut_points_are_derived": true
+  },
+  "width_policy": {
+    "research_min_hard_width_mm": 900,
+    "research_preferred_min_width_mm": 1200,
+    "max_hard_width_source": "required_per_segment",
+    "named_transport_profiles": {
+      "wall_normal_2700": 2700,
+      "wall_special_4200": 4200,
+      "slab_reference_2500_not_in_p1": 2500
+    },
+    "implicit_plus_50_allowance": false
+  },
+  "opening_policy": {
+    "default_forbidden_margin_left_mm": 400,
+    "default_forbidden_margin_right_mm": 400,
+    "forbidden_interval_boundary": "open",
+    "center_cut_requires_explicit_policy": true,
+    "center_cut_auto_trigger": null,
+    "exception_scope": "referenced_intervals_only"
+  },
+  "node_policy": {
+    "allowed_constraint_types": ["hard", "soft", "ignored"],
+    "legacy_nodes_auto_migration": false
+  },
+  "exception_policy": {
+    "allow_short_wall_single_panel_when_declared": true,
+    "general_first_panel_exception": false,
+    "general_tail_panel_exception": false,
+    "exceptions_are_explicit": true
+  },
+  "candidate_policy": {
+    "solver_candidate_membership_is_legality_rule": false,
+    "restricted_candidate_optimum_label_required": true
+  },
+  "excluded_from_p1_legality": [
+    "slab_geometry",
+    "wall_slab_alignment",
+    "align_rate",
+    "cost_optimality",
+    "quality_preferences",
+    "reward",
+    "repair",
+    "solver_candidate_membership",
+    "global_mold_reuse",
+    "transport_packing",
+    "multi_wall_and_multi_floor_constraints"
+  ],
+  "precedence": [
+    "schema_and_reference_validity",
+    "ordered_continuous_coverage_and_positive_width",
+    "absolute_manufacturing_and_transport_limits",
+    "typed_hard_exclusions",
+    "explicit_qualified_exceptions",
+    "mandatory_seams",
+    "soft_warnings"
+  ]
+}

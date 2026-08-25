@@ -7,7 +7,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Net.Http;
+using System.IO;
 using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace Axisnetextr
 {
@@ -28,17 +31,38 @@ namespace Axisnetextr
         public static class SlicingConfig
         {
             public const double MinWallWidth = 900.0;
+            // 与 P1 适配器一致的毫米级几何容差，防止 900 mm 边界因 double 误差被误判。
+            public const double P1GeometryToleranceMm = 0.5;
             public const double MinSlabWidth = 1200.0;
             public const double AbsoluteMaxSlabWidth = 4200.0;
             public const double CornerGap = 10.0;
             public const int HttpTimeoutSeconds = 15;
             public const string ApiEndpoint = "http://127.0.0.1:8000/api/predict_segment";
+            public const string P5AApiEndpoint = "http://127.0.0.1:18081/api/p5a/predict_segment";
+            public const string P5AModelSha256 = "44d175fe0c001abcb456e42294b2d188ffa9097909b06d24d251911338483e71";
+            public const string P1ValidatorEndpoint = "http://127.0.0.1:8000/api/validate_p1";
+            public static readonly bool EnableInferenceCache = false;
             public const int MaxCacheSize = 2000;
         }
 
         public class SafeSegmentData
         {
             public string segment_id { get; set; }
+            public string correlation_id { get; set; }
+            // P5-C2 audit-only building mapping. These fields do not participate
+            // in inference, validation, candidate generation, or geometry edits.
+            [JsonIgnore] public string original_physical_wall_uid { get; set; }
+            [JsonIgnore] public string wall_stack_id { get; set; }
+            [JsonIgnore] public double storey_reference_elevation_mm { get; set; }
+            [JsonIgnore] public double physical_wall_bottom_elevation_mm { get; set; }
+            [JsonIgnore] public double physical_wall_top_elevation_mm { get; set; }
+            [JsonIgnore] public double vertical_joint_gap_from_storey_mm { get; set; }
+            [JsonIgnore] public double global_axis_start_x_mm { get; set; }
+            [JsonIgnore] public double global_axis_start_y_mm { get; set; }
+            [JsonIgnore] public double global_axis_end_x_mm { get; set; }
+            [JsonIgnore] public double global_axis_end_y_mm { get; set; }
+            [JsonIgnore] public double original_wall_local_start_mm { get; set; }
+            [JsonIgnore] public double original_wall_local_end_mm { get; set; }
             public double length { get; set; }
             public double max_limit { get; set; }
             public double optimal_modulus { get; set; }
@@ -53,7 +77,7 @@ namespace Axisnetextr
             public double distance_km { get; set; }
             public double wall_height { get; set; }
             public double wall_thickness { get; set; }
-            // 区域选择（新增: datong / jintang）
+            // 成本画像选择
             public string region { get; set; } = "datong";
             // 自定义覆盖（null=使用区域预设值）
             public double? custom_concrete_per_m3 { get; set; }
@@ -64,28 +88,7 @@ namespace Axisnetextr
 
             public string ToJsonString()
             {
-                string seamsStr = global_seams.Count > 0 ? string.Join(",", global_seams) : "";
-                string holesStr = holes.Count > 0 ? string.Join(",", holes) : "";
-                string holeWidthsStr = hole_widths.Count > 0 ? string.Join(",", hole_widths) : "";
-                string nodesStr = nodes.Count > 0 ? string.Join(",", nodes) : "";
-                string shapeStr = bev_shape.Count > 0 ? string.Join(",", bev_shape) : "";
-                string matrixStr = bev_matrix.Count > 0 ? string.Join(",", bev_matrix) : "";
-
-                // 构建 JSON，只输出非 null 的自定义字段
-                var customParts = new List<string>();
-                if (custom_concrete_per_m3.HasValue)
-                    customParts.Add($"\"custom_concrete_per_m3\":{custom_concrete_per_m3.Value}");
-                if (custom_rebar_per_ton.HasValue)
-                    customParts.Add($"\"custom_rebar_per_ton\":{custom_rebar_per_ton.Value}");
-                if (custom_bolt_per_set.HasValue)
-                    customParts.Add($"\"custom_bolt_per_set\":{custom_bolt_per_set.Value}");
-                if (custom_production_labor_per_m3.HasValue)
-                    customParts.Add($"\"custom_production_labor_per_m3\":{custom_production_labor_per_m3.Value}");
-                if (custom_installation_labor_per_m3.HasValue)
-                    customParts.Add($"\"custom_installation_labor_per_m3\":{custom_installation_labor_per_m3.Value}");
-                string customJson = customParts.Count > 0 ? "," + string.Join(",", customParts) : "";
-
-                return $"{{\"segment_id\":\"{segment_id}\", \"length\":{length}, \"max_limit\":{max_limit}, \"optimal_modulus\":{optimal_modulus}, \"global_seams\":[{seamsStr}], \"holes\":[{holesStr}], \"hole_widths\":[{holeWidthsStr}], \"nodes\":[{nodesStr}], \"bev_shape\":[{shapeStr}], \"bev_matrix\":[{matrixStr}], \"steel_price_per_kg\":{steel_price_per_kg}, \"distance_km\":{distance_km}, \"wall_height\":{wall_height}, \"wall_thickness\":{wall_thickness}, \"region\":\"{region}\"{customJson}}}";
+                return JsonConvert.SerializeObject(this, Formatting.None);
             }
         }
 
@@ -211,11 +214,19 @@ namespace Axisnetextr
             public double AlignRate { get; set; }
             public double CostScore { get; set; }
             public double FinalScore { get; set; }
+            public string AlgorithmMode { get; set; } = "unknown";
+            public string ModelSha256 { get; set; } = "not_reported";
+            public int UpstreamInferenceCount { get; set; }
+            public int RawAgentFeasibleCount { get; set; }
+            public int RawAgentInfeasibleCount { get; set; }
+            public int AcceptedServerCutCount { get; set; }
+            public int CSharpRepairOperationCount { get; set; }
+            public Dictionary<string, int> SelectedSourceCounts { get; set; } = new Dictionary<string, int>();
         }
 
         public interface ISlicingAlgorithm
         {
-            Task<List<double>> CalculateSegmentAsync(SafeSegmentData segmentData);
+            Task<P1AlgorithmResult> CalculateSegmentAsync(SafeSegmentData segmentData);
         }
 
         public interface ISchemeScoringStrategy
@@ -226,37 +237,91 @@ namespace Axisnetextr
         public class DrlSlicingAlgorithm : ISlicingAlgorithm
         {
             private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(SlicingConfig.HttpTimeoutSeconds) };
-            private Dictionary<string, List<double>> _dlActionCache = new Dictionary<string, List<double>>();
+            private readonly Dictionary<string, P1AlgorithmResult> _dlActionCache = new Dictionary<string, P1AlgorithmResult>();
+            private readonly string _apiEndpoint;
+            private readonly string _requiredSelectedSource;
+            private readonly string _expectedModelSha256;
+            public bool StrictNoFallback { get; }
+            public string ModeLabel { get; }
 
-            public async Task<List<double>> CalculateSegmentAsync(SafeSegmentData segmentData)
+            public DrlSlicingAlgorithm(string apiEndpoint = null, string requiredSelectedSource = null,
+                string expectedModelSha256 = null, bool strictNoFallback = false,
+                string modeLabel = "生产模式（旧PPO/规则自动择优）")
+            {
+                _apiEndpoint = string.IsNullOrWhiteSpace(apiEndpoint) ? SlicingConfig.ApiEndpoint : apiEndpoint;
+                _requiredSelectedSource = requiredSelectedSource;
+                _expectedModelSha256 = expectedModelSha256;
+                StrictNoFallback = strictNoFallback;
+                ModeLabel = modeLabel;
+            }
+
+            public async Task<P1AlgorithmResult> CalculateSegmentAsync(SafeSegmentData segmentData)
             {
                 int bevFingerprint = segmentData.bev_matrix != null && segmentData.bev_matrix.Count > 0
                     ? segmentData.bev_matrix.Take(16).Aggregate(0, (hash, val) => hash * 31 + val)
                     : 0;
-                string cacheKey = $"seg_{Math.Round(segmentData.length,1)}_{segmentData.max_limit}_{bevFingerprint}_{string.Join("_", segmentData.global_seams)}";
-                if (_dlActionCache.TryGetValue(cacheKey, out var cachedCuts)) return cachedCuts;
-                List<double> cuts = new List<double>();
+                string cacheKey = $"seg_{segmentData.segment_id}_{Math.Round(segmentData.length, 1)}_{segmentData.max_limit}_{bevFingerprint}_{string.Join("_", segmentData.global_seams)}";
+                if (SlicingConfig.EnableInferenceCache && _dlActionCache.TryGetValue(cacheKey, out var cachedResult))
+                    return cachedResult;
+
                 try
                 {
+                    if (string.IsNullOrWhiteSpace(segmentData.correlation_id))
+                        segmentData.correlation_id = P1ContractBridge.CreateCorrelationId(segmentData.segment_id);
                     var content = new StringContent(segmentData.ToJsonString(), Encoding.UTF8, "application/json");
-                    HttpResponseMessage response = await _httpClient.PostAsync(SlicingConfig.ApiEndpoint, content);
+                    HttpResponseMessage response = await _httpClient.PostAsync(_apiEndpoint, content);
                     response.EnsureSuccessStatusCode();
-                    string res = await response.Content.ReadAsStringAsync();
-                    string search = "\"cut_points\":";
-                    int idx = res.IndexOf(search);
-                    if (idx > 0) {
-                        int start = res.IndexOf('[', idx); int end = res.IndexOf(']', start);
-                        if (start > 0 && end > start) {
-                            string arrayStr = res.Substring(start + 1, end - start - 1);
-                            if (!string.IsNullOrWhiteSpace(arrayStr)) {
-                                foreach (var s in arrayStr.Split(',')) { if (double.TryParse(s.Trim(), out double val)) cuts.Add(val); }
-                            }
-                            if (_dlActionCache.Count >= SlicingConfig.MaxCacheSize) _dlActionCache.Clear();
-                            _dlActionCache[cacheKey] = cuts;
-                        }
+                    string responseText = await response.Content.ReadAsStringAsync();
+                    JObject responseJson = JObject.Parse(responseText);
+                    if (!string.Equals((string)responseJson["status"], "success", StringComparison.Ordinal))
+                        throw new InvalidDataException((string)responseJson["message"] ?? "Prediction service returned a non-success status.");
+
+                    List<double> rawAgentCuts = responseJson["agent_raw_cut_points"] is JArray rawArray
+                        ? rawArray.Values<double>().ToList()
+                        : new List<double>();
+                    List<double> selectedCuts = responseJson["cut_points"] is JArray selectedArray
+                        ? selectedArray.Values<double>().ToList()
+                        : new List<double>();
+                    string selectedSource = (string)responseJson["selected_source"] ?? "legacy_or_unknown";
+                    string responseCorrelationId = (string)responseJson["correlation_id"];
+                    if (!string.Equals(responseCorrelationId, segmentData.correlation_id, StringComparison.Ordinal))
+                        throw new InvalidDataException("Prediction correlation_id does not match the request.");
+                    JObject inferenceProvenance = responseJson["provenance"] as JObject
+                        ?? throw new InvalidDataException("Prediction response does not contain provenance.");
+                    if (!string.Equals((string)inferenceProvenance["schema_id"],
+                        "axisnetextr-inference-provenance", StringComparison.Ordinal))
+                        throw new InvalidDataException("Prediction provenance schema_id is invalid.");
+                    if (!string.Equals((string)inferenceProvenance["correlation_id"],
+                        responseCorrelationId, StringComparison.Ordinal))
+                        throw new InvalidDataException("Prediction provenance correlation_id does not match.");
+                    if (!string.Equals((string)inferenceProvenance["selected_source"],
+                        selectedSource, StringComparison.Ordinal))
+                        throw new InvalidDataException("Prediction provenance selected_source does not match.");
+                    if ((bool?)inferenceProvenance["model_loaded"] == true &&
+                        string.IsNullOrWhiteSpace((string)inferenceProvenance["model_sha256"]))
+                        throw new InvalidDataException("Loaded model provenance does not contain model_sha256.");
+                    if (!string.IsNullOrWhiteSpace(_requiredSelectedSource) &&
+                        !string.Equals(selectedSource, _requiredSelectedSource, StringComparison.Ordinal))
+                        throw new InvalidDataException("Strict experiment mode rejected selected_source=" + selectedSource + ".");
+                    if (!string.IsNullOrWhiteSpace(_expectedModelSha256) &&
+                        !string.Equals((string)inferenceProvenance["model_sha256"], _expectedModelSha256, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Strict experiment mode rejected an unexpected model SHA-256.");
+                    P1AlgorithmResult result = await P1ContractBridge.ValidatePredictionAsync(
+                        segmentData, rawAgentCuts, selectedCuts, selectedSource,
+                        responseCorrelationId, inferenceProvenance, _httpClient);
+
+                    if (SlicingConfig.EnableInferenceCache)
+                    {
+                        if (_dlActionCache.Count >= SlicingConfig.MaxCacheSize) _dlActionCache.Clear();
+                        _dlActionCache[cacheKey] = result;
                     }
-                } catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[CNN 接口异常] : {ex.Message}"); }
-                return cuts;
+                    return result;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[P1/AI 接口异常] : {ex.Message}");
+                    return P1AlgorithmResult.Failed(ex.Message);
+                }
             }
         }
 
@@ -382,6 +447,11 @@ namespace Axisnetextr
 
                 if (originalSlabs.Count == 0 && originalWalls.Count == 0) return ("未找到宏观骨架。", null);
 
+                if (_algorithm is P5C2PrescribedAlgorithm p5c2Algorithm)
+                    p5c2Algorithm.ValidateCurrentModel(originalWalls, originalSlabs);
+                else if (_algorithm is P5C3PrescribedAlgorithm p5c3Algorithm)
+                    p5c3Algorithm.ValidateCurrentModel(originalWalls, originalSlabs);
+
                 HashSet<string> outerWallIds = DetectOuterWalls(originalWalls);
                 HashSet<string> parapetWallIds = DetectParapetWalls(originalWalls, outerWallIds);
 
@@ -392,6 +462,20 @@ namespace Axisnetextr
                 // === 跨楼层 WallStack 构建 + 切点求解（替换逐墙 DRL） ===
                 var wallStacks = BuildWallStacks(originalWalls);
                 ResolveCutPoints(wallStacks, originalHoles);
+
+                // P5-C1：只读建立整栋建筑关系图，不修改任何构件或切点。
+                BuildingCoordinationGraphAudit.Result coordinationGraph = null;
+                string coordinationGraphError = null;
+                try
+                {
+                    coordinationGraph = BuildingCoordinationGraphAudit.BuildAndWrite(
+                        originalWalls, originalSlabs, originalHoles, wallStacks, originalToViewId);
+                }
+                catch (Exception ex)
+                {
+                    coordinationGraphError = ex.Message;
+                    System.Diagnostics.Debug.WriteLine("[P5-C1 graph audit failed] " + ex);
+                }
                 // wallUid → 该墙所属 WallStack 的候选切点位置（距 AxisStart）
                 var wallCutLookup = new Dictionary<string, List<double>>();
                 foreach (var ws in wallStacks)
@@ -417,6 +501,15 @@ namespace Axisnetextr
                     XPriority = currentXPriority,
                     OuterWallSeamCount = 0
                 };
+                if (_algorithm is DrlSlicingAlgorithm configuredAlgorithm)
+                    sData.AlgorithmMode = configuredAlgorithm.ModeLabel;
+                else if (_algorithm is P5C2PrescribedAlgorithm)
+                    sData.AlgorithmMode = P5C2PrescribedAlgorithm.ModeLabel;
+                else if (_algorithm is P5C3PrescribedAlgorithm)
+                {
+                    sData.AlgorithmMode = P5C3PrescribedAlgorithm.ModeLabel;
+                    sData.ModelSha256 = P5C3PrescribedAlgorithm.ExpectedModelSha256;
+                }
                 foreach (var axis in originalAxes) { sData.ElementsWithView.Add(new Tuple<DbElement, string>(axis.EleCopy(true), originalToViewId[axis])); }
 
                     // ============================================================
@@ -638,10 +731,11 @@ namespace Axisnetextr
 
                             // WallStack 对齐切点作为 AI 柔性参考，不混入刚性池
                             List<double> softSeams = new List<double>();
+                            var wallStack = wallStacks.FirstOrDefault(
+                                s => s.PhysicalWalls.Any(pw => pw.UniqueId == pass1.OrigMacroWallId));
                             if (stackCutLookup.TryGetValue(pass1.OrigMacroWallId, out var axisCuts))
                             {
-                                var ws = wallStacks.FirstOrDefault(s => s.PhysicalWalls.Any(pw => pw.UniqueId == pass1.OrigMacroWallId));
-                                double axisOffset = ws != null ? ProjectLength(ws.AxisStart, ws.Direction, pass1.PhysStart) : 0.0;
+                                double axisOffset = wallStack != null ? ProjectLength(wallStack.AxisStart, wallStack.Direction, pass1.PhysStart) : 0.0;
                                 foreach (double c in axisCuts)
                                 {
                                     double local = c - axisOffset;
@@ -659,21 +753,14 @@ namespace Axisnetextr
 
                             var floorWalls = elevGroup.Select(p => p.Wall).ToList();
 
-                            // 短墙提前短路：整墙不超限宽 → 不走AI，直接整板
-                            List<double> compCuts;
-                            if (pass1.PhysLen <= maxAllowWidth + 50.0)
-                            {
-                                compCuts = new List<double> { 0.0, pass1.PhysLen };
-                            }
-                            else
-                            {
-                                compCuts = await ApplyModulusSplitsAsync(
+                            // 所有墙段都经过最终 P1 验证；短墙也不能绕过契约门。
+                            List<double> compCuts = await ApplyModulusSplitsAsync(
                                     mergedCuts, pass1.ForbiddenZones,
                                     pass1.PhysLen, optimalModulus, maxAllowWidth,
-                                    _algorithm, softSeams,
+                                    _algorithm, sData, softSeams,
                                     pass1.Wall, pass1.PhysStart, pass1.PhysEnd, intersectingHoles, floorWalls,
+                                    pass1.OrigMacroWall, wallStack, currentElev,
                                     steelPricePerKg, distanceKm, region);
-                            }
 
                             foreach (double cut in compCuts)
                             {
@@ -814,6 +901,11 @@ namespace Axisnetextr
                         if (layLen - slabCuts.Last() > 10.0)
                             slabCuts.Add(layLen);
 
+                        if (_algorithm is P5C2PrescribedAlgorithm prescribedAlgorithm)
+                            slabCuts = prescribedAlgorithm.GetSlabCuts(slab.UniqueId, layLen);
+                        else if (_algorithm is P5C3PrescribedAlgorithm p5c3PrescribedAlgorithm)
+                            slabCuts = p5c3PrescribedAlgorithm.GetSlabCuts(slab.UniqueId, layLen);
+
                         // 创建拆分后的楼板
                         for (int i = 0; i < slabCuts.Count - 1; i++)
                         {
@@ -861,6 +953,23 @@ namespace Axisnetextr
 
                 string transType = sData.IsSpecialTransport ? "特种超宽运输 (限宽4.2m)" : "常规标准运输 (限宽2.7m)";
                 finalReport.AppendLine($"══════ 构件拆分方案 ══════");
+                finalReport.AppendLine($"算法模式：{sData.AlgorithmMode}");
+                finalReport.AppendLine($"模型SHA-256：{sData.ModelSha256}");
+                finalReport.AppendLine($"上游推理：{sData.UpstreamInferenceCount} 次；原始可行/不可行：{sData.RawAgentFeasibleCount}/{sData.RawAgentInfeasibleCount}");
+                finalReport.AppendLine($"算法来源：{string.Join(", ", sData.SelectedSourceCounts.Select(x => x.Key + "=" + x.Value))}");
+                finalReport.AppendLine($"服务切点采纳：{sData.AcceptedServerCutCount}；C#修复操作：{sData.CSharpRepairOperationCount}");
+                if (coordinationGraph != null)
+                {
+                    finalReport.AppendLine($"P5-C1关系图：楼层{coordinationGraph.StoreyCount}，墙组{coordinationGraph.WallStackCount}（跨层{coordinationGraph.MultiStoreyStackCount}），楼板{coordinationGraph.SlabCount}");
+                    finalReport.AppendLine($"墙组语义：按位置关系归组；同层多墙关系{coordinationGraph.SameStoreyMultiWallGroupCount}处（涉及墙组{coordinationGraph.SameStoreyMultiWallStackCount}，允许，已记录覆盖拓扑）");
+                    finalReport.AppendLine($"支撑关系：确认{coordinationGraph.ConfirmedSupportEdgeCount}，候选{coordinationGraph.CandidateSupportEdgeCount}，未解析楼板{coordinationGraph.UnresolvedSlabCount}；完整性：{(coordinationGraph.IntegrityPassed ? "通过" : "失败")}");
+                    finalReport.AppendLine($"关系图SHA-256：{coordinationGraph.GraphSha256}");
+                    finalReport.AppendLine($"关系图审计：{coordinationGraph.AuditPath}");
+                }
+                else
+                {
+                    finalReport.AppendLine($"P5-C1关系图：生成失败（{coordinationGraphError}）");
+                }
                 finalReport.AppendLine($"钢板钢号：{steelGrade}（{steelPricePerKg:F1}元/kg）");
                 finalReport.AppendLine($"运输距离：{distanceKm:F0} km");
                 finalReport.AppendLine($"运输方式：{transType}");
@@ -1356,10 +1465,17 @@ namespace Axisnetextr
             private async Task<List<double>> ApplyModulusSplitsAsync(
                 List<double> cleanRigidCuts, List<Tuple<double, double>> forbiddenZones,
                 double physLen, double modulus, double maxAllowWidth,
-                ISlicingAlgorithm algorithm, List<double> softSeams,
+                ISlicingAlgorithm algorithm, SchemeData schemeData, List<double> softSeams,
                 EbWallPanel wall, DbPt physStart, DbPt physEnd, List<EbWallHole> intersectingHoles, List<EbWallPanel> floorWalls,
+                EbWallPanel originalPhysicalWall, WallStack wallStack, double storeyElevationMm,
                 double steelPricePerKg, double distanceKm, string region = "datong")
             {
+                DbPt originalAxisStart = originalPhysicalWall != null ? GetAxisStart(originalPhysicalWall) : physStart;
+                DbPt originalAxisEnd = originalPhysicalWall != null ? GetAxisEnd(originalPhysicalWall) : physEnd;
+                DbPt originalDirection = GetDir(originalAxisStart, originalAxisEnd);
+                double originalLocalStart = ProjectLength(originalAxisStart, originalDirection, physStart);
+                double originalLocalEnd = ProjectLength(originalAxisStart, originalDirection, physEnd);
+                DbPt fullDirectionForAudit = GetDir(physStart, physEnd);
                 // ============================================================
                 // 0. 局部带状鸟瞰图 (Local Strip BEV) 生成 —— 每面墙一次
                 // ============================================================
@@ -1389,11 +1505,13 @@ namespace Axisnetextr
                     System.Diagnostics.Debug.WriteLine("[BEV Camera] 生成失败: " + ex.Message);
                 }
 
-                // 短墙保护：整墙不超限宽 → 直接整板输出
-                if (physLen <= maxAllowWidth + 50.0)
-                    return new List<double> { 0.0, physLen };
-
                 List<double> finalSafeCuts = new List<double> { cleanRigidCuts[0] };
+                var upstreamInference = new JArray();
+                int acceptedServerCutCount = 0;
+                int csharpForbiddenAdjustmentCount = 0;
+                int csharpFallbackCutCount = 0;
+                int csharpMergeRemovedCount = 0;
+                int csharpTailRepairCount = 0;
                 for (int i = 0; i < cleanRigidCuts.Count - 1; i++)
                 {
                     double start = cleanRigidCuts[i];
@@ -1408,7 +1526,9 @@ namespace Axisnetextr
                             : new List<double>();
 
                         // 1b. 提取局部节点与洞口一维坐标
-                        List<double> localNodes = cleanRigidCuts.Where(c => c > 10.0 && c < physLen - 10.0).Select(c => Math.Round(c - start, 1)).ToList();
+                        List<double> localNodes = cleanRigidCuts
+                            .Where(c => c > start + 10.0 && c < end - 10.0)
+                            .Select(c => Math.Round(c - start, 1)).ToList();
                         List<double> localHoles = new List<double>();
                         List<double> localHoleWidths = new List<double>();
                         foreach(var h in intersectingHoles) {
@@ -1422,7 +1542,19 @@ namespace Axisnetextr
 
                         // 2. 呼叫 AI 进行多目标对缝寻优
                         var req = new SafeSegmentData {
-                            segment_id = Guid.NewGuid().ToString().Substring(0,8),
+                            segment_id = P1ContractBridge.BuildStableSegmentId(wall.UniqueId, start, end),
+                            original_physical_wall_uid = originalPhysicalWall?.UniqueId,
+                            wall_stack_id = wallStack?.StackId,
+                            storey_reference_elevation_mm = Math.Round(storeyElevationMm, 0),
+                            physical_wall_bottom_elevation_mm = Math.Round(originalPhysicalWall?.BotBaseElev ?? wall.BotBaseElev, 0),
+                            physical_wall_top_elevation_mm = Math.Round(originalPhysicalWall?.TopBaseElev ?? wall.TopBaseElev, 0),
+                            vertical_joint_gap_from_storey_mm = Math.Round((originalPhysicalWall?.BotBaseElev ?? wall.BotBaseElev) - storeyElevationMm, 0),
+                            global_axis_start_x_mm = Math.Round(physStart.X + fullDirectionForAudit.X * start, 3),
+                            global_axis_start_y_mm = Math.Round(physStart.Y + fullDirectionForAudit.Y * start, 3),
+                            global_axis_end_x_mm = Math.Round(physStart.X + fullDirectionForAudit.X * end, 3),
+                            global_axis_end_y_mm = Math.Round(physStart.Y + fullDirectionForAudit.Y * end, 3),
+                            original_wall_local_start_mm = Math.Round(originalLocalStart + start, 3),
+                            original_wall_local_end_mm = Math.Round(originalLocalStart + end, 3),
                             length = Math.Round(span, 1), max_limit = maxAllowWidth, optimal_modulus = modulus,
                             global_seams = localSeams,
                             holes = localHoles, hole_widths = localHoleWidths, nodes = localNodes,
@@ -1433,7 +1565,40 @@ namespace Axisnetextr
                             wall_thickness = Math.Round(wall.Thickness, 0),
                             region = region
                         };
-                        List<double> aiCuts = await algorithm.CalculateSegmentAsync(req);
+                        P1AlgorithmResult aiResult = await algorithm.CalculateSegmentAsync(req);
+                        if (algorithm is DrlSlicingAlgorithm strictAlgorithm && strictAlgorithm.StrictNoFallback &&
+                            (aiResult == null || aiResult.RawAgentValidation == null || !aiResult.RawAgentValidation.IsFeasible ||
+                             aiResult.ServerSelectedValidation == null || !aiResult.ServerSelectedValidation.IsFeasible))
+                        {
+                            string detail = aiResult?.RawAgentValidation?.Report?["adapter_error"]?.ToString()
+                                ?? aiResult?.ServerSelectedValidation?.Report?["adapter_error"]?.ToString()
+                                ?? "P4-B response was absent or infeasible.";
+                            throw new InvalidOperationException("P4-B strict mode stopped without C# fallback: " + detail);
+                        }
+                        List<double> aiCuts = aiResult != null
+                            ? aiResult.ValidatedDeploymentCuts
+                            : new List<double>();
+                        if (aiResult != null)
+                        {
+                            schemeData.UpstreamInferenceCount++;
+                            if (aiResult.RawAgentValidation?.IsFeasible == true) schemeData.RawAgentFeasibleCount++;
+                            else schemeData.RawAgentInfeasibleCount++;
+                            string sourceKey = aiResult.SelectedSource ?? "unknown";
+                            schemeData.SelectedSourceCounts[sourceKey] = schemeData.SelectedSourceCounts.TryGetValue(sourceKey, out int sourceCount) ? sourceCount + 1 : 1;
+                            string modelSha = (string)aiResult.InferenceProvenance?["model_sha256"];
+                            if (!string.IsNullOrWhiteSpace(modelSha)) schemeData.ModelSha256 = modelSha;
+                            System.Diagnostics.Debug.WriteLine(
+                                $"[P1] source={aiResult.SelectedSource}, raw_feasible={aiResult.RawAgentValidation?.IsFeasible}, selected_feasible={aiResult.ServerSelectedValidation?.IsFeasible}");
+                            upstreamInference.Add(new JObject
+                            {
+                                ["correlation_id"] = aiResult.CorrelationId,
+                                ["local_segment_id"] = req.segment_id,
+                                ["selected_source"] = aiResult.SelectedSource,
+                                ["raw_agent_feasible"] = aiResult.RawAgentValidation?.IsFeasible,
+                                ["server_selected_feasible"] = aiResult.ServerSelectedValidation?.IsFeasible,
+                                ["inference_provenance"] = aiResult.InferenceProvenance?.DeepClone(),
+                            });
+                        }
 
                         // 3. 吸纳 AI 切点并执行雷区防撞安检
                         if (aiCuts != null && aiCuts.Count > 0)
@@ -1441,12 +1606,22 @@ namespace Axisnetextr
                             foreach (double rawAiCut in aiCuts)
                             {
                                 double proposedCut = start + rawAiCut;
+                                double originalProposedCut = proposedCut;
                                 foreach (var fz in forbiddenZones) {
                                     if (proposedCut > fz.Item1 && proposedCut < fz.Item2)
                                         proposedCut = (proposedCut - fz.Item1 < fz.Item2 - proposedCut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
                                 }
-                                if (proposedCut - finalSafeCuts.Last() >= SlicingConfig.MinWallWidth && end - proposedCut >= SlicingConfig.MinWallWidth)
-                                    finalSafeCuts.Add(Math.Round(proposedCut / 10.0) * 10.0);
+                                if (Math.Abs(proposedCut - originalProposedCut) > 0.5)
+                                    csharpForbiddenAdjustmentCount++;
+                                if (proposedCut - finalSafeCuts.Last() + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth &&
+                                    end - proposedCut + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth)
+                                {
+                                    double acceptedCut = algorithm is P5C2PrescribedAlgorithm || algorithm is P5C3PrescribedAlgorithm
+                                        ? Math.Round(proposedCut, 1)
+                                        : Math.Round(proposedCut / 10.0) * 10.0;
+                                    finalSafeCuts.Add(acceptedCut);
+                                    acceptedServerCutCount++;
+                                }
                             }
                         }
 
@@ -1465,8 +1640,12 @@ namespace Axisnetextr
                                     if (cut > fz.Item1 && cut < fz.Item2)
                                         cut = (cut - fz.Item1 < fz.Item2 - cut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
                                 }
-                                if (cut - finalSafeCuts.Last() >= SlicingConfig.MinWallWidth && end - cut >= SlicingConfig.MinWallWidth)
+                                if (cut - finalSafeCuts.Last() + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth &&
+                                    end - cut + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth)
+                                {
                                     finalSafeCuts.Add(Math.Round(cut / 10.0) * 10.0);
+                                    csharpFallbackCutCount++;
+                                }
                             }
                         }
                     }
@@ -1478,18 +1657,119 @@ namespace Axisnetextr
                 {
                     for (int i = finalSafeCuts.Count - 2; i >= 1; i--)
                     {
-                        if (finalSafeCuts[i + 1] - finalSafeCuts[i - 1] <= maxAllowWidth)
+                        bool isMandatoryRigidCut = cleanRigidCuts.Any(rigid => Math.Abs(rigid - finalSafeCuts[i]) <= 0.5);
+                        if (!isMandatoryRigidCut && finalSafeCuts[i + 1] - finalSafeCuts[i - 1] <= maxAllowWidth)
+                        {
                             finalSafeCuts.RemoveAt(i);
+                            csharpMergeRemovedCount++;
+                        }
                     }
                 }
 
                 // 防碎尾与去重
                 if (finalSafeCuts.Count > 1 && Math.Abs(finalSafeCuts.Last() - physLen) < 1.0) {
-                    if (physLen - finalSafeCuts[finalSafeCuts.Count - 2] < SlicingConfig.MinWallWidth) finalSafeCuts.RemoveAt(finalSafeCuts.Count - 2);
+                    if (physLen - finalSafeCuts[finalSafeCuts.Count - 2] + SlicingConfig.P1GeometryToleranceMm < SlicingConfig.MinWallWidth)
+                    {
+                        finalSafeCuts.RemoveAt(finalSafeCuts.Count - 2);
+                        csharpTailRepairCount++;
+                    }
                 }
                 if (Math.Abs(finalSafeCuts.Last() - physLen) > 1.0) finalSafeCuts.Add(physLen);
 
-                return finalSafeCuts.Distinct().OrderBy(x => x).ToList();
+                int csharpDeduplicatedCutCount = finalSafeCuts.Count - finalSafeCuts.Distinct().Count();
+                List<double> deploymentCuts = finalSafeCuts.Distinct().OrderBy(x => x).ToList();
+                var deploymentHoles = new List<double>();
+                var deploymentHoleWidths = new List<double>();
+                DbPt fullDirection = GetDir(physStart, physEnd);
+                foreach (EbWallHole opening in intersectingHoles ?? new List<EbWallHole>())
+                {
+                    DbPt openingMid = new DbPt(
+                        (opening.ConPts[0].X + opening.ConPts[1].X) / 2.0,
+                        (opening.ConPts[0].Y + opening.ConPts[1].Y) / 2.0,
+                        opening.ConPts[0].Z);
+                    double position = ProjectLength(physStart, fullDirection, openingMid);
+                    if (position > 0.0 && position < physLen)
+                    {
+                        deploymentHoles.Add(position);
+                        deploymentHoleWidths.Add(opening.OpeningWidth);
+                    }
+                }
+                var deploymentRequest = new SafeSegmentData
+                {
+                    segment_id = P1ContractBridge.BuildStableSegmentId(wall.UniqueId, 0.0, physLen),
+                    original_physical_wall_uid = originalPhysicalWall?.UniqueId,
+                    wall_stack_id = wallStack?.StackId,
+                    storey_reference_elevation_mm = Math.Round(storeyElevationMm, 0),
+                    physical_wall_bottom_elevation_mm = Math.Round(originalPhysicalWall?.BotBaseElev ?? wall.BotBaseElev, 0),
+                    physical_wall_top_elevation_mm = Math.Round(originalPhysicalWall?.TopBaseElev ?? wall.TopBaseElev, 0),
+                    vertical_joint_gap_from_storey_mm = Math.Round((originalPhysicalWall?.BotBaseElev ?? wall.BotBaseElev) - storeyElevationMm, 0),
+                    global_axis_start_x_mm = Math.Round(physStart.X, 3),
+                    global_axis_start_y_mm = Math.Round(physStart.Y, 3),
+                    global_axis_end_x_mm = Math.Round(physEnd.X, 3),
+                    global_axis_end_y_mm = Math.Round(physEnd.Y, 3),
+                    original_wall_local_start_mm = Math.Round(originalLocalStart, 3),
+                    original_wall_local_end_mm = Math.Round(originalLocalEnd, 3),
+                    length = physLen,
+                    max_limit = maxAllowWidth,
+                    optimal_modulus = modulus,
+                    global_seams = softSeams != null ? new List<double>(softSeams) : new List<double>(),
+                    holes = deploymentHoles,
+                    hole_widths = deploymentHoleWidths,
+                    nodes = cleanRigidCuts.Where(c => c > 0.0 && c < physLen).ToList(),
+                    wall_height = wall.TopBaseElev - wall.BotBaseElev,
+                    wall_thickness = wall.Thickness,
+                    steel_price_per_kg = steelPricePerKg,
+                    distance_km = distanceKm,
+                    region = region,
+                };
+                deploymentRequest.correlation_id = P1ContractBridge.CreateCorrelationId(deploymentRequest.segment_id);
+                var selectedSourceCounts = new JObject();
+                foreach (JObject upstream in upstreamInference.OfType<JObject>())
+                {
+                    string source = (string)upstream["selected_source"] ?? "unknown";
+                    selectedSourceCounts[source] = ((int?)selectedSourceCounts[source] ?? 0) + 1;
+                }
+                int csharpRepairOperationCount = csharpForbiddenAdjustmentCount +
+                    csharpFallbackCutCount + csharpMergeRemovedCount +
+                    csharpTailRepairCount + csharpDeduplicatedCutCount;
+                schemeData.AcceptedServerCutCount += acceptedServerCutCount;
+                schemeData.CSharpRepairOperationCount += csharpRepairOperationCount;
+                string contributionClassification = upstreamInference.Count == 0
+                    ? "rule_only_no_agent_call"
+                    : csharpRepairOperationCount > 0
+                        ? "mixed_server_selection_and_csharp_repair"
+                        : "server_selection_with_rigid_rule_framework";
+                var deploymentAuditContext = new JObject
+                {
+                    ["correlation_id"] = deploymentRequest.correlation_id,
+                    ["contribution_stage"] = "csharp_repaired",
+                    ["contribution_classification"] = contributionClassification,
+                    ["upstream_inference_count"] = upstreamInference.Count,
+                    ["selected_source_counts"] = selectedSourceCounts,
+                    ["accepted_server_cut_count"] = acceptedServerCutCount,
+                    ["csharp_forbidden_adjustment_count"] = csharpForbiddenAdjustmentCount,
+                    ["csharp_fallback_cut_count"] = csharpFallbackCutCount,
+                    ["csharp_merge_removed_count"] = csharpMergeRemovedCount,
+                    ["csharp_tail_repair_count"] = csharpTailRepairCount,
+                    ["csharp_deduplicated_cut_count"] = csharpDeduplicatedCutCount,
+                    ["csharp_repair_operation_count"] = csharpRepairOperationCount,
+                    ["upstream_inference"] = upstreamInference.DeepClone(),
+                };
+                List<double> deploymentInternalCuts = deploymentCuts.Count > 2
+                    ? deploymentCuts.Skip(1).Take(deploymentCuts.Count - 2).ToList()
+                    : new List<double>();
+                P1ValidationArtifact deploymentValidation = await P1ContractBridge.ValidateAndAuditAsync(
+                    deploymentRequest,
+                    deploymentInternalCuts,
+                    "csharp_repaired",
+                    deploymentRequest.correlation_id,
+                    deploymentAuditContext);
+                if (!deploymentValidation.IsFeasible)
+                {
+                    throw new InvalidOperationException(
+                        "P1 rejected the final C# deployment solution. AuditId=" + deploymentValidation.AuditId);
+                }
+                return deploymentCuts;
             }
         }
     }

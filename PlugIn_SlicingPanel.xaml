@@ -1,7 +1,7 @@
 ﻿<Window x:Class="Axisnetextr.PlugIn_SlicingPanel"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="构件智能划分" Height="780" Width="420" 
+        Title="构件智能划分" Height="830" Width="420" 
         WindowStyle="ToolWindow" Topmost="True" 
         ResizeMode="NoResize" WindowStartupLocation="Manual">
 
@@ -22,6 +22,19 @@
 
             <Border Grid.Row="0" BorderBrush="LightGray" BorderThickness="1" Background="White" Margin="0,0,0,10" Padding="5">
                 <StackPanel Orientation="Vertical">
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="算法模式：" VerticalAlignment="Center" Width="105"/>
+                        <ComboBox x:Name="cmbAlgorithmMode" Grid.Column="1" Height="24">
+                            <ComboBoxItem Content="生产模式（旧PPO/规则自动择优）" IsSelected="True" Tag="legacy"/>
+                            <ComboBoxItem Content="实验模式（冻结P4-B Agent）" Tag="p4b"/>
+                            <ComboBoxItem Content="P5-C2规定方案（Rule=CP-SAT）" Tag="p5c2"/>
+                            <ComboBoxItem Content="P5-C3冻结Agent规定方案（真实全局投影）" Tag="p5c3"/>
+                        </ComboBox>
+                    </Grid>
                     <Grid Margin="0,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -78,7 +91,6 @@
                         <TextBlock Text="项目地区：" VerticalAlignment="Center" Width="105"/>
                         <ComboBox x:Name="cmbRegion" Grid.Column="1" Height="24">
                             <ComboBoxItem Content="大同·中部地区（自产模式）" IsSelected="True" Tag="datong"/>
-                            <ComboBoxItem Content="金堂·出口海运（外包预制）" Tag="jintang"/>
                         </ComboBox>
                     </Grid>
                 </StackPanel>
@@ -87,29 +99,7 @@
             <Border Grid.Row="1" BorderBrush="DarkGray" BorderThickness="1" Background="White" Margin="0,0,0,10">
                 
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <TextBlock x:Name="txtDetails" TextWrapping="Wrap" LineHeight="20"><![CDATA[等待生成拆分方案...goujia
-
-【智能拆分流程】
-
-Block A — 刚性规则 (C#)
-  · 拐角包边退让  · 门窗≥1900mm强制中分
-  · 洞口禁切区±400mm  · T/L节点强制断开
-  · 碎片自动合并（<1200mm）
-
-Block B — 全局模数优选 (C#)
-  · 12种标模(900~4200)遍历评分
-  · 全楼统一最优模数
-
-Block C — AI柔性切分 (C#→Python PPO v4)
-  · BEV鸟瞰图 + 成本画像驱动决策
-  · 运输满载 · 模具复用 · 门洞居中
-  · 多区域单价 (大同/金堂可选)
-
-Block D — 楼板跟随切分 (C#)
-  · 墙板切点→楼板强制对缝 (零错位)
-
-选择项目地区、钢号、运距后，点击「布置生成」。
-完成后可「导出成本测算」生成 Excel 报表。]]></TextBlock>
+                    <TextBlock x:Name="txtDetails" TextWrapping="Wrap" LineHeight="20"><Run Text="等待生成拆分方案... 【智能拆分流程】 "/><LineBreak/><Run Text="Block A — 刚性规则 (C#) ·"/><Run Language="zh-cn" Text="："/><LineBreak/><Run Language="zh-cn"/><Run Text="拐角包边退让 "/><LineBreak/><Run Text="门窗≥1900mm强制中分 "/><LineBreak/><Run Text=" 洞口禁切区±400mm "/><LineBreak/><Run Text="T/L节点强制断开 "/><LineBreak/><Run Text="碎片自动合并（&lt;1200mm） "/><LineBreak/><Run Text="Block B — 全局模数优选 (C#) "/><LineBreak/><Run Text="12种标模(900~4200)遍历评分 "/><LineBreak/><Run Text="全楼统一最优模数"/><LineBreak/><Run Text=" Block C — AI柔性切分 (C#→Python PPO v4) · BEV鸟瞰图 + 成本画像驱动决策 "/><LineBreak/><Run Text=" Block D — 楼板跟随切分 (C#) "/><LineBreak/><Run Text="墙板切点→楼板强制对缝 (零错位) 选择项目地区、钢号、运距后，点击「布置生成」。 完成后可「导出成本测算」生成 Excel 报表。"/></TextBlock>
                 </ScrollViewer>
             </Border>
 

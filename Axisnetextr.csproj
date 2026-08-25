@@ -125,6 +125,7 @@
     <Compile Include="BEVExtractor.cs" />
     <Compile Include="BimModelExporter.cs" />
     <Compile Include="BuildingSkeletonCmd.cs" />
+    <Compile Include="BuildingCoordinationGraphAudit.cs" />
     <Compile Include="DwgAutoClassifier.cs" />
     <Compile Include="DwgToEbAxis.cs" />
     <Compile Include="DwgToWallPanel.cs" />
@@ -137,6 +138,9 @@
     <Compile Include="EbWallHole.cs" />
     <Compile Include="EbWallPanel.cs" />
     <Compile Include="F-ModularSlicing.cs" />
+    <Compile Include="P1ContractBridge.cs" />
+    <Compile Include="P5C2PrescribedAlgorithm.cs" />
+    <Compile Include="P5C3PrescribedAlgorithm.cs" />
     <Compile Include="FloorManagerCmd.cs" />
     <Compile Include="FloorManagerWindow.xaml.cs">
       <DependentUpon>FloorManagerWindow.xaml</DependentUpon>
@@ -190,6 +194,9 @@
     <Compile Include="SlabManager.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="Contracts\P1\ruleset-wall-p1-cn-v1.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="CompareTemplate.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

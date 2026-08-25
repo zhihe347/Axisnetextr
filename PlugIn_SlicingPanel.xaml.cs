@@ -45,8 +45,24 @@ namespace Axisnetextr
         {
             bool isSpecialTransport = cmbTransportMode.SelectedIndex == 1;
             string transportLabel = isSpecialTransport ? "特种超宽运输" : "常规标准运输";
+            bool useP4B = cmbAlgorithmMode.SelectedIndex == 1;
+            bool useP5C2 = cmbAlgorithmMode.SelectedIndex == 2;
+            bool useP5C3 = cmbAlgorithmMode.SelectedIndex == 3;
+            string algorithmLabel = useP5C3
+                ? P5C3PrescribedAlgorithm.ModeLabel
+                : useP5C2
+                ? P5C2PrescribedAlgorithm.ModeLabel
+                : useP4B
+                ? "P4-B实验模式（seed 101，确定性，无规则回退）"
+                : "生产模式（旧PPO/规则自动择优）";
             double.TryParse(txtVerticalGap.Text, out double vertGap);
             double.TryParse(txtSlabGap.Text, out double slabGap);
+            if (useP5C2 || useP5C3)
+            {
+                isSpecialTransport = false;
+                vertGap = 20.0;
+                slabGap = 10.0;
+            }
 
             // 钢板钢号：基础单价 + 加工费1500/T + 运费100/T (Excel row 2.3)
             const double processingSurcharge = 1.5;  // 1500元/T 加工费
@@ -75,7 +91,20 @@ namespace Axisnetextr
             {
                 try
                 {
-                    var algorithm = new Cmd_06_ModularSlicing.DrlSlicingAlgorithm();
+                    Cmd_06_ModularSlicing.ISlicingAlgorithm algorithm;
+                    if (useP5C3)
+                        algorithm = new P5C3PrescribedAlgorithm();
+                    else if (useP5C2)
+                        algorithm = new P5C2PrescribedAlgorithm();
+                    else if (useP4B)
+                        algorithm = new Cmd_06_ModularSlicing.DrlSlicingAlgorithm(
+                            Cmd_06_ModularSlicing.SlicingConfig.P5AApiEndpoint,
+                            "p4b_agent_no_fallback",
+                            Cmd_06_ModularSlicing.SlicingConfig.P5AModelSha256,
+                            true,
+                            algorithmLabel);
+                    else
+                        algorithm = new Cmd_06_ModularSlicing.DrlSlicingAlgorithm();
                     var scoring = new Cmd_06_ModularSlicing.DefaultScoringStrategy();
                     var pipeline = new Cmd_06_ModularSlicing.ModularSlicingPipeline(doc, ui, algorithm, scoring);
                     _lastPipeline = pipeline;
@@ -111,14 +140,34 @@ namespace Axisnetextr
                         {
                             var wallPanels = BuildWallPanelList(sData.WallStats);
                             var slabPanels = BuildSlabPanelList(sData.SlabStats);
-                            int moldSetCount = Math.Max(1, sData.WallStats.Count + sData.SlabStats.Count);
+                            var roundedWidths2 = new HashSet<int>();
+                            foreach (var key in sData.WallStats.Keys)
+                            {
+                                var parts = key.Split('×');
+                                if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
+                                    roundedWidths2.Add((int)Math.Round(w / 100.0) * 100);
+                            }
+                            foreach (var key in sData.SlabStats.Keys)
+                            {
+                                var parts = key.Split('×');
+                                if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
+                                    roundedWidths2.Add((int)Math.Round(w / 100.0) * 100);
+                            }
+                            int moldSetCount = Math.Max(1, roundedWidths2.Count);
                             double prodDays = (sData.WallCount + sData.SlabCount) / 4.0;
+
+                            // 从面板面积反推产量面积（替代建筑面积）
+                            double totalPanelArea = 0.0;
+                            foreach (var wp in wallPanels)
+                                totalPanelArea += (double)wp["width"] * (double)wp["height"] * (int)wp["count"] / 1e6;
+                            foreach (var sp in slabPanels)
+                                totalPanelArea += (double)sp["width"] * (double)sp["length"] * (int)sp["count"] / 1e6;
 
                             var exportData = new
                             {
                                 project_name = "项目",
                                 region = region,
-                                building_area_m2 = 0.0,
+                                building_area_m2 = totalPanelArea,
                                 wall_panels = wallPanels,
                                 slab_panels = slabPanels,
                                 total_wall_count = sData.WallCount,
@@ -127,7 +176,7 @@ namespace Axisnetextr
                                 total_bolts = sData.BoltCount,
                                 total_steel_plate_kg = sData.TotalSteelPlateKg,
                                 mold_set_count = moldSetCount,
-                                mold_ton_per_set = 42.0,
+                                mold_ton_per_set = 10.0,  // 墙板平模~10T/套 (BOX 3D模具才42T)
                                 mold_total_uses = sData.TotalSeams + sData.WallCount + sData.SlabCount,
                                 transport_distance_km = distanceKm,
                                 steel_grade = steelGrade,
@@ -150,7 +199,7 @@ namespace Axisnetextr
                     // 5. 更新 UI 显示
                     this.Dispatcher.Invoke(() =>
                     {
-                        txtDetails.Text = result.Report + costSummary;
+                        txtDetails.Text = "算法模式：" + algorithmLabel + "\n" + result.Report + costSummary;
                         LoadingOverlay.Visibility = Visibility.Collapsed;
                         btnGenerate.IsEnabled = true;
                     });
@@ -205,19 +254,38 @@ namespace Axisnetextr
                 if (cmbRegion.SelectedItem is System.Windows.Controls.ComboBoxItem item && item.Tag != null)
                     region = item.Tag.ToString();
 
-                // 模具套数（从墙板尺寸种类估算）
-                int moldSetCount = sData.WallStats.Count + sData.SlabStats.Count;
-                if (moldSetCount < 1) moldSetCount = 1;
+                // 模具套数（按宽度归并到100mm级，模拟可调模具）
+                var roundedWidths = new HashSet<int>();
+                foreach (var key in sData.WallStats.Keys)
+                {
+                    var parts = key.Split('×');
+                    if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
+                        roundedWidths.Add((int)Math.Round(w / 100.0) * 100);
+                }
+                foreach (var key in sData.SlabStats.Keys)
+                {
+                    var parts = key.Split('×');
+                    if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
+                        roundedWidths.Add((int)Math.Round(w / 100.0) * 100);
+                }
+                int moldSetCount = Math.Max(1, roundedWidths.Count);
 
                 // 工期估算（日产量4块）
                 int dailyProd = 4;
                 double prodDays = (sData.WallCount + sData.SlabCount) / (double)dailyProd;
 
+                // 从面板面积反推产量面积
+                double totalPanelArea = 0.0;
+                foreach (var wp in wallPanels)
+                    totalPanelArea += (double)wp["width"] * (double)wp["height"] * (int)wp["count"] / 1e6;
+                foreach (var sp in slabPanels)
+                    totalPanelArea += (double)sp["width"] * (double)sp["length"] * (int)sp["count"] / 1e6;
+
                 var exportData = new
                 {
                     project_name = "墙板结构项目",
                     region = region,
-                    building_area_m2 = 0.0,
+                    building_area_m2 = totalPanelArea,
                     wall_panels = wallPanels,
                     slab_panels = slabPanels,
                     total_wall_count = sData.WallCount,
@@ -226,7 +294,7 @@ namespace Axisnetextr
                     total_bolts = sData.BoltCount,
                     total_steel_plate_kg = sData.TotalSteelPlateKg,
                     mold_set_count = moldSetCount,
-                    mold_ton_per_set = 42.0,
+                    mold_ton_per_set = 10.0,  // 墙板平模~10T/套
                     mold_total_uses = sData.TotalSeams + sData.WallCount + sData.SlabCount,
                     transport_distance_km = distKm,
                     steel_grade = steelGrade,
