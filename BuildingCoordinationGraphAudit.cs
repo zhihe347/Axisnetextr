@@ -93,6 +93,8 @@ namespace Axisnetextr
                         ["top_elevation_mm"] = RoundMm(wall.TopBaseElev),
                         ["length_mm"] = RoundMm(wall.WallLength),
                         ["thickness_mm"] = RoundMm(wall.Thickness),
+                        ["axis_start_mm"] = Point2D(wall.ConPts[0]),
+                        ["axis_end_mm"] = Point2D(wall.ConPts[wall.ConPts.Count - 2]),
                     });
                 }
                 var memberLevels = stack.PhysicalWalls.Select(w => NormalizeElevation(w.BotBaseElev)).Distinct().OrderBy(x => x).ToList();
@@ -173,12 +175,25 @@ namespace Axisnetextr
                 foreach (var stack in wallStacks)
                     if (stack.PhysicalWalls.Any(w => w.EleArea != null && hole.EleArea != null && w.EleArea.IfCross(hole.EleArea)))
                         hostStacks.Add(stack.StackId);
-                holeArray.Add(new JObject
-                {
+                var wallAxisPositions = new JObject();
+                DbPt holeCenter = new DbPt((hole.ConPts[0].X + hole.ConPts[1].X) / 2.0,
+                    (hole.ConPts[0].Y + hole.ConPts[1].Y) / 2.0, hole.ConPts[0].Z);
+                foreach (var stack in wallStacks)
+                    foreach (var wall in stack.PhysicalWalls)
+                        if (wall.EleArea != null && hole.EleArea != null && wall.EleArea.IfCross(hole.EleArea)
+                            && Math.Abs(hole.ConPts[0].Z - wall.BotBaseElev) <= ElevationToleranceMm)
+                        {
+                            DbPt start = wall.ConPts[0];
+                            DbPt end = wall.ConPts[wall.ConPts.Count - 2];
+                            wallAxisPositions[wall.UniqueId] = RoundMm(Projection(start, Direction(start, end), holeCenter));
+                        }
+                holeArray.Add(new JObject                {
                     ["hole_uid"] = hole.UniqueId,
                     ["view_id"] = GetViewId(hole, elementViewIds),
                     ["elevation_mm"] = hole.ConPts != null && hole.ConPts.Count > 0 ? RoundMm(hole.ConPts[0].Z) : (JToken)JValue.CreateNull(),
                     ["opening_width_mm"] = RoundMm(hole.OpeningWidth),
+                    ["center_mm"] = Point2D(holeCenter),
+                    ["wall_axis_positions_mm"] = wallAxisPositions,
                     ["is_door"] = hole.IsDoor,
                     ["host_stack_ids"] = new JArray(hostStacks.OrderBy(x => x, StringComparer.Ordinal)),
                 });

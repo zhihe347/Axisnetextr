@@ -1,0 +1,55 @@
+<Window x:Class="Axisnetextr.StructuralAnalysisProgressWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="结构计算 — 正在分析" Height="330" Width="520"
+        WindowStyle="ToolWindow" Topmost="True" ShowInTaskbar="False"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        Background="#F5F5F5">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#E3F2FD" BorderBrush="#90CAF9"
+                BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,10">
+            <TextBlock TextWrapping="Wrap" Foreground="#0D47A1"
+                       Text="正在建立并求解 OpenSees 整体结构模型。窗口会显示当前阶段和实际可观测进度，请保持 EasyBIM 与本窗口开启。"/>
+        </Border>
+
+        <Border Grid.Row="1" Background="White" BorderBrush="#E0E0E0"
+                BorderThickness="1" CornerRadius="4" Padding="18,16">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="txtStage" Text="准备结构计算" FontSize="15" FontWeight="Bold"
+                               Foreground="#003366" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="txtPercent" Grid.Column="1" Text="0%" FontSize="24" FontWeight="Bold"
+                               Foreground="#1A237E" VerticalAlignment="Center"/>
+                </Grid>
+
+                <ProgressBar x:Name="progressAnalysis" Height="18" Minimum="0" Maximum="100" Value="0"
+                             Foreground="#1A237E" Background="#E8EAF6" BorderBrush="#C5CAE9"/>
+
+                <TextBlock x:Name="txtDetail" Margin="0,13,0,0" MinHeight="42" TextWrapping="Wrap"
+                           Foreground="#546E7A" FontSize="12"
+                           Text="正在初始化运行环境……"/>
+
+                <Border Background="#FAFAFA" BorderBrush="#EEEEEE" BorderThickness="1"
+                        CornerRadius="3" Padding="9" Margin="0,12,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="运行状态" Foreground="#78909C"/>
+                        <TextBlock x:Name="txtState" Grid.Column="1" Margin="12,0" Text="进行中"
+                                   Foreground="#2E7D32" FontWeight="Bold"/>
+                        <TextBlock x:Name="txtElapsed" Grid.Column="2" Text="已用时 00:00" Foreground="#78909C"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Grid.Row="2" Margin="2,10,2,0" Foreground="#78909C" FontSize="11"
+                   Text="完成后本窗口会自动关闭，并打开结构分析结果窗口。"/>
+    </Grid>
+</Window>

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
@@ -49,7 +49,7 @@ namespace Axisnetextr
             bool useP5C2 = cmbAlgorithmMode.SelectedIndex == 2;
             bool useP5C3 = cmbAlgorithmMode.SelectedIndex == 3;
             string algorithmLabel = useP5C3
-                ? P5C3PrescribedAlgorithm.ModeLabel
+                ? P5C3OnlineAgentAlgorithm.ModeLabel
                 : useP5C2
                 ? P5C2PrescribedAlgorithm.ModeLabel
                 : useP4B
@@ -57,9 +57,15 @@ namespace Axisnetextr
                 : "生产模式（旧PPO/规则自动择优）";
             double.TryParse(txtVerticalGap.Text, out double vertGap);
             double.TryParse(txtSlabGap.Text, out double slabGap);
-            if (useP5C2 || useP5C3)
+            if (useP5C2)
             {
                 isSpecialTransport = false;
+                vertGap = 20.0;
+                slabGap = 10.0;
+            }
+            else if (useP5C3)
+            {
+                // Latest P5-C3 supports both 2700 mm standard and 4200 mm special transport.
                 vertGap = 20.0;
                 slabGap = 10.0;
             }
@@ -93,7 +99,7 @@ namespace Axisnetextr
                 {
                     Cmd_06_ModularSlicing.ISlicingAlgorithm algorithm;
                     if (useP5C3)
-                        algorithm = new P5C3PrescribedAlgorithm();
+                        algorithm = new P5C3OnlineAgentAlgorithm();
                     else if (useP5C2)
                         algorithm = new P5C2PrescribedAlgorithm();
                     else if (useP4B)
@@ -217,6 +223,42 @@ namespace Axisnetextr
             }, null, false);
         }
 
+        private async void btnWholeBuildingAgent_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Select an audited P5-C3 whole-building problem",
+                Filter = "P5-C3 building problem (*.json)|*.json",
+                Multiselect = false
+            };
+            if (dialog.ShowDialog() != true) return;
+            btnWholeBuildingAgent.IsEnabled = false;
+            LoadingOverlay.Visibility = Visibility.Visible;
+            try
+            {
+                var problem = JObject.Parse(File.ReadAllText(dialog.FileName, Encoding.UTF8));
+                var result = await new P5C3AgentClient().PredictBuildingAsync(problem);
+                var lines = new StringBuilder();
+                lines.AppendLine("P5-C3 whole-building coordinated scheme preview");
+                lines.AppendLine("Frozen model: seed757 / step75021");
+                lines.AppendLine("Selected entities: " + result.CandidateByEntityUid.Count);
+                lines.AppendLine("Ten-tier objective: [" + string.Join(", ", result.Objective) + "]");
+                lines.AppendLine("Correlation ID: " + result.CorrelationId);
+                lines.AppendLine();
+                lines.AppendLine("Read-only preview passed model hash, graph hash, entity order, candidate coverage and hard-feasibility checks.");
+                lines.AppendLine("The live EasyBIM model is not modified until candidate-to-element write-back mapping is separately audited.");
+                txtDetails.Text = lines.ToString();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Whole-building inference failed: " + ex.Message, "P5-C3", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                btnWholeBuildingAgent.IsEnabled = true;
+            }
+        }
         private async void btnExport_Click(object sender, RoutedEventArgs e)
         {
             if (_lastPipeline == null || _lastPipeline.LastSchemeData == null)

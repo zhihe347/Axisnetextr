@@ -1,10 +1,13 @@
 ﻿using EBAPI.Core;
+using EBAPI.Enums;
 using GuiDB;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace Axisnetextr
 {
@@ -115,6 +118,16 @@ namespace Axisnetextr
 
         private void btnGenerate_Click(object sender, RoutedEventArgs e)
         {
+            RunLayout(false);
+        }
+
+        private void btnIncremental_Click(object sender, RoutedEventArgs e)
+        {
+            RunLayout(true);
+        }
+
+        private void RunLayout(bool incremental)
+        {
             // 抓取所有新的参数（匹配您最新的 190x200 设定）
             double.TryParse(txtStrPlateW.Text, out double strW);
             double.TryParse(txtStrPlateH.Text, out double strH);
@@ -126,20 +139,82 @@ namespace Axisnetextr
             double.TryParse(txtHoleDepth.Text, out double hDepth);
 
             LoadingOverlay.Visibility = Visibility.Visible;
-            btnGenerate.IsEnabled = false;
+            SetActionButtonsEnabled(false);
+            string originalTitle = Title;
+            PumpLayoutUi(1, incremental ? "正在比较模型指纹并定位修改区域" : "正在准备快速墙—楼板—墙连接布置");
 
             string res = "";
-            using (new Transaction("三维墙板协同连接自动排布"))
+            try
             {
-                TransManager.TransClose = true;
-                Cmd_10_WallSlabJoint.WallSlabEngine engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui);
-                res = engine.ExecuteLayout(strW, strH, lw, leg, thick, dia, edge, 20.0, 20.0, hDepth);
-                TransManager.TransClose = false;
-                ui.RedrawAllViews();
+                using (new Transaction("三维墙板协同连接自动排布"))
+                {
+                    TransManager.TransClose = true;
+                    Cmd_10_WallSlabJoint.WallSlabEngine engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui, PumpLayoutUi);
+                    res = engine.ExecuteLayout(strW, strH, lw, leg, thick, dia, edge, 20.0, 20.0, hDepth, true, incremental);
+                    ui.RedrawAllViews();
+                }
             }
-            txtDetails.Text += "\n\n" + res;
-            LoadingOverlay.Visibility = Visibility.Collapsed;
-            btnGenerate.IsEnabled = true;
+            catch (Exception ex)
+            {
+                res = "布置失败：" + ex.Message;
+            }
+            finally
+            {
+                TransManager.TransClose = false;
+                Title = originalTitle;
+                txtDetails.Text += "\n\n" + res;
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                SetActionButtonsEnabled(true);
+            }
+        }
+
+        private void btnDetailed_Click(object sender, RoutedEventArgs e)
+        {
+            LoadingOverlay.Visibility = Visibility.Visible;
+            SetActionButtonsEnabled(false);
+            string originalTitle = Title;
+            PumpLayoutUi(1, "正在准备按需生成精细钢板、螺栓孔与主体切割");
+            string result = "";
+            try
+            {
+                using (new Transaction("墙板协同连接精细实体生成"))
+                {
+                    TransManager.TransClose = true;
+                    var engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui, PumpLayoutUi);
+                    result = engine.GenerateDetailedSolids();
+                }
+            }
+            catch (Exception ex) { result = "精细实体生成失败：" + ex.Message; }
+            finally
+            {
+                TransManager.TransClose = false;
+                Title = originalTitle;
+                txtDetails.Text += "\n\n" + result;
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                SetActionButtonsEnabled(true);
+            }
+        }
+
+        private void SetActionButtonsEnabled(bool enabled)
+        {
+            btnGenerate.IsEnabled = enabled;
+            btnIncremental.IsEnabled = enabled;
+            btnDetailed.IsEnabled = enabled;
+            btnClear.IsEnabled = enabled;
+        }
+
+        private void PumpLayoutUi(int percent, string message)
+        {
+            Title = $"墙-板-墙连接：正在布置 {percent}%";
+            txtDetails.Text = $"运行状态：{message}\n进度：{percent}%\n\n请保持 EasyBIM 与本窗口打开。";
+            LoadingOverlay.UpdateLayout();
+            var frame = new DispatcherFrame();
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new DispatcherOperationCallback(state =>
+            {
+                ((DispatcherFrame)state).Continue = false;
+                return null;
+            }), frame);
+            Dispatcher.PushFrame(frame);
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)
@@ -150,27 +225,47 @@ namespace Axisnetextr
                 {
                     TransManager.TransClose = true;
                     List<DbElement> list = new List<DbElement>();
+                    HashSet<string> seen = new HashSet<string>();
+                    bool hadDetailedConnections = false;
+                    var allViews = new List<View> { doc.ActiveView2D };
+                    var floorViews = doc.GetViews(ViewFilter.FloorView);
+                    if (floorViews != null)
+                        foreach (var floorView in floorViews) allViews.Add(doc.GetViewByUniqueId(floorView.UniqueId));
 
-                    // 找出视图中的所有 直板 和 竖向L板 图元
-                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
-                    {
-                        if (ele is EbVerticalLPlate || ele is EbCoverPlate) list.Add(ele);
-                    }
+                    // 清理本步骤在所有楼层生成的L板、盖板和隐藏直板；保留墙板拼缝步骤的可见直板。
+                    foreach (View view in allViews.Where(v => v != null))
+                        foreach (DbElement ele in doc.GetElements(view))
+                        {
+                            bool generatedByThisStep = ele is EbVerticalLPlate || ele is EbCoverPlate
+                                || (ele is EbStraightPlate straight && straight.Suppress2D);
+                            if (generatedByThisStep && seen.Add(ele.UniqueId))
+                            {
+                                list.Add(ele);
+                                bool lightweight = ele is EbVerticalLPlate lp ? lp.LightweightMode
+                                    : ele is EbStraightPlate sp ? sp.LightweightMode
+                                    : ele is EbCoverPlate cp && cp.LightweightMode;
+                                if (!lightweight) hadDetailedConnections = true;
+                            }
+                        }
                     foreach (var ele in list) doc.RemoveElement(ele);
 
-                    // 恢复楼板和墙板的未扣减状态
-                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
+                    // 快速逻辑连接没有切割主体，清理时无需重建全部墙板和楼板。
+                    if (hadDetailedConnections)
                     {
-                        if (ele is EbWallPanel w) { w.Activate(); w.CalSolid(); }
-                        if (ele is EbSlab s)
+                        foreach (View view in allViews.Where(v => v != null))
+                        foreach (DbElement ele in doc.GetElements(view))
                         {
-                            s.Activate(); s.CalSolid();
-                            try
+                            if (ele is EbWallPanel w) { w.Activate(); w.CalSolid(); }
+                            if (ele is EbSlab s)
                             {
-                                var method = s.GetType().GetMethod("ApplySlabPlateCut");
-                                if (method != null) method.Invoke(s, null);
+                                s.Activate(); s.CalSolid();
+                                try
+                                {
+                                    var method = s.GetType().GetMethod("ApplySlabPlateCut");
+                                    if (method != null) method.Invoke(s, null);
+                                }
+                                catch { }
                             }
-                            catch { }
                         }
                     }
                     UpdateMechanicalEstimate();

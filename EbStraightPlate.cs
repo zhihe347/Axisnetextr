@@ -20,13 +20,18 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 8; } }
+        public override int Version { get { return 9; } }
 
         [Browsable(false)]
         public bool Suppress2D { get; set; } = false;
 
         [Browsable(false)]
         public bool IsInitializing { get; set; } = false;
+        [Browsable(false)] public bool LightweightMode { get; set; } = false;
+        [Browsable(false)] public string LayoutSourceWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutUpperWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutSignature { get; set; } = "";
+        [Browsable(false)] public string LayoutAssemblyId { get; set; } = "";
 
         private void NotifyRefresh()
         {
@@ -131,6 +136,7 @@ namespace Axisnetextr
         public List<Solid> GetCutSolids3D()
         {
             List<Solid> solids = new List<Solid>();
+            if (LightweightMode) return solids;
             if (ConPts.Count < 3) return solids;
 
             DbPt center = ConPts[0];
@@ -259,6 +265,13 @@ namespace Axisnetextr
 
             Solid plateSolid = new Solid(profilePts, PlateHeight, new DbPt(0, 0, 1));
 
+            if (LightweightMode)
+            {
+                _solid = plateSolid;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+                return;
+            }
+
             double[] x_offs = { -LeftBolt, RightBolt };
 
             foreach (double x in x_offs)
@@ -293,6 +306,13 @@ namespace Axisnetextr
             bw.Write(LeftW); bw.Write(RightW); bw.Write(LeftBolt); bw.Write(RightBolt);
             bw.Write(GapStart); bw.Write(GapEnd);
             bw.Write(Suppress2D);
+            bw.Write(CustomZOffsets == null ? 0 : CustomZOffsets.Count);
+            if (CustomZOffsets != null) foreach (double value in CustomZOffsets) bw.Write(value);
+            bw.Write(LightweightMode);
+            bw.Write(LayoutSourceWallUid ?? "");
+            bw.Write(LayoutUpperWallUid ?? "");
+            bw.Write(LayoutSignature ?? "");
+            bw.Write(LayoutAssemblyId ?? "");
         }
 
         public override void DataLoad(BinaryReader br)
@@ -307,6 +327,17 @@ namespace Axisnetextr
                 LeftBolt = br.ReadDouble(); RightBolt = br.ReadDouble();
                 GapStart = br.ReadDouble(); GapEnd = br.ReadDouble();
                 if (ver >= 8) { Suppress2D = br.ReadBoolean(); }
+                if (ver >= 9)
+                {
+                    int offsetCount = br.ReadInt32();
+                    CustomZOffsets = new List<double>();
+                    for (int i = 0; i < offsetCount; i++) CustomZOffsets.Add(br.ReadDouble());
+                    LightweightMode = br.ReadBoolean();
+                    LayoutSourceWallUid = br.ReadString();
+                    LayoutUpperWallUid = br.ReadString();
+                    LayoutSignature = br.ReadString();
+                    LayoutAssemblyId = br.ReadString();
+                }
             }
             else
             {
@@ -350,6 +381,12 @@ namespace Axisnetextr
             ele.LeftW = LeftW; ele.RightW = RightW; ele.LeftBolt = LeftBolt; ele.RightBolt = RightBolt;
             ele.GapStart = GapStart; ele.GapEnd = GapEnd;
             ele.Suppress2D = this.Suppress2D;
+            ele.CustomZOffsets = CustomZOffsets == null ? new List<double>() : new List<double>(CustomZOffsets);
+            ele.LightweightMode = LightweightMode;
+            ele.LayoutSourceWallUid = LayoutSourceWallUid;
+            ele.LayoutUpperWallUid = LayoutUpperWallUid;
+            ele.LayoutSignature = LayoutSignature;
+            ele.LayoutAssemblyId = LayoutAssemblyId;
             if (changeUid) ele.UniqueId = Guid.NewGuid().ToString();
             return ele;
         }
@@ -360,6 +397,7 @@ namespace Axisnetextr
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
             if (doc == null) return;
@@ -384,6 +422,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
             try

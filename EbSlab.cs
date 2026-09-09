@@ -20,7 +20,7 @@ namespace Axisnetextr
         private static System.Reflection.MethodInfo _cachedGetCutSolids3D;
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 3; } }
+        public override int Version { get { return 4; } }
 
         // 提速补丁：临时缓存
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
@@ -70,6 +70,13 @@ namespace Axisnetextr
         [Category("3. 配筋设计"), DisplayName("下层Y向筋间距(mm)")] public double BotRebarSpacingY { get { return _botRebarSpacingY; } set { _botRebarSpacingY = value; NotifyRefresh(); } }
         #endregion
 
+        #region 4. 划分追踪审计
+        [Category("4. 划分追踪审计"), DisplayName("划分方案ID"), ReadOnly(true)] public string SlicingSchemeId { get; set; } = "";
+        [Category("4. 划分追踪审计"), DisplayName("父构件UID"), ReadOnly(true)] public string ParentElementUid { get; set; } = "";
+        [Category("4. 划分追踪审计"), DisplayName("分段ID"), ReadOnly(true)] public string SegmentId { get; set; } = "";
+        [Category("4. 划分追踪审计"), DisplayName("内容SHA-256"), ReadOnly(true)] public string ContentFingerprint { get; set; } = "";
+        #endregion
+
         public EbSlab() { _if3D = true; }
 
         public EbSlab(List<DbPt> pts, double elev, double thick)
@@ -105,9 +112,9 @@ namespace Axisnetextr
         }
 
         #region 数据序列化与交互操作
-        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(Thickness); binaryWriter.Write(Elevation); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write(IsPrefab); binaryWriter.Write(TopRebarDiaX); binaryWriter.Write(TopRebarSpacingX); binaryWriter.Write(TopRebarDiaY); binaryWriter.Write(TopRebarSpacingY); binaryWriter.Write(BotRebarDiaX); binaryWriter.Write(BotRebarSpacingX); binaryWriter.Write(BotRebarDiaY); binaryWriter.Write(BotRebarSpacingY); }
-        public override void DataLoad(BinaryReader binaryReader) { IsInitializing = true; int ver = binaryReader.ReadInt32(); if (ver >= 1) { Thickness = binaryReader.ReadDouble(); Elevation = binaryReader.ReadDouble(); MaterialStrength = (ConcreteStrength)binaryReader.ReadInt32(); IsPrefab = binaryReader.ReadBoolean(); } if (ver >= 3) { _topRebarDiaX = binaryReader.ReadDouble(); _topRebarSpacingX = binaryReader.ReadDouble(); _topRebarDiaY = binaryReader.ReadDouble(); _topRebarSpacingY = binaryReader.ReadDouble(); _botRebarDiaX = binaryReader.ReadDouble(); _botRebarSpacingX = binaryReader.ReadDouble(); _botRebarDiaY = binaryReader.ReadDouble(); _botRebarSpacingY = binaryReader.ReadDouble(); } IsInitializing = false; }
-        public override DbElement EleCopy(bool changeUid = false) { EbSlab ele = new EbSlab(); PubCopy(ele); ele.Thickness = this.Thickness; ele.Elevation = this.Elevation; ele.MaterialStrength = this.MaterialStrength; ele.IsPrefab = this.IsPrefab; ele.TopRebarDiaX = this.TopRebarDiaX; ele.TopRebarSpacingX = this.TopRebarSpacingX; ele.TopRebarDiaY = this.TopRebarDiaY; ele.TopRebarSpacingY = this.TopRebarSpacingY; ele.BotRebarDiaX = this.BotRebarDiaX; ele.BotRebarSpacingX = this.BotRebarSpacingX; ele.BotRebarDiaY = this.BotRebarDiaY; ele.BotRebarSpacingY = this.BotRebarSpacingY; if (changeUid) { ele.UniqueId = Guid.NewGuid().ToString(); } return ele; }
+        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(Thickness); binaryWriter.Write(Elevation); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write(IsPrefab); binaryWriter.Write(TopRebarDiaX); binaryWriter.Write(TopRebarSpacingX); binaryWriter.Write(TopRebarDiaY); binaryWriter.Write(TopRebarSpacingY); binaryWriter.Write(BotRebarDiaX); binaryWriter.Write(BotRebarSpacingX); binaryWriter.Write(BotRebarDiaY); binaryWriter.Write(BotRebarSpacingY); binaryWriter.Write(SlicingSchemeId ?? ""); binaryWriter.Write(ParentElementUid ?? ""); binaryWriter.Write(SegmentId ?? ""); binaryWriter.Write(ContentFingerprint ?? ""); }
+        public override void DataLoad(BinaryReader binaryReader) { IsInitializing = true; int ver = binaryReader.ReadInt32(); if (ver >= 1) { Thickness = binaryReader.ReadDouble(); Elevation = binaryReader.ReadDouble(); MaterialStrength = (ConcreteStrength)binaryReader.ReadInt32(); IsPrefab = binaryReader.ReadBoolean(); } if (ver >= 3) { _topRebarDiaX = binaryReader.ReadDouble(); _topRebarSpacingX = binaryReader.ReadDouble(); _topRebarDiaY = binaryReader.ReadDouble(); _topRebarSpacingY = binaryReader.ReadDouble(); _botRebarDiaX = binaryReader.ReadDouble(); _botRebarSpacingX = binaryReader.ReadDouble(); _botRebarDiaY = binaryReader.ReadDouble(); _botRebarSpacingY = binaryReader.ReadDouble(); } if (ver >= 4) { SlicingSchemeId = binaryReader.ReadString(); ParentElementUid = binaryReader.ReadString(); SegmentId = binaryReader.ReadString(); ContentFingerprint = binaryReader.ReadString(); } IsInitializing = false; }
+        public override DbElement EleCopy(bool changeUid = false) { EbSlab ele = new EbSlab(); PubCopy(ele); ele.Thickness = this.Thickness; ele.Elevation = this.Elevation; ele.MaterialStrength = this.MaterialStrength; ele.IsPrefab = this.IsPrefab; ele.TopRebarDiaX = this.TopRebarDiaX; ele.TopRebarSpacingX = this.TopRebarSpacingX; ele.TopRebarDiaY = this.TopRebarDiaY; ele.TopRebarSpacingY = this.TopRebarSpacingY; ele.BotRebarDiaX = this.BotRebarDiaX; ele.BotRebarSpacingX = this.BotRebarSpacingX; ele.BotRebarDiaY = this.BotRebarDiaY; ele.BotRebarSpacingY = this.BotRebarSpacingY; ele.SlicingSchemeId = this.SlicingSchemeId; ele.ParentElementUid = this.ParentElementUid; ele.SegmentId = this.SegmentId; ele.ContentFingerprint = this.ContentFingerprint; if (changeUid) { ele.UniqueId = Guid.NewGuid().ToString(); } return ele; }
         public override void EleTips(out string str1, out string str2) { str1 = IsPrefab ? "预制楼板" : "现浇楼板"; str2 = $"厚度:{Thickness}mm 顶标高:{Elevation}mm"; }
         public override void EleMove_s(double X, double Y) { foreach (var pt in ConPts) { pt.MoveSelf(X, Y); } NotifyRefresh(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (var pt in ConPts) { pt.MoveSelf(X, Y, Z); } NotifyRefresh(); }

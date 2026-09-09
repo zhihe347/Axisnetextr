@@ -17,11 +17,16 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 1; } }
+        public override int Version { get { return 2; } }
 
         [Browsable(false)] public bool IsInitializing { get; set; } = false;
         [Browsable(false)] public bool Suppress2D { get; set; } = false;
         [Browsable(false)] public List<double> CustomZOffsets { get; set; } = null;
+        [Browsable(false)] public bool LightweightMode { get; set; } = false;
+        [Browsable(false)] public string LayoutSourceWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutUpperWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutSignature { get; set; } = "";
+        [Browsable(false)] public string LayoutAssemblyId { get; set; } = "";
 
         private void NotifyRefresh()
         {
@@ -129,6 +134,7 @@ namespace Axisnetextr
         public List<Solid> GetCutSolids3D()
         {
             List<Solid> solids = new List<Solid>();
+            if (LightweightMode) return solids;
             if (ConPts.Count < 3) return solids;
 
             GetLocalFrame(out DbPt C, out DbPt dir, out DbPt norm, out DbPt perp);
@@ -180,6 +186,13 @@ namespace Axisnetextr
             List<DbPt> prof = new List<DbPt>(16) { p1, p2, p3, p4 };
             Solid plateSolid = new Solid(prof, T, norm);
 
+            if (LightweightMode)
+            {
+                _solid = plateSolid;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+                return;
+            }
+
             double[] xO = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
             double[] zO = EffectiveZOffsets;
 
@@ -217,6 +230,18 @@ namespace Axisnetextr
                 GrooveDepth = br.ReadDouble();
                 BoltHoleDepth = br.ReadDouble();
             }
+            if (ver >= 2)
+            {
+                Suppress2D = br.ReadBoolean();
+                int offsetCount = br.ReadInt32();
+                CustomZOffsets = new List<double>();
+                for (int i = 0; i < offsetCount; i++) CustomZOffsets.Add(br.ReadDouble());
+                LightweightMode = br.ReadBoolean();
+                LayoutSourceWallUid = br.ReadString();
+                LayoutUpperWallUid = br.ReadString();
+                LayoutSignature = br.ReadString();
+                LayoutAssemblyId = br.ReadString();
+            }
             _if3D = true;
             if (ConPts != null && ConPts.Count >= 3)
             {
@@ -237,10 +262,19 @@ namespace Axisnetextr
             bw.Write(GrooveExt);
             bw.Write(GrooveDepth);
             bw.Write(BoltHoleDepth);
+            bw.Write(Suppress2D);
+            bw.Write(CustomZOffsets == null ? 0 : CustomZOffsets.Count);
+            if (CustomZOffsets != null) foreach (double value in CustomZOffsets) bw.Write(value);
+            bw.Write(LightweightMode);
+            bw.Write(LayoutSourceWallUid ?? "");
+            bw.Write(LayoutUpperWallUid ?? "");
+            bw.Write(LayoutSignature ?? "");
+            bw.Write(LayoutAssemblyId ?? "");
         }
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
             if (doc == null) return;
@@ -265,6 +299,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
             try

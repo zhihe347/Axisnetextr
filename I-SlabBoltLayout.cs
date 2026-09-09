@@ -21,12 +21,25 @@ namespace Axisnetextr
 
         public class SlabBoltEngine
         {
+            private sealed class PlateReservation
+            {
+                public double X, Y, Z, Ux, Uy, Vx, Vy, HalfAlong, HalfAcross;
+            }
+
             private Document doc;
             private UserInterface ui;
+            private readonly Action<int, string> progressReporter;
 
-            public SlabBoltEngine(Document document, UserInterface userInterface) { doc = document; ui = userInterface; }
+            public SlabBoltEngine(Document document, UserInterface userInterface, Action<int, string> progress = null)
+            { doc = document; ui = userInterface; progressReporter = progress; }
 
-            public string ExecuteLayout(double baseWidth, double baseHeight, double plateThick, double boltDia, double edgeDist, int boltNum, double defaultGap, double grooveExt, double grooveDepth)
+            private void ReportProgress(int percent, string message)
+            {
+                if (progressReporter != null) progressReporter(Math.Max(0, Math.Min(100, percent)), message);
+            }
+
+            public string ExecuteLayout(double baseWidth, double baseHeight, double plateThick, double boltDia, double edgeDist, int boltNum, double defaultGap, double grooveExt, double grooveDepth,
+                bool quickMode = true)
             {
                 // =====================================================================
                 //  T/CECS 1408-2023 6.6.6 第5款
@@ -37,7 +50,9 @@ namespace Axisnetextr
                 Dictionary<string, EbSlab> globalSlabs = new Dictionary<string, EbSlab>();
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
                 List<EbWallHole> globalHoles = new List<EbWallHole>();
+                HashSet<string> globalHoleIds = new HashSet<string>();
                 Dictionary<string, View> slabViews = new Dictionary<string, View>();
+                Dictionary<string, EbSlabPlate> existingPlates = new Dictionary<string, EbSlabPlate>();
 
                 Action<View> ExtractData = (v) => {
                     if (v == null) return;
@@ -46,8 +61,9 @@ namespace Axisnetextr
                         foreach (DbElement ele in doc.GetElements(v))
                         {
                             if (ele is EbSlab slab && slab.ConPts.Count >= 4) { globalSlabs[slab.UniqueId] = slab; slabViews[slab.UniqueId] = v; }
+                            if (ele is EbSlabPlate existingPlate) existingPlates[existingPlate.UniqueId] = existingPlate;
                             if (ele is EbWallPanel wall && wall.ConPts.Count >= 2) { globalWalls[wall.UniqueId] = wall; }
-                            if (ele is EbWallHole hole && hole.ConPts.Count >= 2) { globalHoles.Add(hole); }
+                            if (ele is EbWallHole hole && hole.ConPts.Count >= 2 && globalHoleIds.Add(hole.UniqueId)) { globalHoles.Add(hole); }
                         }
                     }
                     catch { }
@@ -61,6 +77,18 @@ namespace Axisnetextr
                 List<EbWallPanel> allWalls = globalWalls.Values.ToList();
 
                 if (allSlabs.Count < 2) return "【警告】未能在模型中捕捉到足够的楼板图元！";
+                ReportProgress(10, $"已读取 {allSlabs.Count} 块楼板、{allWalls.Count} 片墙和 {globalHoles.Count} 个洞口");
+                if (existingPlates.Count > 0)
+                {
+                    ReportProgress(12, $"正在替换既有楼板拼缝连接，共 {existingPlates.Count} 个构件");
+                    foreach (EbSlabPlate existingPlate in existingPlates.Values) doc.RemoveElement(existingPlate);
+                }
+
+                // 按墙底/墙顶标高建立索引。候选点只检查相邻楼层墙板，避免每个点全楼扫描。
+                var wallsByBottom = allWalls.GroupBy(w => ElevationKey(w.BotBaseElev))
+                    .ToDictionary(g => g.Key, g => g.ToList());
+                var wallsByTop = allWalls.GroupBy(w => ElevationKey(w.TopBaseElev))
+                    .ToDictionary(g => g.Key, g => g.ToList());
 
                 // 预关联门洞到墙板，避免每次布置点位时全量扫描门洞
                 var holesByWall = new Dictionary<string, List<EbWallHole>>();
@@ -68,19 +96,26 @@ namespace Axisnetextr
                 {
                     var wh = new List<EbWallHole>();
                     foreach (var hole in globalHoles)
-                        if (GMath.Distance2D(hole.ConPts[0], wall.ConPts[0]) < wall.WallLength + 100)
+                        if (HoleBelongsToWall(hole, wall))
                             wh.Add(hole);
                     holesByWall[wall.UniqueId] = wh;
                 }
 
                 int totalPlates = 0;
+                int overlappingCandidatesSkipped = 0;
+                var plateReservations = new List<PlateReservation>();
                 Dictionary<View, List<EbSlabPlate>> platesToAddByView = new Dictionary<View, List<EbSlabPlate>>();
                 HashSet<string> processedSeams = new HashSet<string>();
                 HashSet<string> affectedSlabIds = new HashSet<string>();
 
                 var slabGroups = allSlabs.GroupBy(s => Math.Round(s.Elevation / 50.0) * 50.0);
-                foreach (var grp in slabGroups)
+                var slabGroupList = slabGroups.ToList();
+                int processedGroups = 0;
+                foreach (var grp in slabGroupList)
                 {
+                    processedGroups++;
+                    ReportProgress(10 + (int)(55.0 * processedGroups / Math.Max(1, slabGroupList.Count)),
+                        $"正在检查第 {processedGroups}/{slabGroupList.Count} 个楼层的楼板拼缝");
                     var groupSlabs = grp.ToList();
                     for (int i = 0; i < groupSlabs.Count; i++)
                     {
@@ -210,12 +245,26 @@ namespace Axisnetextr
                                     // --- 探测环境：判断该点位上下墙体和门洞情况 ---
                                     bool hasLowerWall = false;
                                     bool hasUpperWall = false;
-                                    bool isDoorHole = false;
+                                    bool isOpening = false;
                                     double wallThick = 0;
 
-                                    foreach (EbWallPanel wall in allWalls)
+                                    var nearbyWalls = new List<EbWallPanel>();
+                                    long slabElevationKey = ElevationKey(s1.Elevation);
+                                    for (long elevationOffset = -1; elevationOffset <= 1; elevationOffset++)
                                     {
-                                        if (IsPointInWallArea(insertPtTop, wall))
+                                        List<EbWallPanel> lowerCandidates, upperCandidates;
+                                        if (wallsByTop.TryGetValue(slabElevationKey + elevationOffset, out lowerCandidates)) nearbyWalls.AddRange(lowerCandidates);
+                                        if (wallsByBottom.TryGetValue(slabElevationKey + elevationOffset, out upperCandidates)) nearbyWalls.AddRange(upperCandidates);
+                                    }
+                                    foreach (EbWallPanel wall in nearbyWalls.Distinct())
+                                    {
+                                        // 不能只用钢板中心点判断。平钢板横跨拼缝，中心可能位于墙轴线之外，
+                                        // 但钢板实体和螺栓仍会侵入墙—板连接区，造成两套连接重叠。
+                                        bool footprintHitsWall = IsPlateFootprintNearWall(insertPtTop, dir1,
+                                            baseHeight / 2.0 + 50.0,
+                                            baseWidth + actualGap / 2.0 + 50.0,
+                                            wall);
+                                        if (footprintHitsWall)
                                         {
                                             if (Math.Abs(wall.TopBaseElev - s1.Elevation) < 300.0) { hasLowerWall = true; wallThick = wall.Thickness; }
                                             if (Math.Abs(wall.BotBaseElev - s1.Elevation) < 300.0)
@@ -225,7 +274,7 @@ namespace Axisnetextr
                                                 {
                                                     foreach (EbWallHole hole in wallHoles)
                                                         if (IsPointInHoleProjection(insertPtTop, hole, wall))
-                                                            if (hole.IsDoor && Math.Abs(hole.ConPts[0].Z - s1.Elevation) <= 300.0) isDoorHole = true;
+                                                            if (Math.Abs(hole.ConPts[0].Z - s1.Elevation) <= 300.0) isOpening = true;
                                                 }
                                             }
                                         }
@@ -236,9 +285,27 @@ namespace Axisnetextr
                                     bool addTop = false;
                                     bool addBot = false;
 
-                                    if (!hasLowerWall) { addTop = true; addBot = true; } // 情况4：纯悬空，上下都布
-                                    else if (hasUpperWall && !isDoorHole) { addTop = false; addBot = false; } // 情况1：上方实墙 → 跳过，交给第10步
-                                    else if ((hasUpperWall && isDoorHole) || !hasUpperWall) { addTop = true; addBot = false; } // 情况2&3：门洞或顶层 → 只布上层
+                                    if (isOpening) continue; // 洞口范围是严格禁布区，连接移到相邻墙肢处理
+                                    // 只要钢板 footprint 与下层墙顶或上层墙底相交，该位置就不是“楼板—楼板”连接。
+                                    // 顶层墙—板和起始层墙—板也统一交给第10步，防止平钢板与L板/垫板打架。
+                                    if (hasLowerWall || hasUpperWall) { addTop = false; addBot = false; }
+                                    else { addTop = true; addBot = true; }
+
+                                    double reserveHalfAlong = baseHeight / 2.0 + grooveExt + 25.0;
+                                    double reserveHalfAcross = baseWidth + actualGap / 2.0 + grooveExt + 25.0;
+                                    if (addTop && !TryReservePlate(plateReservations, insertPtTop, dir1,
+                                        reserveHalfAlong, reserveHalfAcross))
+                                    {
+                                        addTop = false;
+                                        overlappingCandidatesSkipped++;
+                                    }
+                                    DbPt reserveBotPoint = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation - s1.Thickness);
+                                    if (addBot && !TryReservePlate(plateReservations, reserveBotPoint, dir1,
+                                        reserveHalfAlong, reserveHalfAcross))
+                                    {
+                                        addBot = false;
+                                        overlappingCandidatesSkipped++;
+                                    }
 
                                     // --- 执行布置 ---
                                     if (addTop)
@@ -247,6 +314,7 @@ namespace Axisnetextr
                                         EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop);
                                         topPlate.IsInitializing = true;
                                         topPlate.BaseWidth = baseWidth; topPlate.BaseHeight = baseHeight; topPlate.EdgeDist = edgeDist; topPlate.BoltDiameter = boltDia; topPlate.PlateThickness = plateThick; topPlate.BoltNumPerSide = boltNum; topPlate.CenterGap = hasLowerWall ? wallThick : actualGap; topPlate.GrooveExt = grooveExt; topPlate.GrooveDepth = grooveDepth;
+                                        topPlate.LightweightMode = quickMode;
                                         topPlate.IsInitializing = false;
                                         platesToAddByView[targetView].Add(topPlate);
                                         totalPlates++;
@@ -262,6 +330,7 @@ namespace Axisnetextr
                                         EbSlabPlate botPlate = new EbSlabPlate(insertPtBot, ptDir, normBot);
                                         botPlate.IsInitializing = true;
                                         botPlate.BaseWidth = baseWidth; botPlate.BaseHeight = baseHeight; botPlate.EdgeDist = edgeDist; botPlate.BoltDiameter = boltDia; botPlate.PlateThickness = plateThick; botPlate.BoltNumPerSide = boltNum; botPlate.CenterGap = actualGap; botPlate.GrooveExt = grooveExt; botPlate.GrooveDepth = grooveDepth;
+                                        botPlate.LightweightMode = quickMode;
                                         botPlate.IsInitializing = false;
                                         platesToAddByView[targetView].Add(botPlate);
                                         totalPlates++;
@@ -278,15 +347,16 @@ namespace Axisnetextr
 
                 foreach (var kvp in platesToAddByView)
                 {
+                    ReportProgress(70, "候选位置检查完成，正在批量创建楼板连接");
                     View viewToInsert = kvp.Key;
                     List<DbElement> elementsToAdd = new List<DbElement>();
                     foreach (EbSlabPlate p in kvp.Value) { p.Activate(); p.CalSolid(); elementsToAdd.Add(p); }
                     doc.AddElements(elementsToAdd, viewToInsert);
                     // 将所有新钢板加入快速通道缓存
-                    EbSlab.CommandTempCutters.AddRange(elementsToAdd.Cast<DbElement>());
+                    if (!quickMode) EbSlab.CommandTempCutters.AddRange(elementsToAdd.Cast<DbElement>());
                 }
 
-                if (totalPlates > 0)
+                if (totalPlates > 0 && !quickMode)
                 {
                     EbSlab.FastRefreshMode = true;
                     foreach (string id in affectedSlabIds)
@@ -295,19 +365,62 @@ namespace Axisnetextr
                         {
                             slab.Activate();
                             slab.CalSolid();
-                            slab.ApplySlabPlateCut();
                         }
                     }
                     EbSlab.FastRefreshMode = false;
                 }
 
-                return $"➤ 成功排布 {totalPlates} 块楼板平钢板连接件。";
+                ReportProgress(100, quickMode ? "楼板连接快速布置完成；未执行主体布尔切割" : "楼板连接布置和实体更新完成");
+
+                return $"➤ 成功排布 {totalPlates} 块楼板平钢板连接件（{(quickMode ? "快速逻辑模式" : "精细实体模式")}）；避让重复/相交候选 {overlappingCandidatesSkipped} 个。";
+            }
+
+            private static bool TryReservePlate(List<PlateReservation> reservations, DbPt center, DbPt direction,
+                double halfAlong, double halfAcross)
+            {
+                double dl = Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y);
+                if (dl < 1.0e-6) return false;
+                var candidate = new PlateReservation
+                {
+                    X = center.X, Y = center.Y, Z = center.Z,
+                    Ux = direction.X / dl, Uy = direction.Y / dl,
+                    HalfAlong = halfAlong, HalfAcross = halfAcross
+                };
+                candidate.Vx = -candidate.Uy;
+                candidate.Vy = candidate.Ux;
+                foreach (PlateReservation existing in reservations)
+                {
+                    if (Math.Abs(existing.Z - candidate.Z) > 5.0) continue;
+                    if (OrientedRectanglesOverlap(existing, candidate)) return false;
+                }
+                reservations.Add(candidate);
+                return true;
+            }
+
+            private static bool OrientedRectanglesOverlap(PlateReservation a, PlateReservation b)
+            {
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                return OverlapsOnAxis(a, b, dx, dy, a.Ux, a.Uy)
+                    && OverlapsOnAxis(a, b, dx, dy, a.Vx, a.Vy)
+                    && OverlapsOnAxis(a, b, dx, dy, b.Ux, b.Uy)
+                    && OverlapsOnAxis(a, b, dx, dy, b.Vx, b.Vy);
+            }
+
+            private static bool OverlapsOnAxis(PlateReservation a, PlateReservation b,
+                double dx, double dy, double ax, double ay)
+            {
+                double centerDistance = Math.Abs(dx * ax + dy * ay);
+                double radiusA = a.HalfAlong * Math.Abs(a.Ux * ax + a.Uy * ay)
+                    + a.HalfAcross * Math.Abs(a.Vx * ax + a.Vy * ay);
+                double radiusB = b.HalfAlong * Math.Abs(b.Ux * ax + b.Uy * ay)
+                    + b.HalfAcross * Math.Abs(b.Vx * ax + b.Vy * ay);
+                return centerDistance < radiusA + radiusB - 1.0e-6;
             }
 
             private bool IsPointInWallArea(DbPt pt, EbWallPanel wall)
             {
                 if (wall.ConPts.Count < 2) return false;
-                DbPt wSt = wall.ConPts[0]; DbPt wEd = wall.ConPts[1];
+                DbPt wSt = wall.ConPts[0]; DbPt wEd = wall.ConPts[wall.ConPts.Count - 2];
                 double length = GMath.Distance2D(wSt, wEd);
                 if (length < 1) return false;
                 DbPt dir = new DbPt((wEd.X - wSt.X) / length, (wEd.Y - wSt.Y) / length, 0);
@@ -321,7 +434,7 @@ namespace Axisnetextr
             {
                 if (hole.ConPts.Count < 2 || wall.ConPts.Count < 2) return false;
                 DbPt w1 = wall.ConPts[0];
-                DbPt w2 = wall.ConPts[1];
+                DbPt w2 = wall.ConPts[wall.ConPts.Count - 2];
                 double wdx = w2.X - w1.X;
                 double wdy = w2.Y - w1.Y;
                 double wlen = Math.Sqrt(wdx * wdx + wdy * wdy);
@@ -335,6 +448,79 @@ namespace Axisnetextr
                 double hMin = Math.Min(hProj0, hProj1) - 50.0;
                 double hMax = Math.Max(hProj0, hProj1) + 50.0;
                 return ptProj >= hMin && ptProj <= hMax;
+            }
+
+            private static bool IsPlateFootprintNearWall(DbPt center, DbPt plateDir,
+                double halfAlong, double halfAcross, EbWallPanel wall)
+            {
+                if (wall == null || wall.ConPts.Count < 2) return false;
+                DbPt w0 = wall.ConPts[0], w1 = wall.ConPts[wall.ConPts.Count - 2];
+                double dl = Math.Sqrt(plateDir.X * plateDir.X + plateDir.Y * plateDir.Y);
+                if (dl < 1.0e-6) return false;
+                double ux = plateDir.X / dl, uy = plateDir.Y / dl;
+                double vx = -uy, vy = ux;
+                double expand = Math.Max(0.0, wall.Thickness / 2.0);
+                double minX = -halfAlong - expand, maxX = halfAlong + expand;
+                double minY = -halfAcross - expand, maxY = halfAcross + expand;
+                double x0 = (w0.X - center.X) * ux + (w0.Y - center.Y) * uy;
+                double y0 = (w0.X - center.X) * vx + (w0.Y - center.Y) * vy;
+                double x1 = (w1.X - center.X) * ux + (w1.Y - center.Y) * uy;
+                double y1 = (w1.X - center.X) * vx + (w1.Y - center.Y) * vy;
+                return SegmentIntersectsBox(x0, y0, x1, y1, minX, maxX, minY, maxY);
+            }
+
+            private static bool SegmentIntersectsBox(double x0, double y0, double x1, double y1,
+                double minX, double maxX, double minY, double maxY)
+            {
+                double t0 = 0.0, t1 = 1.0;
+                double dx = x1 - x0, dy = y1 - y0;
+                if (!ClipSegment(-dx, x0 - minX, ref t0, ref t1)) return false;
+                if (!ClipSegment(dx, maxX - x0, ref t0, ref t1)) return false;
+                if (!ClipSegment(-dy, y0 - minY, ref t0, ref t1)) return false;
+                return ClipSegment(dy, maxY - y0, ref t0, ref t1);
+            }
+
+            private static bool ClipSegment(double p, double q, ref double t0, ref double t1)
+            {
+                if (Math.Abs(p) < 1.0e-12) return q >= 0.0;
+                double r = q / p;
+                if (p < 0.0)
+                {
+                    if (r > t1) return false;
+                    if (r > t0) t0 = r;
+                }
+                else
+                {
+                    if (r < t0) return false;
+                    if (r < t1) t1 = r;
+                }
+                return true;
+            }
+
+            private static bool HoleBelongsToWall(EbWallHole hole, EbWallPanel wall)
+            {
+                if (hole == null || wall == null || hole.ConPts.Count < 2 || wall.ConPts.Count < 2) return false;
+                if (Math.Abs(hole.ConPts[0].Z - wall.BotBaseElev) > 150.0) return false;
+                DbPt w0 = wall.ConPts[0], w1 = wall.ConPts[wall.ConPts.Count - 2];
+                double wx = w1.X - w0.X, wy = w1.Y - w0.Y;
+                double wl = Math.Sqrt(wx * wx + wy * wy);
+                if (wl < 1.0) return false;
+                double ux = wx / wl, uy = wy / wl, nx = -uy, ny = ux;
+                DbPt h0 = hole.ConPts[0], h1 = hole.ConPts[1];
+                double hx = h1.X - h0.X, hy = h1.Y - h0.Y;
+                double hl = Math.Sqrt(hx * hx + hy * hy);
+                if (hl < 1.0 || Math.Abs((hx / hl) * ux + (hy / hl) * uy) < 0.95) return false;
+                double tol = Math.Max(100.0, wall.Thickness / 2.0 + 50.0);
+                if (Math.Abs((h0.X - w0.X) * nx + (h0.Y - w0.Y) * ny) > tol
+                    || Math.Abs((h1.X - w0.X) * nx + (h1.Y - w0.Y) * ny) > tol) return false;
+                double p0 = (h0.X - w0.X) * ux + (h0.Y - w0.Y) * uy;
+                double p1 = (h1.X - w0.X) * ux + (h1.Y - w0.Y) * uy;
+                return Math.Min(wl, Math.Max(p0, p1)) - Math.Max(0.0, Math.Min(p0, p1)) > 10.0;
+            }
+
+            private static long ElevationKey(double elevation)
+            {
+                return (long)Math.Round(elevation / 300.0, MidpointRounding.AwayFromZero);
             }
         }
     }

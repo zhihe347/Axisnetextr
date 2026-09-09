@@ -1,4 +1,4 @@
-﻿<Window x:Class="Axisnetextr.PlugIn_SlicingPanel"
+<Window x:Class="Axisnetextr.PlugIn_SlicingPanel"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="构件智能划分" Height="830" Width="420" 
@@ -32,7 +32,7 @@
                             <ComboBoxItem Content="生产模式（旧PPO/规则自动择优）" IsSelected="True" Tag="legacy"/>
                             <ComboBoxItem Content="实验模式（冻结P4-B Agent）" Tag="p4b"/>
                             <ComboBoxItem Content="P5-C2规定方案（Rule=CP-SAT）" Tag="p5c2"/>
-                            <ComboBoxItem Content="P5-C3冻结Agent规定方案（真实全局投影）" Tag="p5c3"/>
+                            <ComboBoxItem Content="P5-C3 latest whole-building Agent (current model)" Tag="p5c3"/>
                         </ComboBox>
                     </Grid>
                     <Grid Margin="0,5">
@@ -99,12 +99,13 @@
             <Border Grid.Row="1" BorderBrush="DarkGray" BorderThickness="1" Background="White" Margin="0,0,0,10">
                 
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <TextBlock x:Name="txtDetails" TextWrapping="Wrap" LineHeight="20"><Run Text="等待生成拆分方案... 【智能拆分流程】 "/><LineBreak/><Run Text="Block A — 刚性规则 (C#) ·"/><Run Language="zh-cn" Text="："/><LineBreak/><Run Language="zh-cn"/><Run Text="拐角包边退让 "/><LineBreak/><Run Text="门窗≥1900mm强制中分 "/><LineBreak/><Run Text=" 洞口禁切区±400mm "/><LineBreak/><Run Text="T/L节点强制断开 "/><LineBreak/><Run Text="碎片自动合并（&lt;1200mm） "/><LineBreak/><Run Text="Block B — 全局模数优选 (C#) "/><LineBreak/><Run Text="12种标模(900~4200)遍历评分 "/><LineBreak/><Run Text="全楼统一最优模数"/><LineBreak/><Run Text=" Block C — AI柔性切分 (C#→Python PPO v4) · BEV鸟瞰图 + 成本画像驱动决策 "/><LineBreak/><Run Text=" Block D — 楼板跟随切分 (C#) "/><LineBreak/><Run Text="墙板切点→楼板强制对缝 (零错位) 选择项目地区、钢号、运距后，点击「布置生成」。 完成后可「导出成本测算」生成 Excel 报表。"/></TextBlock>
+                    <TextBlock x:Name="txtDetails" TextWrapping="Wrap" LineHeight="20"><Run Text="等待生成拆分方案... 【智能拆分流程】 "/><LineBreak/><Run Text="Block A — 刚性规则 (C#) ·"/><Run Language="zh-cn" Text="："/><LineBreak/><Run Language="zh-cn"/><Run Text="拐角包边退让 "/><LineBreak/><Run Text="门窗≥1900mm强制中分 "/><LineBreak/><Run Text=" 洞口禁切区±400mm "/><LineBreak/><Run Text="T/L节点强制断开 "/><LineBreak/><Run Text="碎片自动合并（&lt;1200mm） "/><LineBreak/><Run Text="Block B — 全局模数优选 (C#) "/><LineBreak/><Run Text="12种标模(900~4200)遍历评分 "/><LineBreak/><Run Text="全楼统一最优模数"/><LineBreak/><Run Text=" Block C — AI柔性切分 (C#→Python PPO v4) · BEV鸟瞰图 + 成本画像驱动决策 "/><LineBreak/><Run Text=" Block D — 楼板跟随切分 (C#) "/><LineBreak/><Run Text="P5-C3：楼板900mm为硬下限、1200mm为优选下限；每块原始楼板最多比2500mm上限决定的理论最少板数多1块，并在此范围内协调墙缝投影。特种超宽运输允许墙板最大4200mm。选择项目地区、钢号、运距后，点击「布置生成」。 完成后可「导出成本测算」生成 Excel 报表。"/></TextBlock>
                 </ScrollViewer>
             </Border>
 
             <StackPanel Grid.Row="2" Orientation="Vertical">
                 <Button x:Name="btnGenerate" Content="布置生成" Height="35" Margin="0,3" Background="#D5E8D4" FontWeight="Bold" Click="btnGenerate_Click"/>
+                <Button x:Name="btnWholeBuildingAgent" Content="Whole-building Agent (Preview)" Height="35" Margin="0,3" Background="#CFE8F3" FontWeight="Bold" Click="btnWholeBuildingAgent_Click"/>
                 <Button x:Name="btnExport" Content="导出成本测算" Height="30" Margin="0,3" Background="#D4E0F0" Click="btnExport_Click" IsEnabled="False"/>
                 <Button x:Name="btnClear" Content="清理恢复" Height="30" Margin="0,3" Background="#FAD7D4" Click="btnClear_Click"/>
                 <Button x:Name="btnClose" Content="关闭" Height="30" Margin="0,3" Background="#E1E1E1" Click="btnClose_Click"/>

@@ -18,9 +18,15 @@ namespace Axisnetextr
         private static System.Reflection.MethodInfo _cachedApplySlabPlateCut;
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 8; } }
+        public override int Version { get { return 10; } }
 
         [Browsable(false)] public bool IsInitializing { get; set; } = false;
+        [Browsable(false)] public bool LightweightMode { get; set; } = false;
+        [Browsable(false)] public string LayoutSourceWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutUpperWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutSignature { get; set; } = "";
+        [Browsable(false)] public string LayoutAssemblyId { get; set; } = "";
+        [Browsable(false)] public string ConnectionRole { get; set; } = "lplate";
 
         private void NotifyRefresh()
         {
@@ -150,6 +156,7 @@ namespace Axisnetextr
         public List<Solid> GetCutSolids3D()
         {
             List<Solid> solids = new List<Solid>();
+            if (LightweightMode) return solids;
             if (ConPts.Count < 4) return solids;
             DbPt C = ConPts[0];
             DbPt dir = Normalize(new DbPt(ConPts[1].X - C.X, ConPts[1].Y - C.Y, ConPts[1].Z - C.Z));
@@ -247,6 +254,13 @@ namespace Axisnetextr
                 foreach (var p in new[] { f1, f2, f3, f4 }) fProf.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
                 Solid padSolid = new Solid(fProf, PlateWidth, dir);
 
+                if (LightweightMode)
+                {
+                    _solid = padSolid;
+                    if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+                    return;
+                }
+
                 foreach (double x in xO)
                 {
                     foreach (double y in sO)
@@ -273,6 +287,13 @@ namespace Axisnetextr
             List<DbPt> prof = new List<DbPt>(16);
             foreach (var p in new[] { p1, p6, p5, p4, p3, p2 }) prof.Add(new DbPt(p.X + sh.X, p.Y + sh.Y, p.Z + sh.Z));
             Solid plateSolid = new Solid(prof, PlateWidth, dir);
+
+            if (LightweightMode)
+            {
+                _solid = plateSolid;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+                return;
+            }
 
             double[] lO = { EdgeDist, WallLegLength - EdgeDist };
 
@@ -308,6 +329,12 @@ namespace Axisnetextr
             bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltHoleDepth);
             bw.Write(IsFlatPad);
             bw.Write(Suppress2D);
+            bw.Write(LightweightMode);
+            bw.Write(LayoutSourceWallUid ?? "");
+            bw.Write(LayoutUpperWallUid ?? "");
+            bw.Write(LayoutSignature ?? "");
+            bw.Write(LayoutAssemblyId ?? "");
+            bw.Write(ConnectionRole ?? "lplate");
         }
 
         public override void DataLoad(BinaryReader br)
@@ -322,6 +349,16 @@ namespace Axisnetextr
             }
             if (v >= 7) { IsFlatPad = br.ReadBoolean(); }
             if (v >= 8) { Suppress2D = br.ReadBoolean(); }
+            if (v >= 9)
+            {
+                LightweightMode = br.ReadBoolean();
+                LayoutSourceWallUid = br.ReadString();
+                LayoutUpperWallUid = br.ReadString();
+                LayoutSignature = br.ReadString();
+                LayoutAssemblyId = br.ReadString();
+            }
+            if (v >= 10) ConnectionRole = br.ReadString();
+            else ConnectionRole = "lplate";
             _if3D = true;
             IsInitializing = false;
         }
@@ -334,11 +371,18 @@ namespace Axisnetextr
             e.GrooveExt = GrooveExt; e.GrooveDepth = GrooveDepth; e.BoltHoleDepth = BoltHoleDepth;
             e.IsFlatPad = IsFlatPad;
             e.Suppress2D = Suppress2D;
+            e.LightweightMode = LightweightMode;
+            e.LayoutSourceWallUid = LayoutSourceWallUid;
+            e.LayoutUpperWallUid = LayoutUpperWallUid;
+            e.LayoutSignature = LayoutSignature;
+            e.LayoutAssemblyId = LayoutAssemblyId;
+            e.ConnectionRole = ConnectionRole;
             if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e;
         }
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
             if (doc == null) return;
@@ -363,6 +407,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
             try

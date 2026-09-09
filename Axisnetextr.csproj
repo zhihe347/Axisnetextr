@@ -141,6 +141,8 @@
     <Compile Include="P1ContractBridge.cs" />
     <Compile Include="P5C2PrescribedAlgorithm.cs" />
     <Compile Include="P5C3PrescribedAlgorithm.cs" />
+    <Compile Include="P5C3AgentClient.cs" />
+    <Compile Include="P5C3OnlineAgentAlgorithm.cs" />
     <Compile Include="FloorManagerCmd.cs" />
     <Compile Include="FloorManagerWindow.xaml.cs">
       <DependentUpon>FloorManagerWindow.xaml</DependentUpon>
@@ -153,6 +155,7 @@
     <Compile Include="J-WallSlabJoint.cs" />
     <Compile Include="K-OpenSeesExport.cs" />
     <Compile Include="MyDemoAxis.cs" />
+    <Compile Include="OpenSeesRunGate.cs" />
     <Compile Include="PlugIn_BuildingSkeleton.xaml.cs">
       <DependentUpon>PlugIn_BuildingSkeleton.xaml</DependentUpon>
     </Compile>
@@ -189,6 +192,18 @@
     <Compile Include="StructuralAnalysisWindow.xaml.cs">
       <DependentUpon>StructuralAnalysisWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="StructuralAnalysisProgressWindow.xaml.cs">
+      <DependentUpon>StructuralAnalysisProgressWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="StructuralAnalysisOptions.cs" />
+    <Compile Include="StructuralConnectionAudit.cs" />
+    <Compile Include="StructuralDemandEnvelope.cs" />
+    <Compile Include="StructuralSectionForceEnvelope.cs" />
+    <Compile Include="StructuralAnalysisSetupWindow.xaml.cs">
+      <DependentUpon>StructuralAnalysisSetupWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="StructuralElementIdentity.cs" />
+    <Compile Include="StructuralModelGate.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="ScanMeshData.cs" />
     <Compile Include="SlabManager.cs" />
@@ -200,6 +215,8 @@
     <Content Include="CompareTemplate.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+  </ItemGroup>
+  <ItemGroup Condition="'$(UsePreGeneratedWpf)' != 'true'">
     <Page Include="FloorManagerWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
@@ -252,6 +269,26 @@
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
+    <Page Include="StructuralAnalysisProgressWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="StructuralAnalysisSetupWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+  </ItemGroup>
+  <!--
+    dotnet msbuild does not host the legacy .NET Framework WPF markup compiler on
+    every workstation.  This opt-in path reuses the last Visual Studio-generated
+    partial classes/resources so non-UI code can still be built and verified.
+    Normal Visual Studio builds continue to compile XAML normally.
+  -->
+  <ItemGroup Condition="'$(UsePreGeneratedWpf)' == 'true'">
+    <Compile Include="obj\hotfix\x64\Debug\*.g.cs" />
+    <EmbeddedResource Include="obj\hotfix\x64\Debug\Axisnetextr.g.resources">
+      <LogicalName>Axisnetextr.g.resources</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

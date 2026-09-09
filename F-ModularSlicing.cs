@@ -1,4 +1,4 @@
-﻿using EBAPI.Core;
+using EBAPI.Core;
 using EBAPI.Enums;
 using GuiDB;
 using GuiMath;
@@ -33,7 +33,7 @@ namespace Axisnetextr
             public const double MinWallWidth = 900.0;
             // 与 P1 适配器一致的毫米级几何容差，防止 900 mm 边界因 double 误差被误判。
             public const double P1GeometryToleranceMm = 0.5;
-            public const double MinSlabWidth = 1200.0;
+            public const double MinSlabWidth = 900.0;
             public const double AbsoluteMaxSlabWidth = 4200.0;
             public const double CornerGap = 10.0;
             public const int HttpTimeoutSeconds = 15;
@@ -188,6 +188,7 @@ namespace Axisnetextr
 
         public class SchemeData
         {
+            public string SchemeId { get; set; } = "";
             public int OriginalIndex { get; set; }
             public bool IsSpecialTransport { get; set; }
             public double Modulus { get; set; }
@@ -221,6 +222,20 @@ namespace Axisnetextr
             public int RawAgentInfeasibleCount { get; set; }
             public int AcceptedServerCutCount { get; set; }
             public int CSharpRepairOperationCount { get; set; }
+            public int FinalVerticalPairCount { get; set; }
+            public double FinalMaximumVerticalSeamOffsetMm { get; set; }
+            public int WallSlabProjectionCount { get; set; }
+            public int RefinedSlabCount { get; set; }
+            public int CoordinatedWallSlabProjectionCount { get; set; }
+            public int EdgeExemptProjectionCount { get; set; }
+            public int ConflictExemptProjectionCount { get; set; }
+            public int SlabPanelCount { get; set; }
+            public int TheoreticalMinimumSlabPanelCount { get; set; }
+            public int ExtraSlabPanelCount { get; set; }
+            public int BelowPreferredSlabPanelCount { get; set; }
+            public double MaximumWallSlabOffsetMm { get; set; }
+            public double MeanWallSlabOffsetMm { get; set; }
+            public double MaximumBoundaryAwareWallSlabOffsetMm { get; set; }
             public Dictionary<string, int> SelectedSourceCounts { get; set; } = new Dictionary<string, int>();
         }
 
@@ -476,6 +491,13 @@ namespace Axisnetextr
                     coordinationGraphError = ex.Message;
                     System.Diagnostics.Debug.WriteLine("[P5-C1 graph audit failed] " + ex);
                 }
+                if (_algorithm is P5C3OnlineAgentAlgorithm liveAgent)
+                {
+                    if (coordinationGraph == null || !coordinationGraph.IntegrityPassed)
+                        throw new InvalidOperationException("Current building graph failed integrity checks; live P5-C3 inference was not executed.");
+                    await liveAgent.PrepareAsync(coordinationGraph.AuditPath, isSpecialTransport ? 4200.0 : 2700.0);
+                }
+
                 // wallUid → 该墙所属 WallStack 的候选切点位置（距 AxisStart）
                 var wallCutLookup = new Dictionary<string, List<double>>();
                 foreach (var ws in wallStacks)
@@ -509,6 +531,23 @@ namespace Axisnetextr
                 {
                     sData.AlgorithmMode = P5C3PrescribedAlgorithm.ModeLabel;
                     sData.ModelSha256 = P5C3PrescribedAlgorithm.ExpectedModelSha256;
+                }
+                else if (_algorithm is P5C3OnlineAgentAlgorithm onlineAgent)
+                {
+                    sData.AlgorithmMode = P5C3OnlineAgentAlgorithm.ModeLabel;
+                    sData.ModelSha256 = onlineAgent.ModelSha256;
+                    sData.WallSlabProjectionCount = onlineAgent.WallSlabProjectionCount;
+                    sData.RefinedSlabCount = onlineAgent.RefinedSlabCount;
+                    sData.CoordinatedWallSlabProjectionCount = onlineAgent.CoordinatedWallSlabProjectionCount;
+                    sData.EdgeExemptProjectionCount = onlineAgent.EdgeExemptProjectionCount;
+                    sData.ConflictExemptProjectionCount = onlineAgent.ConflictExemptProjectionCount;
+                    sData.SlabPanelCount = onlineAgent.SlabPanelCount;
+                    sData.TheoreticalMinimumSlabPanelCount = onlineAgent.TheoreticalMinimumSlabPanelCount;
+                    sData.ExtraSlabPanelCount = onlineAgent.ExtraSlabPanelCount;
+                    sData.BelowPreferredSlabPanelCount = onlineAgent.BelowPreferredSlabPanelCount;
+                    sData.MaximumWallSlabOffsetMm = onlineAgent.MaximumWallSlabOffsetMm;
+                    sData.MeanWallSlabOffsetMm = onlineAgent.MeanWallSlabOffsetMm;
+                    sData.MaximumBoundaryAwareWallSlabOffsetMm = onlineAgent.MaximumBoundaryAwareWallSlabOffsetMm;
                 }
                 foreach (var axis in originalAxes) { sData.ElementsWithView.Add(new Tuple<DbElement, string>(axis.EleCopy(true), originalToViewId[axis])); }
 
@@ -650,7 +689,7 @@ namespace Axisnetextr
                                     if (hWidth >= 1900.0 && !specialTransport) mustCenterCut = true;
                                     if (hWidth + 800.0 > maxAllowWidth) mustCenterCut = true;
 
-                                    if (mustCenterCut)
+                                    if (mustCenterCut && !(_algorithm is P5C3OnlineAgentAlgorithm))
                                     {
                                         if (holeProj >= SlicingConfig.MinWallWidth && holeProj <= physLen - SlicingConfig.MinWallWidth)
                                             rigidCuts.Add(Math.Round(holeProj / 10.0) * 10.0);
@@ -664,7 +703,8 @@ namespace Axisnetextr
                             }
 
                             // 2. 继承 WallStack (T/L交接)
-                            if (wallCutLookup.TryGetValue(origMacroWall.UniqueId, out var stackCuts))
+                            if (!(_algorithm is P5C3OnlineAgentAlgorithm) &&
+                                wallCutLookup.TryGetValue(origMacroWall.UniqueId, out var stackCuts))
                             {
                                 foreach (double c in stackCuts)
                                 {
@@ -716,6 +756,7 @@ namespace Axisnetextr
                     // ============================================================
                     int alignedSeamsCount = 0; int totalSeamsCount = 0;
                     List<DbPt> allFloorSeams = new List<DbPt>();
+                    var finalWallCutRecords = new List<FinalWallCutRecord>();
                     var elevGroups = allPass1Results.GroupBy(r => Math.Round(r.CurrentElev / 500.0) * 500.0);
 
                     foreach (var elevGroup in elevGroups)
@@ -761,6 +802,14 @@ namespace Axisnetextr
                                     pass1.Wall, pass1.PhysStart, pass1.PhysEnd, intersectingHoles, floorWalls,
                                     pass1.OrigMacroWall, wallStack, currentElev,
                                     steelPricePerKg, distanceKm, region);
+
+                            finalWallCutRecords.Add(new FinalWallCutRecord
+                            {
+                                OriginalWallUid = pass1.OrigMacroWallId,
+                                PhysicalStart = pass1.PhysStart,
+                                Direction = pass1.WallDir,
+                                CutBoundariesMm = new List<double>(compCuts),
+                            });
 
                             foreach (double cut in compCuts)
                             {
@@ -828,13 +877,22 @@ namespace Axisnetextr
                                 if (pass1.IsOuter && !isGroundFloor) shouldHaveBottomRabbet = true;
 
                                 EbWallPanel smallWall = new EbWallPanel(pS, pE, pass1.Wall.BotBaseElev, pass1.Wall.TopBaseElev, pass1.OrigMacroWall.HasNotch)
-                                { Thickness = pass1.Wall.Thickness, IsPrefab = pass1.OrigMacroWall.IsPrefab, MaterialStrength = pass1.OrigMacroWall.MaterialStrength, WallCategory = pass1.OrigMacroWall.WallCategory, NotchSide = pass1.OrigMacroWall.NotchSide, LapDepth = pass1.OrigMacroWall.LapDepth, HasRabbet = pass1.OrigMacroWall.HasRabbet, HasBottomRabbet = shouldHaveBottomRabbet, BottomRabbetTopWidth = pass1.OrigMacroWall.BottomRabbetTopWidth, BottomRabbetBottomWidth = pass1.OrigMacroWall.BottomRabbetBottomWidth, BottomRabbetDepth = pass1.OrigMacroWall.BottomRabbetDepth };
+                                { Thickness = pass1.Wall.Thickness, IsPrefab = pass1.OrigMacroWall.IsPrefab, MaterialStrength = pass1.OrigMacroWall.MaterialStrength, WallCategory = pass1.OrigMacroWall.WallCategory, NotchSide = pass1.OrigMacroWall.NotchSide, LapDepth = pass1.OrigMacroWall.LapDepth, HasRabbet = pass1.OrigMacroWall.HasRabbet, HasBottomRabbet = shouldHaveBottomRabbet, BottomRabbetTopWidth = pass1.OrigMacroWall.BottomRabbetTopWidth, BottomRabbetBottomWidth = pass1.OrigMacroWall.BottomRabbetBottomWidth, BottomRabbetDepth = pass1.OrigMacroWall.BottomRabbetDepth, VerticalRebarDia = pass1.OrigMacroWall.VerticalRebarDia, VerticalRebarSpacing = pass1.OrigMacroWall.VerticalRebarSpacing, HorizontalRebarDia = pass1.OrigMacroWall.HorizontalRebarDia, HorizontalRebarSpacing = pass1.OrigMacroWall.HorizontalRebarSpacing, BoundaryRebarDia = pass1.OrigMacroWall.BoundaryRebarDia, BoundaryRebarCount = pass1.OrigMacroWall.BoundaryRebarCount, StirrupDia = pass1.OrigMacroWall.StirrupDia, StirrupSpacing = pass1.OrigMacroWall.StirrupSpacing };
                                 if (parapetWallIds.Contains(pass1.OrigMacroWall.UniqueId)) { BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasParapetWall", true); BimElementFactory.SetPrivateFieldSafe(smallWall, "_parapetWallHeight", 600.0); BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasRabbet", false); }
+                                string wallSegmentId = StructuralModelGate.BuildStableSegmentId("wall", pass1.OrigMacroWall.UniqueId, sLen, eLen);
+                                StructuralElementIdentity.StampWall(smallWall, pass1.OrigMacroWall.UniqueId, wallSegmentId);
                                 sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallWall, originalToViewId[pass1.OrigMacroWall]));
                                 sData.WallCount++;
                             }
                         }
                         allFloorSeams.AddRange(currentFloorSeams);
+                    }
+
+                    if (_algorithm is P5C3OnlineAgentAlgorithm finalGateAgent)
+                    {
+                        var finalGate = ValidateOnlineFinalVerticalSeams(finalGateAgent, finalWallCutRecords);
+                        sData.FinalVerticalPairCount = finalGate.Item1;
+                        sData.FinalMaximumVerticalSeamOffsetMm = finalGate.Item2;
                     }
 
                     // ============================================================
@@ -905,6 +963,8 @@ namespace Axisnetextr
                             slabCuts = prescribedAlgorithm.GetSlabCuts(slab.UniqueId, layLen);
                         else if (_algorithm is P5C3PrescribedAlgorithm p5c3PrescribedAlgorithm)
                             slabCuts = p5c3PrescribedAlgorithm.GetSlabCuts(slab.UniqueId, layLen);
+                        else if (_algorithm is P5C3OnlineAgentAlgorithm p5c3OnlineAgent)
+                            slabCuts = p5c3OnlineAgent.GetSlabCuts(slab.UniqueId, layLen);
 
                         // 创建拆分后的楼板
                         for (int i = 0; i < slabCuts.Count - 1; i++)
@@ -926,7 +986,9 @@ namespace Axisnetextr
                             DbPt corner3 = InterpolatePt(shortSt, shortEd, tStart);
 
                             EbSlab smallSlab = new EbSlab(new List<DbPt> { corner0, corner1, corner2, corner3 }, slab.Elevation, slab.Thickness)
-                            { MaterialStrength = slab.MaterialStrength, IsPrefab = slab.IsPrefab };
+                            { MaterialStrength = slab.MaterialStrength, IsPrefab = slab.IsPrefab, TopRebarDiaX = slab.TopRebarDiaX, TopRebarSpacingX = slab.TopRebarSpacingX, TopRebarDiaY = slab.TopRebarDiaY, TopRebarSpacingY = slab.TopRebarSpacingY, BotRebarDiaX = slab.BotRebarDiaX, BotRebarSpacingX = slab.BotRebarSpacingX, BotRebarDiaY = slab.BotRebarDiaY, BotRebarSpacingY = slab.BotRebarSpacingY };
+                            string slabSegmentId = StructuralModelGate.BuildStableSegmentId("slab", slab.UniqueId, slabCuts[i], slabCuts[i + 1]);
+                            StructuralElementIdentity.StampSlab(smallSlab, slab.UniqueId, slabSegmentId);
                             sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallSlab, originalToViewId[slab]));
                             sData.SlabCount++;
                         }
@@ -939,6 +1001,19 @@ namespace Axisnetextr
                     sData.TotalSteelPlateKg = totalSeamsCount * 8.59; // 4块×240×190×6mm×7850kg/m³
 
                     sData.AlignRate = totalSeamsCount > 0 ? (double)alignedSeamsCount / totalSeamsCount * 100.0 : 100.0;
+
+                List<string> schemeFingerprints = sData.ElementsWithView
+                    .Select(tuple => tuple.Item1 is EbWallPanel ? ((EbWallPanel)tuple.Item1).ContentFingerprint
+                        : tuple.Item1 is EbSlab ? ((EbSlab)tuple.Item1).ContentFingerprint : null)
+                    .Where(value => !string.IsNullOrWhiteSpace(value)).ToList();
+                sData.SchemeId = StructuralModelGate.ComputeSchemeId(schemeFingerprints,
+                    coordinationGraph == null ? null : coordinationGraph.GraphSha256,
+                    sData.AlgorithmMode, sData.ModelSha256);
+                foreach (var tuple in sData.ElementsWithView)
+                {
+                    if (tuple.Item1 is EbWallPanel tracedWall) tracedWall.SlicingSchemeId = sData.SchemeId;
+                    else if (tuple.Item1 is EbSlab tracedSlab) tracedSlab.SlicingSchemeId = sData.SchemeId;
+                }
 
                 // 单方案报告
                 StringBuilder finalReport = new StringBuilder();
@@ -954,10 +1029,16 @@ namespace Axisnetextr
                 string transType = sData.IsSpecialTransport ? "特种超宽运输 (限宽4.2m)" : "常规标准运输 (限宽2.7m)";
                 finalReport.AppendLine($"══════ 构件拆分方案 ══════");
                 finalReport.AppendLine($"算法模式：{sData.AlgorithmMode}");
+                finalReport.AppendLine($"划分方案ID：{sData.SchemeId}");
                 finalReport.AppendLine($"模型SHA-256：{sData.ModelSha256}");
                 finalReport.AppendLine($"上游推理：{sData.UpstreamInferenceCount} 次；原始可行/不可行：{sData.RawAgentFeasibleCount}/{sData.RawAgentInfeasibleCount}");
                 finalReport.AppendLine($"算法来源：{string.Join(", ", sData.SelectedSourceCounts.Select(x => x.Key + "=" + x.Value))}");
                 finalReport.AppendLine($"服务切点采纳：{sData.AcceptedServerCutCount}；C#修复操作：{sData.CSharpRepairOperationCount}");
+                if (_algorithm is P5C3OnlineAgentAlgorithm)
+                {
+                    finalReport.AppendLine($"最终竖缝门禁：{sData.FinalVerticalPairCount} 对全部通过；最大纵向偏差 {sData.FinalMaximumVerticalSeamOffsetMm:F3} mm");
+                    finalReport.AppendLine($"墙—楼板协同：投影共 {sData.WallSlabProjectionCount} 个；协调命中 {sData.CoordinatedWallSlabProjectionCount} 个（≤200 mm，允许0.5 mm几何容差；最大 {sData.MaximumWallSlabOffsetMm:F1} mm，平均 {sData.MeanWallSlabOffsetMm:F1} mm）；边界豁免 {sData.EdgeExemptProjectionCount} 个；受900 mm最小板宽冲突豁免 {sData.ConflictExemptProjectionCount} 个；计入板边界后全体最大 {sData.MaximumBoundaryAwareWallSlabOffsetMm:F1} mm；楼板总数 {sData.SlabPanelCount}（理论最少 {sData.TheoreticalMinimumSlabPanelCount}，额外 {sData.ExtraSlabPanelCount}），低于1200 mm优选宽度 {sData.BelowPreferredSlabPanelCount} 块；精调楼板 {sData.RefinedSlabCount} 块");
+                }
                 if (coordinationGraph != null)
                 {
                     finalReport.AppendLine($"P5-C1关系图：楼层{coordinationGraph.StoreyCount}，墙组{coordinationGraph.WallStackCount}（跨层{coordinationGraph.MultiStoreyStackCount}），楼板{coordinationGraph.SlabCount}");
@@ -1305,6 +1386,75 @@ namespace Axisnetextr
                 public List<Tuple<double, double>> ForbiddenZones;
             }
 
+            private sealed class FinalWallCutRecord
+            {
+                public string OriginalWallUid;
+                public DbPt PhysicalStart;
+                public DbPt Direction;
+                public List<double> CutBoundariesMm;
+            }
+
+            private static List<double> BuildGlobalBoundaryCoordinates(
+                IEnumerable<FinalWallCutRecord> records, DbPt referenceDirection)
+            {
+                var values = new List<double>();
+                foreach (FinalWallCutRecord record in records)
+                {
+                    foreach (double cut in record.CutBoundariesMm)
+                    {
+                        double x = record.PhysicalStart.X + record.Direction.X * cut;
+                        double y = record.PhysicalStart.Y + record.Direction.Y * cut;
+                        values.Add(x * referenceDirection.X + y * referenceDirection.Y);
+                    }
+                }
+                values.Sort();
+                var distinct = new List<double>();
+                foreach (double value in values)
+                    if (distinct.Count == 0 || Math.Abs(value - distinct.Last()) > SlicingConfig.P1GeometryToleranceMm)
+                        distinct.Add(value);
+                return distinct;
+            }
+
+            private static Tuple<int, double> ValidateOnlineFinalVerticalSeams(
+                P5C3OnlineAgentAlgorithm agent, IEnumerable<FinalWallCutRecord> records)
+            {
+                const double exactSeamToleranceMm = 1.0;
+                var byWall = records.GroupBy(row => row.OriginalWallUid)
+                    .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+                double maximumOffset = 0.0;
+                int auditedPairs = 0;
+                foreach (Tuple<string, string> pair in agent.VerticalPairs)
+                {
+                    if (!byWall.TryGetValue(pair.Item1, out var lowerRows) ||
+                        !byWall.TryGetValue(pair.Item2, out var upperRows))
+                        throw new InvalidOperationException(
+                            "Final vertical-seam gate cannot find a paired physical wall: " +
+                            pair.Item1 + " -> " + pair.Item2);
+                    DbPt referenceDirection = lowerRows[0].Direction;
+                    var lowerBoundaries = BuildGlobalBoundaryCoordinates(lowerRows, referenceDirection);
+                    var upperBoundaries = BuildGlobalBoundaryCoordinates(upperRows, referenceDirection);
+                    if (lowerBoundaries.Count < 2 || upperBoundaries.Count < 2)
+                        throw new InvalidOperationException("Final vertical-seam gate found an empty wall panelization.");
+                    var lowerSeams = lowerBoundaries.Skip(1).Take(lowerBoundaries.Count - 2).ToList();
+                    var upperSeams = upperBoundaries.Skip(1).Take(upperBoundaries.Count - 2).ToList();
+                    if (lowerSeams.Count != upperSeams.Count)
+                        throw new InvalidOperationException(
+                            $"Final vertical-seam gate rejected panel-count mismatch: {pair.Item1} has {lowerSeams.Count + 1} panels, " +
+                            $"{pair.Item2} has {upperSeams.Count + 1} panels.");
+                    for (int index = 0; index < lowerSeams.Count; index++)
+                    {
+                        double offset = Math.Abs(lowerSeams[index] - upperSeams[index]);
+                        maximumOffset = Math.Max(maximumOffset, offset);
+                        if (offset > exactSeamToleranceMm)
+                            throw new InvalidOperationException(
+                                $"Final vertical-seam gate rejected misalignment: {pair.Item1} -> {pair.Item2}, " +
+                                $"seam {index + 1}, offset {offset:F3} mm (limit {exactSeamToleranceMm:F3} mm).");
+                    }
+                    auditedPairs++;
+                }
+                return Tuple.Create(auditedPairs, maximumOffset);
+            }
+
             // ============================================================
             // 全局模具优化：评分选最优模数
             // ============================================================
@@ -1518,7 +1668,7 @@ namespace Axisnetextr
                     double end = cleanRigidCuts[i + 1];
                     double span = end - start;
 
-                    if (span > maxAllowWidth)
+                    if (span > maxAllowWidth || algorithm is P5C3OnlineAgentAlgorithm)
                     {
                         // 1. 提取当前白板段内部的期待对缝点 (转为局部坐标)
                         List<double> localSeams = softSeams != null
@@ -1607,16 +1757,22 @@ namespace Axisnetextr
                             {
                                 double proposedCut = start + rawAiCut;
                                 double originalProposedCut = proposedCut;
-                                foreach (var fz in forbiddenZones) {
-                                    if (proposedCut > fz.Item1 && proposedCut < fz.Item2)
-                                        proposedCut = (proposedCut - fz.Item1 < fz.Item2 - proposedCut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
+                                if (!(algorithm is P5C3OnlineAgentAlgorithm))
+                                {
+                                    foreach (var fz in forbiddenZones) {
+                                        if (proposedCut > fz.Item1 + SlicingConfig.P1GeometryToleranceMm &&
+                                            proposedCut < fz.Item2 - SlicingConfig.P1GeometryToleranceMm)
+                                            proposedCut = (proposedCut - fz.Item1 < fz.Item2 - proposedCut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
+                                    }
                                 }
                                 if (Math.Abs(proposedCut - originalProposedCut) > 0.5)
                                     csharpForbiddenAdjustmentCount++;
                                 if (proposedCut - finalSafeCuts.Last() + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth &&
                                     end - proposedCut + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth)
                                 {
-                                    double acceptedCut = algorithm is P5C2PrescribedAlgorithm || algorithm is P5C3PrescribedAlgorithm
+                                    double acceptedCut = algorithm is P5C2PrescribedAlgorithm ||
+                                                         algorithm is P5C3PrescribedAlgorithm ||
+                                                         algorithm is P5C3OnlineAgentAlgorithm
                                         ? Math.Round(proposedCut, 1)
                                         : Math.Round(proposedCut / 10.0) * 10.0;
                                     finalSafeCuts.Add(acceptedCut);
@@ -1630,6 +1786,10 @@ namespace Axisnetextr
                         double lastGap = end - finalSafeCuts.Last();
                         if (lastGap > maxAllowWidth)
                         {
+                            if (algorithm is P5C3OnlineAgentAlgorithm)
+                                throw new InvalidOperationException(
+                                    $"P5-C3 online result left an over-width wall interval ({lastGap:F1} mm > {maxAllowWidth:F1} mm); " +
+                                    "local fallback is forbidden because it could break cross-storey seam alignment.");
                             int forcePieces = (int)Math.Ceiling(lastGap / maxAllowWidth);
                             double forceStep = lastGap / forcePieces;
                             for (int j = 1; j < forcePieces; j++)
@@ -1637,7 +1797,8 @@ namespace Axisnetextr
                                 double cut = finalSafeCuts.Last() + j * forceStep;
                                 foreach (var fz in forbiddenZones)
                                 {
-                                    if (cut > fz.Item1 && cut < fz.Item2)
+                                    if (cut > fz.Item1 + SlicingConfig.P1GeometryToleranceMm &&
+                                        cut < fz.Item2 - SlicingConfig.P1GeometryToleranceMm)
                                         cut = (cut - fz.Item1 < fz.Item2 - cut) ? fz.Item1 - 10.0 : fz.Item2 + 10.0;
                                 }
                                 if (cut - finalSafeCuts.Last() + SlicingConfig.P1GeometryToleranceMm >= SlicingConfig.MinWallWidth &&
@@ -1653,7 +1814,8 @@ namespace Axisnetextr
                 }
 
                 // 特种超宽运输：能不拆分就不拆分 → 合并相邻段，只要合起来不超限宽
-                if (maxAllowWidth >= 4000.0 && finalSafeCuts.Count > 2)
+                if (!(algorithm is P5C3OnlineAgentAlgorithm) &&
+                    maxAllowWidth >= 4000.0 && finalSafeCuts.Count > 2)
                 {
                     for (int i = finalSafeCuts.Count - 2; i >= 1; i--)
                     {
@@ -1670,6 +1832,10 @@ namespace Axisnetextr
                 if (finalSafeCuts.Count > 1 && Math.Abs(finalSafeCuts.Last() - physLen) < 1.0) {
                     if (physLen - finalSafeCuts[finalSafeCuts.Count - 2] + SlicingConfig.P1GeometryToleranceMm < SlicingConfig.MinWallWidth)
                     {
+                        if (algorithm is P5C3OnlineAgentAlgorithm)
+                            throw new InvalidOperationException(
+                                "P5-C3 online result contains a short terminal wall panel; local tail repair is forbidden " +
+                                "because it could break cross-storey seam alignment.");
                         finalSafeCuts.RemoveAt(finalSafeCuts.Count - 2);
                         csharpTailRepairCount++;
                     }
@@ -1715,7 +1881,9 @@ namespace Axisnetextr
                     global_seams = softSeams != null ? new List<double>(softSeams) : new List<double>(),
                     holes = deploymentHoles,
                     hole_widths = deploymentHoleWidths,
-                    nodes = cleanRigidCuts.Where(c => c > 0.0 && c < physLen).ToList(),
+                    nodes = algorithm is P5C3OnlineAgentAlgorithm
+                        ? deploymentCuts.Where(c => c > 0.0 && c < physLen).ToList()
+                        : cleanRigidCuts.Where(c => c > 0.0 && c < physLen).ToList(),
                     wall_height = wall.TopBaseElev - wall.BotBaseElev,
                     wall_thickness = wall.Thickness,
                     steel_price_per_kg = steelPricePerKg,

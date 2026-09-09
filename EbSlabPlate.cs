@@ -19,10 +19,15 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 4; } } // 版本号升级至 4，以存储螺栓数量参数
+        public override int Version { get { return 6; } }
 
         [Browsable(false)]
         public bool IsInitializing { get; set; } = false;
+        [Browsable(false)] public bool LightweightMode { get; set; } = false;
+        [Browsable(false)] public string LayoutSourceWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutUpperWallUid { get; set; } = "";
+        [Browsable(false)] public string LayoutSignature { get; set; } = "";
+        [Browsable(false)] public string LayoutAssemblyId { get; set; } = "";
 
         private void NotifyRefresh()
         {
@@ -151,6 +156,7 @@ namespace Axisnetextr
         public List<Solid> GetCutSolids3D()
         {
             List<Solid> solids = new List<Solid>();
+            if (LightweightMode) return solids;
             if (ConPts.Count < 3) return solids;
 
             DbPt center = ConPts[0];
@@ -315,6 +321,13 @@ namespace Axisnetextr
 
             Solid plateSolid = new Solid(new List<DbPt> { p1, p2, p3, p4 }, PlateThickness, extDir);
 
+            if (LightweightMode)
+            {
+                _solid = plateSolid;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+                return;
+            }
+
             // ==============================================================
             // 根据螺栓数量，决定三维实体扣减孔洞的排布
             // ==============================================================
@@ -367,14 +380,15 @@ namespace Axisnetextr
         }
 
         #region 数据存取
-        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(BaseWidth); bw.Write(BaseHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(CenterGap); bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltNumPerSide); }
-        public override void DataLoad(BinaryReader br) { IsInitializing = true; int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } if (ver >= 4) { BoltNumPerSide = br.ReadInt32(); } IsInitializing = false; }
-        public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; ele.BoltNumPerSide = BoltNumPerSide; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
+        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(BaseWidth); bw.Write(BaseHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(EdgeDist); bw.Write(CenterGap); bw.Write(GrooveExt); bw.Write(GrooveDepth); bw.Write(BoltNumPerSide); bw.Write(LightweightMode); bw.Write(LayoutSourceWallUid ?? ""); bw.Write(LayoutUpperWallUid ?? ""); bw.Write(LayoutSignature ?? ""); bw.Write(LayoutAssemblyId ?? ""); }
+        public override void DataLoad(BinaryReader br) { IsInitializing = true; int ver = br.ReadInt32(); if (ver >= 1) { BaseWidth = br.ReadDouble(); BaseHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); EdgeDist = br.ReadDouble(); CenterGap = br.ReadDouble(); } if (ver >= 2) { GrooveExt = br.ReadDouble(); } if (ver >= 3) { GrooveDepth = br.ReadDouble(); } if (ver >= 4) { BoltNumPerSide = br.ReadInt32(); } if (ver >= 5) { LightweightMode = br.ReadBoolean(); } if (ver >= 6) { LayoutSourceWallUid = br.ReadString(); LayoutUpperWallUid = br.ReadString(); LayoutSignature = br.ReadString(); LayoutAssemblyId = br.ReadString(); } IsInitializing = false; }
+        public override DbElement EleCopy(bool changeUid = false) { EbSlabPlate ele = new EbSlabPlate(); PubCopy(ele); ele.BaseWidth = BaseWidth; ele.BaseHeight = BaseHeight; ele.PlateThickness = PlateThickness; ele.BoltDiameter = BoltDiameter; ele.EdgeDist = EdgeDist; ele.CenterGap = CenterGap; ele.GrooveExt = GrooveExt; ele.GrooveDepth = GrooveDepth; ele.BoltNumPerSide = BoltNumPerSide; ele.LightweightMode = LightweightMode; ele.LayoutSourceWallUid = LayoutSourceWallUid; ele.LayoutUpperWallUid = LayoutUpperWallUid; ele.LayoutSignature = LayoutSignature; ele.LayoutAssemblyId = LayoutAssemblyId; if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleMove_s(double X, double Y) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y); Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (DbPt pt in ConPts) pt.MoveSelf(X, Y, Z); Activate(); }
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
             if (doc == null) return;
@@ -399,6 +413,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
             try

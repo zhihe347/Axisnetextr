@@ -43,7 +43,26 @@ namespace Axisnetextr
             var ok=new P1ValidationArtifact{OutputKind="p5c3_prescribed",ServiceReachable=true,IsInputValid=true,IsFeasible=true,Report=new JObject()};return Task.FromResult(new P1AlgorithmResult{RawAgentCuts=new List<double>(local),ServerSelectedCuts=new List<double>(local),ValidatedDeploymentCuts=new List<double>(local),SelectedSource="p5c3_frozen_agent_global_projection",CorrelationId=data.correlation_id,InferenceProvenance=new JObject{{"schema_id","p5c3-prescribed-provenance"},{"problem_sha256",ExpectedProblemSha256},{"inference_sha256",ExpectedInferenceSha256},{"model_sha256",ExpectedModelSha256},{"training_performed",false},{"csharp_repair_performed",false}},RawAgentValidation=ok,ServerSelectedValidation=ok});
         }
         public List<double> GetSlabCuts(string uid,double actualLength){if(!_slabCuts.TryGetValue(uid,out var cuts))throw new InvalidDataException("当前楼板UID不在P5-C3方案中："+uid);if(Math.Abs(_slabLengths[uid]-actualLength)>1.0)throw new InvalidDataException("楼板长度不匹配："+uid);var r=new List<double>{0};r.AddRange(cuts);r.Add(actualLength);return r;}
-        public void ValidateCurrentModel(IEnumerable<EbWallPanel>walls,IEnumerable<EbSlab>slabs){if(!new HashSet<string>(walls.Select(x=>x.UniqueId)).SetEquals(_wallCuts.Keys))throw new InvalidDataException("当前模型墙UID集合与P5-C3输入不一致。");if(!new HashSet<string>(slabs.Select(x=>x.UniqueId)).SetEquals(_slabCuts.Keys))throw new InvalidDataException("当前模型楼板UID集合与P5-C3输入不一致。");}
+        public void ValidateCurrentModel(IEnumerable<EbWallPanel> walls, IEnumerable<EbSlab> slabs)
+        {
+            var actualWalls = new HashSet<string>(walls.Select(x => x.UniqueId));
+            var actualSlabs = new HashSet<string>(slabs.Select(x => x.UniqueId));
+            var expectedWalls = new HashSet<string>(_wallCuts.Keys);
+            var expectedSlabs = new HashSet<string>(_slabCuts.Keys);
+            if (actualWalls.SetEquals(expectedWalls) && actualSlabs.SetEquals(expectedSlabs)) return;
+            Func<IEnumerable<string>, string> sample = values => string.Join(", ", values.OrderBy(x => x).Take(8));
+            var missingWalls = expectedWalls.Except(actualWalls).ToList();
+            var extraWalls = actualWalls.Except(expectedWalls).ToList();
+            var missingSlabs = expectedSlabs.Except(actualSlabs).ToList();
+            var extraSlabs = actualSlabs.Except(expectedSlabs).ToList();
+            throw new InvalidDataException(
+                "The current model does not match the frozen P5-C3 input. " +
+                $"Walls expected/actual={expectedWalls.Count}/{actualWalls.Count}, slabs expected/actual={expectedSlabs.Count}/{actualSlabs.Count}. " +
+                $"Missing wall UIDs ({missingWalls.Count}): [{sample(missingWalls)}]. New wall UIDs ({extraWalls.Count}): [{sample(extraWalls)}]. " +
+                $"Missing slab UIDs ({missingSlabs.Count}): [{sample(missingSlabs)}]. New slab UIDs ({extraSlabs.Count}): [{sample(extraSlabs)}]. " +
+                "Use the exact audited source model, or regenerate and formally evaluate a new P5-C3 building problem. " +
+                "UID-to-geometry remapping is intentionally not performed automatically.");
+        }
         private static void RequireHash(string path,string expected){if(!File.Exists(path))throw new FileNotFoundException("P5-C3接入文件不存在。",path);using(var h=SHA256.Create())using(var s=File.OpenRead(path)){string actual=BitConverter.ToString(h.ComputeHash(s)).Replace("-","");if(!string.Equals(actual,expected,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("P5-C3文件SHA-256不匹配："+actual);}}
     }
 }

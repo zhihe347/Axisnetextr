@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace Axisnetextr
 {
@@ -136,20 +137,78 @@ namespace Axisnetextr
 
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
+            btnDetailed.IsEnabled = false;
+            string originalTitle = Title;
+            PumpLayoutUi(1, "正在准备楼板拼缝连接布置");
 
             // 直接在主线程执行，避免 RunInChildThread→RunInMainThread 的跨线程 COM 编组死锁
             string res = "";
-            using (new Transaction("自动排布"))
+            try
             {
-                TransManager.TransClose = true;
-                Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui);
-                res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, 20.0, 20.0, 20.0);
-                TransManager.TransClose = false;
-                ui.RedrawAllViews();
+                using (new Transaction("自动排布"))
+                {
+                    TransManager.TransClose = true;
+                    Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui, PumpLayoutUi);
+                    res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, 20.0, 20.0, 20.0);
+                    ui.RedrawAllViews();
+                }
             }
-            txtDetails.Text += "\n\n" + res;
-            LoadingOverlay.Visibility = Visibility.Collapsed;
-            btnGenerate.IsEnabled = true;
+            catch (Exception ex)
+            {
+                res = "布置失败：" + ex.Message;
+            }
+            finally
+            {
+                TransManager.TransClose = false;
+                Title = originalTitle;
+                txtDetails.Text += "\n\n" + res;
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                btnGenerate.IsEnabled = true;
+                btnDetailed.IsEnabled = true;
+            }
+        }
+
+        private void btnDetailed_Click(object sender, RoutedEventArgs e)
+        {
+            LoadingOverlay.Visibility = Visibility.Visible;
+            btnGenerate.IsEnabled = false;
+            btnDetailed.IsEnabled = false;
+            string originalTitle = Title;
+            PumpLayoutUi(1, "正在准备生成全部连接的精细实体");
+            string result = "";
+            try
+            {
+                using (new Transaction("全部钢板螺栓精细实体生成"))
+                {
+                    TransManager.TransClose = true;
+                    var engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui, PumpLayoutUi);
+                    result = engine.GenerateDetailedSolids();
+                }
+            }
+            catch (Exception ex) { result = "精细实体生成失败：" + ex.Message; }
+            finally
+            {
+                TransManager.TransClose = false;
+                Title = originalTitle;
+                txtDetails.Text += "\n\n" + result;
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                btnGenerate.IsEnabled = true;
+                btnDetailed.IsEnabled = true;
+            }
+        }
+
+        private void PumpLayoutUi(int percent, string message)
+        {
+            Title = $"楼板拼接：正在布置 {percent}%";
+            txtDetails.Text = $"运行状态：{message}\n进度：{percent}%\n\n请保持 EasyBIM 与本窗口打开。";
+            LoadingOverlay.UpdateLayout();
+            var frame = new DispatcherFrame();
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new DispatcherOperationCallback(state =>
+            {
+                ((DispatcherFrame)state).Continue = false;
+                return null;
+            }), frame);
+            Dispatcher.PushFrame(frame);
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)
@@ -161,6 +220,7 @@ namespace Axisnetextr
                     TransManager.TransClose = true;
                     List<DbElement> platesToRemove = new List<DbElement>();
                     HashSet<string> affectedSlabIds = new HashSet<string>();
+                    bool hadDetailedConnections = false;
 
                     // 遍历所有视图（与布置逻辑一致），收集所有平钢板图元
                     var allViews = new List<View> { doc.ActiveView2D };
@@ -172,7 +232,11 @@ namespace Axisnetextr
                         if (view == null) continue;
                         foreach (DbElement ele in doc.GetElements(view))
                         {
-                            if (ele is EbSlabPlate) platesToRemove.Add(ele);
+                            if (ele is EbSlabPlate plate)
+                            {
+                                platesToRemove.Add(ele);
+                                if (!plate.LightweightMode) hadDetailedConnections = true;
+                            }
                             if (ele is EbSlab slab) affectedSlabIds.Add(slab.UniqueId);
                         }
                     }
@@ -180,15 +244,18 @@ namespace Axisnetextr
                     // 删除所有平钢板
                     foreach (var ele in platesToRemove) doc.RemoveElement(ele);
 
-                    // 重新遍历，刷新所有楼板恢复原始形状
-                    foreach (var view in allViews)
+                    // 快速逻辑连接没有切割楼板，清理时无需重建全部楼板。
+                    if (hadDetailedConnections)
                     {
-                        if (view == null) continue;
-                        foreach (DbElement ele in doc.GetElements(view))
+                        foreach (var view in allViews)
                         {
-                            if (ele is EbSlab s && affectedSlabIds.Contains(s.UniqueId))
+                            if (view == null) continue;
+                            foreach (DbElement ele in doc.GetElements(view))
                             {
-                                s.Activate(); s.CalSolid();
+                                if (ele is EbSlab s && affectedSlabIds.Contains(s.UniqueId))
+                                {
+                                    s.Activate(); s.CalSolid();
+                                }
                             }
                         }
                     }
