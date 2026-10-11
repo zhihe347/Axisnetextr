@@ -14,17 +14,17 @@ namespace Axisnetextr
     {
         public Result Execute(ExternalCommandData commandData)
         {
-            if (PlugIn_BoltLayout._inst != null) { PlugIn_BoltLayout._inst.Activate(); return Result.Succeeded; }
-            commandData.UI.RunInMainThread(() => { try { new PlugIn_BoltLayout(commandData).Show(); } catch { } });
+            ConnectionLayoutWindow.Open(commandData, 1);
             return Result.Succeeded;
         }
 
         public class BoltEngine
         {
-            private Document doc;
+            private ConnectionModelAccess doc;
+            public BoltEngine(ConnectionModelAccess model) { doc = model; }
             private UserInterface ui;
 
-            public BoltEngine(Document document, UserInterface userInterface) { doc = document; ui = userInterface; }
+            public BoltEngine(Document document, UserInterface userInterface) { doc = new ConnectionModelAccess(document); ui = userInterface; }
 
             // 求解两直线的几何交点算法，用于寻找真实的T型结构中心
             private DbPt GetLineIntersection(DbPt st1, DbPt ed1, DbPt st2, DbPt ed2)
@@ -38,6 +38,7 @@ namespace Axisnetextr
 
             public string ExecuteLayout(double pWidth, double pHeight, double pThick, double gExt, double gDepth, double bDia)
             {
+                doc.RequireNodeParameters("straight", pWidth,pHeight,pThick,gExt,gDepth,bDia);
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
                 Dictionary<string, EbWallHole> globalHolesMap = new Dictionary<string, EbWallHole>();
                 Dictionary<string, View> wallViews = new Dictionary<string, View>();
@@ -52,7 +53,7 @@ namespace Axisnetextr
                             if (ele is EbWallHole wh && wh.ConPts.Count >= 2) { globalHolesMap[wh.UniqueId] = wh; }
                         }
                     }
-                    catch { }
+                    catch { if (doc.IsPreview) throw; }
                 };
 
                 ExtractData(doc.ActiveView2D);
@@ -212,19 +213,21 @@ namespace Axisnetextr
                                         if (!skipF1)
                                         {
                                             GetLPlateProjections(viewLPlates, trueSeamOrigin, pWidth, unitDirF1, isTNode, tNodeThick, gDepth, out double lw1, out double rw1, out double lb1, out double rb1);
-                                            EbStraightPlate p1 = new EbStraightPlate(new DbPt(centerF1.X, centerF1.Y, z), new DbPt(dirPtF1.X, dirPtF1.Y, z), new DbPt(normPtF1.X, normPtF1.Y, z));
+                                            EbStraightPlate p1 = new EbStraightPlate(new DbPt(centerF1.X, centerF1.Y, z), new DbPt(dirPtF1.X, dirPtF1.Y, z), new DbPt(normPtF1.X, normPtF1.Y, z), doc.IsPreview);
                                             p1.IsInitializing = true;
                                             p1.LeftW = lw1; p1.RightW = rw1; p1.LeftBolt = lb1; p1.RightBolt = rb1; p1.PlateHeight = pHeight; p1.PlateThickness = pThick; p1.BoltDiameter = bDia; p1.GrooveExtension = gExt; p1.GrooveDepth = gDepth; p1.GapStart = gapS; p1.GapEnd = gapE;
                                             p1.IsInitializing = false;
+                                            doc.RecordNodeOwners(p1, w1.UniqueId, w2.UniqueId);
                                             platesToAddByView[targetView].Add(p1); totalBolts++;
                                         }
                                         if (!skipF2)
                                         {
                                             GetLPlateProjections(viewLPlates, trueSeamOrigin, pWidth, unitDirF2, isTNode, tNodeThick, gDepth, out double lw2, out double rw2, out double lb2, out double rb2);
-                                            EbStraightPlate p2 = new EbStraightPlate(new DbPt(centerF2.X, centerF2.Y, z), new DbPt(dirPtF2.X, dirPtF2.Y, z), new DbPt(normPtF2.X, normPtF2.Y, z));
+                                            EbStraightPlate p2 = new EbStraightPlate(new DbPt(centerF2.X, centerF2.Y, z), new DbPt(dirPtF2.X, dirPtF2.Y, z), new DbPt(normPtF2.X, normPtF2.Y, z), doc.IsPreview);
                                             p2.IsInitializing = true;
                                             p2.LeftW = lw2; p2.RightW = rw2; p2.LeftBolt = lb2; p2.RightBolt = rb2; p2.PlateHeight = pHeight; p2.PlateThickness = pThick; p2.BoltDiameter = bDia; p2.GrooveExtension = gExt; p2.GrooveDepth = gDepth; p2.GapStart = -gapE; p2.GapEnd = -gapS;
                                             p2.IsInitializing = false;
+                                            doc.RecordNodeOwners(p2, w1.UniqueId, w2.UniqueId);
                                             platesToAddByView[targetView].Add(p2); totalBolts++;
                                         }
                                     }
@@ -237,11 +240,11 @@ namespace Axisnetextr
                 foreach (var kvp in platesToAddByView)
                 {
                     View viewToInsert = kvp.Key; List<DbElement> elementsToAdd = new List<DbElement>();
-                    foreach (EbStraightPlate p in kvp.Value) { p.Activate(); p.CalSolid(); elementsToAdd.Add(p); }
+                    foreach (EbStraightPlate p in kvp.Value) { if (!doc.IsPreview) p.Activate(); if (!doc.IsPreview) p.CalSolid(); elementsToAdd.Add(p); }
                     doc.AddElements(elementsToAdd, viewToInsert);
                 }
 
-                if (totalBolts > 0) foreach (EbWallPanel w in allWalls) { w.Activate(); w.ElePreCut(); w.EleCut(); w.CalSolid(); }
+                if (totalBolts > 0) foreach (EbWallPanel w in allWalls) { if (!doc.IsPreview) w.Activate(); if (!doc.IsPreview) w.ElePreCut(); if (!doc.IsPreview) w.EleCut(); if (!doc.IsPreview) w.CalSolid(); }
 
                 StringBuilder sb = new StringBuilder();
                 sb.AppendLine($"➤ 成功排布 {totalBolts} 块直钢板。");

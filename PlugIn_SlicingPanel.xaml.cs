@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Windows;
@@ -17,6 +18,8 @@ namespace Axisnetextr
         private UserInterface ui;
         private Document doc;
         private Cmd_06_ModularSlicing.ModularSlicingPipeline _lastPipeline;
+        private bool _isGenerating;
+        private string _generationStatus;
 
         // Python API 地址
         private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -25,8 +28,12 @@ namespace Axisnetextr
         public PlugIn_SlicingPanel(ExternalCommandData commandData)
         {
             InitializeComponent();
-            ui = commandData.UI;
-            doc = commandData.Document;
+            ui = commandData?.UI;
+            doc = commandData?.Document;
+            cmbAlgorithmMode.SelectionChanged += (s,e)=>UpdateMode();
+            cmbTransportMode.SelectionChanged += (s,e)=>UpdateMode();
+            UpdateMode();
+            InitEconomics();
 
             if (Application.Current != null) this.Owner = Application.Current.MainWindow;
             _inst = this;
@@ -41,8 +48,38 @@ namespace Axisnetextr
             };
         }
 
+        private void UpdateMode()
+        {
+            txtVerticalGap.IsEnabled=false;txtSlabGap.IsEnabled=false;
+            txtVerticalGap.Text="20";txtSlabGap.Text="10";
+            cmbTransportMode.IsEnabled=cmbAlgorithmMode.SelectedIndex!=2;
+            if(!cmbTransportMode.IsEnabled)cmbTransportMode.SelectedIndex=0;
+            txtModeHint.Text="";
+            txtRuleSummary.Text="墙板运输限宽 "+(cmbTransportMode.SelectedIndex==1?"4200":"2700")+" mm。T/L 节点断开、洞口禁切区与最终可行性检查保留。\n"+
+                (cmbAlgorithmMode.SelectedIndex==3?"整栋协同：楼板硬下限 900 mm、优选 1200 mm、上限 2500 mm；跨层对缝及协调豁免逐项报告。":"当前模式的板宽、洞口及跨层校验结果以实际划分报告为准。");
+        }
+        private void btnCheck_Click(object sender,RoutedEventArgs e)
+        {
+            if(doc==null){txtState.Text="离线界面预览，未连接模型。";return;}
+            HashSet<string> ids;string token,reason;
+            bool ready=StructuralLayoutHost.TryGetSlicingInput(doc,chkDirectExistingModel.IsChecked==true,out ids,out token,out reason);
+            txtState.Text=ready?"模型输入检查通过 · "+ids.Count+" 个对象，构造与节点将在划分时校验。":reason;
+        }
+
         private void btnGenerate_Click(object sender, RoutedEventArgs e)
         {
+            if(_isGenerating)return;
+            if(doc==null||ui==null){txtState.Text="未连接模型。";return;}
+            bool directExistingModel = chkDirectExistingModel.IsChecked == true;
+            string inputToken;
+            HashSet<string> layoutIds;
+            string layoutReason;
+            if (!StructuralLayoutHost.TryGetSlicingInput(doc, directExistingModel, out layoutIds, out inputToken, out layoutReason))
+            {
+                MessageBox.Show(layoutReason, "划分输入检查", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             bool isSpecialTransport = cmbTransportMode.SelectedIndex == 1;
             string transportLabel = isSpecialTransport ? "特种超宽运输" : "常规标准运输";
             bool useP4B = cmbAlgorithmMode.SelectedIndex == 1;
@@ -55,8 +92,7 @@ namespace Axisnetextr
                 : useP4B
                 ? "P4-B实验模式（seed 101，确定性，无规则回退）"
                 : "生产模式（旧PPO/规则自动择优）";
-            double.TryParse(txtVerticalGap.Text, out double vertGap);
-            double.TryParse(txtSlabGap.Text, out double slabGap);
+            double vertGap=20.0,slabGap=10.0;
             if (useP5C2)
             {
                 isSpecialTransport = false;
@@ -69,6 +105,11 @@ namespace Axisnetextr
                 vertGap = 20.0;
                 slabGap = 10.0;
             }
+
+            double lapWidth,lapDepth,parapetHeight;
+            if(!double.TryParse(txtLapWidth.Text,out lapWidth)||!double.TryParse(txtLapDepth.Text,out lapDepth)||!double.TryParse(txtParapetHeight.Text,out parapetHeight)||
+               lapWidth<=0||lapDepth<=0||parapetHeight<=0||double.IsNaN(lapWidth+lapDepth+parapetHeight)||double.IsInfinity(lapWidth+lapDepth+parapetHeight))
+            {txtState.Text="构造尺寸必须是有限的正数。";return;}
 
             // 钢板钢号：基础单价 + 加工费1500/T + 运费100/T (Excel row 2.3)
             const double processingSurcharge = 1.5;  // 1500元/T 加工费
@@ -90,140 +131,108 @@ namespace Axisnetextr
             if (cmbRegion.SelectedItem is System.Windows.Controls.ComboBoxItem item && item.Tag != null)
                 region = item.Tag.ToString();
 
-            LoadingOverlay.Visibility = Visibility.Visible;
-            btnGenerate.IsEnabled = false;
-
-            ui.RunInChildThread(async (obj) =>
+            bool economic=chkEconomic.IsChecked==true;
+            var constructionSettings=_floorConstruction.Select(f=>f.Copy()).ToList();
+            if(economic&&!useP5C3){txtState.Text="经济优选目前接入整栋协同划分模式，请选择 P5-C3；其他模式可关闭经济优选后使用。";return;}
+            int attempts;
+            if(!int.TryParse(txtCandidateCount.Text,out attempts)||attempts<2||attempts>8){txtState.Text="候选尝试次数请填 2～8。";return;}
+            if(!economic)attempts=1;
+            try{_costProfile.Nodes.Validate();}catch(Exception ex){txtState.Text=ex.Message;return;}
+            string batchInputToken=inputToken;
+            _economicModeForRun=economic;_applied=false;_applicationRecord=null;_pendingSchemes.Clear();_lastPipeline=null;
+            gridCostSchemes.ItemsSource=null;btnApplyScheme.IsEnabled=false;btnExport.IsEnabled=false;
+            _isGenerating=true;panelSlicingInputs.IsEnabled=false;tabConstruction.IsEnabled=false;btnClear.IsEnabled=false;btnClose.IsEnabled=false;
+            LoadingOverlay.Visibility=Visibility.Visible;btnGenerate.IsEnabled=false;txtState.Text="正在生成并校验候选…";
+            _generationStatus=txtState.Text;
+            var runClock=System.Diagnostics.Stopwatch.StartNew();
+            var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+            timer.Tick+=(s,args)=>{txtState.Text=_generationStatus+" · 已用 "+runClock.Elapsed.ToString(@"mm\:ss");txtLoadingProgress.Text=txtState.Text;};timer.Start();
+            ui.RunInChildThread(async (obj)=>
             {
+                var candidates=new List<SlicingCandidatePreview>();var log=new StringBuilder();
+                var batch=new Cmd_06_ModularSlicing.SlicingBatchPreparation();
                 try
                 {
-                    Cmd_06_ModularSlicing.ISlicingAlgorithm algorithm;
-                    if (useP5C3)
-                        algorithm = new P5C3OnlineAgentAlgorithm();
-                    else if (useP5C2)
-                        algorithm = new P5C2PrescribedAlgorithm();
-                    else if (useP4B)
-                        algorithm = new Cmd_06_ModularSlicing.DrlSlicingAlgorithm(
-                            Cmd_06_ModularSlicing.SlicingConfig.P5AApiEndpoint,
-                            "p4b_agent_no_fallback",
-                            Cmd_06_ModularSlicing.SlicingConfig.P5AModelSha256,
-                            true,
-                            algorithmLabel);
-                    else
-                        algorithm = new Cmd_06_ModularSlicing.DrlSlicingAlgorithm();
-                    var scoring = new Cmd_06_ModularSlicing.DefaultScoringStrategy();
-                    var pipeline = new Cmd_06_ModularSlicing.ModularSlicingPipeline(doc, ui, algorithm, scoring);
-                    _lastPipeline = pipeline;
-
-                    var result = await pipeline.ExecuteRankedSchemesAsync(
-                        isSpecialTransport, vertGap, slabGap,
-                        steelGrade, steelPricePerKg, distanceKm, region);
-
-                    // 启用导出按钮
-                    this.Dispatcher.Invoke(() => { btnExport.IsEnabled = true; });
-
-                    // 3. 仅将”写入 Document”的动作封入事务并在主线程极速执行
-                    ui.RunInMainThread(() =>
+                    batch.RequireToken(batchInputToken);
+                    for(int attempt=0;attempt<attempts;attempt++)
                     {
-                        using (new Transaction($"构件拆分 - {transportLabel}"))
+                        // Every candidate in this comparison must refer to the same source model.
+                        // Pipeline verifies the current token before accessing shared preparation.
+                        int current=attempt;
+                        var timing=new SlicingPerformance{Progress=stage=>Dispatcher.Invoke(()=>{_generationStatus="候选 "+(current+1)+" / "+attempts+"："+stage;txtState.Text=_generationStatus;txtLoadingProgress.Text=_generationStatus;})};
+                        var validations=new SlicingValidationQueue();
+                        SlicingCandidatePreview completedRow=null;
+                        try
                         {
-                            TransManager.TransClose = true;
-                            if (result.ApplyModifications != null)
+                            Cmd_06_ModularSlicing.ISlicingAlgorithm algorithm;
+                            if(useP5C3)algorithm=new P5C3OnlineAgentAlgorithm(attempt==0?(int?)null:100+attempt);
+                            else if(useP5C2)algorithm=new P5C2PrescribedAlgorithm();
+                            else if(useP4B)algorithm=new Cmd_06_ModularSlicing.DrlSlicingAlgorithm(Cmd_06_ModularSlicing.SlicingConfig.P5AApiEndpoint,"p4b_agent_no_fallback",Cmd_06_ModularSlicing.SlicingConfig.P5AModelSha256,true,algorithmLabel);
+                            else algorithm=new Cmd_06_ModularSlicing.DrlSlicingAlgorithm();
+                            var pipeline=new Cmd_06_ModularSlicing.ModularSlicingPipeline(doc,ui,algorithm,new Cmd_06_ModularSlicing.DefaultScoringStrategy());
+                            pipeline.BatchPreparation=batch;pipeline.Performance=timing;pipeline.ValidationQueue=validations;
+                            pipeline.PreferWholePanels=useP5C3&&economic&&attempt%2==1;
+                            pipeline.ConstructionLapWidthMm=lapWidth;pipeline.ConstructionLapDepthMm=lapDepth;pipeline.ConstructionParapetHeightMm=parapetHeight;
+                            pipeline.FloorConstruction=constructionSettings.Select(f=>f.Copy()).ToList();
+                            var result=await pipeline.ExecuteRankedSchemesAsync(isSpecialTransport,vertGap,slabGap,steelGrade,steelPricePerKg,distanceKm,region,directExistingModel);
+                            StructuralLayoutHost.RequireSlicingInputUnchanged(doc,directExistingModel,batchInputToken);
+                            if(result.ApplyModifications==null)throw new InvalidOperationException(result.Report);
+                            var data=pipeline.LastSchemeData;
+                            if(candidates.Any(c=>c.SchemeId==data.SchemeId)){log.AppendLine("候选 "+(attempt+1)+" 与已有划分相同，已去重。");continue;}
+                            var row=new SlicingCandidatePreview{Name=attempt==0?"原 Agent 基准方案":"Agent 候选 "+(attempt+1),SchemeId=data.SchemeId,Walls=data.WallCount,Slabs=data.SlabCount,Pipeline=pipeline,Apply=result.ApplyModifications,Report=result.Report};
+                            if(pipeline.PreferWholePanels)row.Name="整板优先候选 "+(attempt+1);
+                            row.OpeningCrossingSeamCount=data.OpeningCrossingSeamCount;
+                            if(economic)
                             {
-                                result.ApplyModifications.Invoke();
+                                timing.Begin("预计算节点与工程量");
+                                try{row.Quantities=SlicingQuantityCollector.Collect(doc,data,_costProfile,vertGap,slabGap,timing.Begin);}
+                                catch(Exception ex){row.QuantityError="工程量预计算未完成："+ex.Message;row.NodePreviewInput=SlicingQuantityCollector.CaptureDiagnostic(data);}
                             }
-                            TransManager.TransClose = false;
-                            ui.RedrawAllViews();
+                            candidates.Add(row);
+                            completedRow=row;
                         }
-                    });
-
-                    // 4. 调用 cost_summary API 获取费用数据
-                    string costSummary = "";
-                    try
-                    {
-                        var sData = _lastPipeline.LastSchemeData;
-                        if (sData != null)
+                        catch(SlicingServiceUnavailableException ex)
                         {
-                            var wallPanels = BuildWallPanelList(sData.WallStats);
-                            var slabPanels = BuildSlabPanelList(sData.SlabStats);
-                            var roundedWidths2 = new HashSet<int>();
-                            foreach (var key in sData.WallStats.Keys)
+                            log.AppendLine("候选 "+(attempt+1)+" 服务异常："+ex.Message);
+                            log.AppendLine("已停止后续候选，避免对异常或仍在运行的服务重复发送请求。");
+                            break;
+                        }
+                        catch(Exception ex){log.AppendLine("候选 "+(attempt+1)+" 未通过："+ex.Message);}
+                        finally
+                        {
+                            try{await validations.CompleteAsync();}catch(Exception ex){log.AppendLine(ex.Message);if(completedRow!=null)candidates.Remove(completedRow);completedRow=null;}
+                            if(completedRow!=null)
                             {
-                                var parts = key.Split('×');
-                                if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
-                                    roundedWidths2.Add((int)Math.Round(w / 100.0) * 100);
+                                Dispatcher.Invoke(()=>{
+                                    StructuralLayoutHost.RequireSlicingInputUnchanged(doc,directExistingModel,batchInputToken);
+                                    timing.Begin("运输、起重与经济评价");
+                                    _pendingSchemes.Add(completedRow);_candidateLog=log.ToString();RefreshCostComparison();tabEconomics.IsSelected=true;
+                                    timing.End();
+                                    LoadingOverlay.Visibility=Visibility.Collapsed;
+                                });
                             }
-                            foreach (var key in sData.SlabStats.Keys)
-                            {
-                                var parts = key.Split('×');
-                                if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
-                                    roundedWidths2.Add((int)Math.Round(w / 100.0) * 100);
-                            }
-                            int moldSetCount = Math.Max(1, roundedWidths2.Count);
-                            double prodDays = (sData.WallCount + sData.SlabCount) / 4.0;
-
-                            // 从面板面积反推产量面积（替代建筑面积）
-                            double totalPanelArea = 0.0;
-                            foreach (var wp in wallPanels)
-                                totalPanelArea += (double)wp["width"] * (double)wp["height"] * (int)wp["count"] / 1e6;
-                            foreach (var sp in slabPanels)
-                                totalPanelArea += (double)sp["width"] * (double)sp["length"] * (int)sp["count"] / 1e6;
-
-                            var exportData = new
-                            {
-                                project_name = "项目",
-                                region = region,
-                                building_area_m2 = totalPanelArea,
-                                wall_panels = wallPanels,
-                                slab_panels = slabPanels,
-                                total_wall_count = sData.WallCount,
-                                total_slab_count = sData.SlabCount,
-                                total_seams = sData.TotalSeams,
-                                total_bolts = sData.BoltCount,
-                                total_steel_plate_kg = sData.TotalSteelPlateKg,
-                                mold_set_count = moldSetCount,
-                                mold_ton_per_set = 10.0,  // 墙板平模~10T/套 (BOX 3D模具才42T)
-                                mold_total_uses = sData.TotalSeams + sData.WallCount + sData.SlabCount,
-                                transport_distance_km = distanceKm,
-                                steel_grade = steelGrade,
-                                daily_production_pcs = 4,
-                                production_days = prodDays,
-                            };
-                            string json = Newtonsoft.Json.JsonConvert.SerializeObject(exportData);
-                            var content2 = new StringContent(json, Encoding.UTF8, "application/json");
-                            var resp2 = await httpClient.PostAsync($"{API_BASE}/api/cost_summary", content2);
-                            string respStr2 = await resp2.Content.ReadAsStringAsync();
-                            var costResult = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, object>>(respStr2);
-                            if (costResult != null && costResult.TryGetValue("status", out var st) && st.ToString() == "success")
-                            {
-                                costSummary = FormatCostSummary(costResult);
-                            }
+                            string elapsed=timing.ToString();log.AppendLine("候选 "+(attempt+1)+"\n"+elapsed);
+                            if(completedRow!=null)Dispatcher.Invoke(()=>{completedRow.Report+="\n"+elapsed;_candidateLog=log.ToString();ShowSelectedCost();});
                         }
                     }
-                    catch (Exception ex) { costSummary = $"\n[费用汇总获取失败: {ex.Message}]"; }
-
-                    // 5. 更新 UI 显示
-                    this.Dispatcher.Invoke(() =>
+                    Dispatcher.Invoke(()=>
                     {
-                        txtDetails.Text = "算法模式：" + algorithmLabel + "\n" + result.Report + costSummary;
-                        LoadingOverlay.Visibility = Visibility.Collapsed;
-                        btnGenerate.IsEnabled = true;
+                        StructuralLayoutHost.RequireSlicingInputUnchanged(doc,directExistingModel,batchInputToken);
+                        _candidateLog=log.ToString();RefreshCostComparison();tabEconomics.IsSelected=true;
+                        txtState.Text=candidates.Count>0?"已生成 "+candidates.Count+" 个不同方案，尚未写入模型。":"没有生成可用候选，请查看结果。";
+                        txtDetails.Text=_candidateLog;
                     });
                 }
-                catch (Exception ex)
-                {
-                    // 增加异常保底逻辑，防止子线程报错导致程序无限挂起
-                    this.Dispatcher.Invoke(() =>
-                    {
-                        txtDetails.Text = $"[系统异常] 发生未处理的错误:\n{ex.Message}\n{ex.StackTrace}";
-                        LoadingOverlay.Visibility = Visibility.Collapsed;
-                        btnGenerate.IsEnabled = true;
-                    });
-                }
-            }, null, false);
+                catch(Exception ex){log.AppendLine("候选生成失败："+ex.Message);Dispatcher.Invoke(()=>{_pendingSchemes.Clear();gridCostSchemes.ItemsSource=null;txtState.Text="候选生成失败："+ex.Message;});}
+                finally{Dispatcher.Invoke(()=>{timer.Stop();_isGenerating=false;panelSlicingInputs.IsEnabled=true;tabConstruction.IsEnabled=true;btnClear.IsEnabled=true;btnClose.IsEnabled=true;
+                    LoadingOverlay.Visibility=Visibility.Collapsed;btnGenerate.IsEnabled=true;ShowSelectedCost();
+                    try{var folder=Path.Combine(Path.GetTempPath(),"EasyBIM","slicing-performance");Directory.CreateDirectory(folder);
+                        var path=Path.Combine(folder,DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt");File.WriteAllText(path,log.ToString()+"\n整批耗时："+runClock.Elapsed.TotalSeconds.ToString("0.00")+" 秒",Encoding.UTF8);
+                        txtDetails.Text=log+"\n耗时记录："+path;}catch(Exception ex){txtDetails.Text=log+"\n耗时记录未保存："+ex.Message;}
+                });}
+            },null,false);
         }
-
-        private async void btnWholeBuildingAgent_Click(object sender, RoutedEventArgs e)
+       private async void btnWholeBuildingAgent_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
             {
@@ -259,135 +268,13 @@ namespace Axisnetextr
                 btnWholeBuildingAgent.IsEnabled = true;
             }
         }
-        private async void btnExport_Click(object sender, RoutedEventArgs e)
-        {
-            if (_lastPipeline == null || _lastPipeline.LastSchemeData == null)
-            {
-                MessageBox.Show("请先生成拆分方案。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            var sData = _lastPipeline.LastSchemeData;
-            try
-            {
-                btnExport.IsEnabled = false;
-                btnExport.Content = "正在生成Excel...";
-
-                // 收集墙板明细
-                var wallPanels = BuildWallPanelList(sData.WallStats);
-                var slabPanels = BuildSlabPanelList(sData.SlabStats);
-
-                // 运输距离
-                double.TryParse(txtDistance.Text, out double distKm);
-                if (distKm <= 0) distKm = 100.0;
-
-                // 钢号
-                string steelGrade = "Q235B";
-                switch (cmbSteelGrade.SelectedIndex)
-                {
-                    case 0: steelGrade = "Q235B"; break;
-                    case 1: steelGrade = "Q355B"; break;
-                    case 2: steelGrade = "Q390"; break;
-                    case 3: steelGrade = "Q420"; break;
-                }
-
-                // 区域
-                string region = "datong";
-                if (cmbRegion.SelectedItem is System.Windows.Controls.ComboBoxItem item && item.Tag != null)
-                    region = item.Tag.ToString();
-
-                // 模具套数（按宽度归并到100mm级，模拟可调模具）
-                var roundedWidths = new HashSet<int>();
-                foreach (var key in sData.WallStats.Keys)
-                {
-                    var parts = key.Split('×');
-                    if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
-                        roundedWidths.Add((int)Math.Round(w / 100.0) * 100);
-                }
-                foreach (var key in sData.SlabStats.Keys)
-                {
-                    var parts = key.Split('×');
-                    if (parts.Length > 0 && double.TryParse(parts[0].Trim(), out double w))
-                        roundedWidths.Add((int)Math.Round(w / 100.0) * 100);
-                }
-                int moldSetCount = Math.Max(1, roundedWidths.Count);
-
-                // 工期估算（日产量4块）
-                int dailyProd = 4;
-                double prodDays = (sData.WallCount + sData.SlabCount) / (double)dailyProd;
-
-                // 从面板面积反推产量面积
-                double totalPanelArea = 0.0;
-                foreach (var wp in wallPanels)
-                    totalPanelArea += (double)wp["width"] * (double)wp["height"] * (int)wp["count"] / 1e6;
-                foreach (var sp in slabPanels)
-                    totalPanelArea += (double)sp["width"] * (double)sp["length"] * (int)sp["count"] / 1e6;
-
-                var exportData = new
-                {
-                    project_name = "墙板结构项目",
-                    region = region,
-                    building_area_m2 = totalPanelArea,
-                    wall_panels = wallPanels,
-                    slab_panels = slabPanels,
-                    total_wall_count = sData.WallCount,
-                    total_slab_count = sData.SlabCount,
-                    total_seams = sData.TotalSeams,
-                    total_bolts = sData.BoltCount,
-                    total_steel_plate_kg = sData.TotalSteelPlateKg,
-                    mold_set_count = moldSetCount,
-                    mold_ton_per_set = 10.0,  // 墙板平模~10T/套
-                    mold_total_uses = sData.TotalSeams + sData.WallCount + sData.SlabCount,
-                    transport_distance_km = distKm,
-                    steel_grade = steelGrade,
-                    daily_production_pcs = dailyProd,
-                    production_days = prodDays,
-                    work_teams = 1,
-                };
-
-                string json = Newtonsoft.Json.JsonConvert.SerializeObject(exportData);
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-                var response = await httpClient.PostAsync($"{API_BASE}/api/export_cost", content);
-                string respStr = await response.Content.ReadAsStringAsync();
-                var result = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, object>>(respStr);
-
-                if (result != null && result.TryGetValue("status", out var status) && status.ToString() == "success")
-                {
-                    string b64 = result["base64"].ToString();
-                    string filename = result.TryGetValue("filename", out var fn) ? fn.ToString() : "成本测算.xlsx";
-
-                    var saveDlg = new SaveFileDialog
-                    {
-                        Filter = "Excel文件 (*.xlsx)|*.xlsx",
-                        FileName = "",
-                        InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
-                    };
-                    if (saveDlg.ShowDialog() == true)
-                    {
-                        byte[] fileBytes = Convert.FromBase64String(b64);
-                        File.WriteAllBytes(saveDlg.FileName, fileBytes);
-                        MessageBox.Show($"成本测算已导出到：\n{saveDlg.FileName}", "导出成功", MessageBoxButton.OK, MessageBoxImage.Information);
-                    }
-                }
-                else
-                {
-                    string msg = result != null && result.TryGetValue("message", out var m) ? m.ToString() : "未知错误";
-                    MessageBox.Show($"导出失败：{msg}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"导出异常：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                btnExport.IsEnabled = true;
-                btnExport.Content = "导出成本测算";
-            }
-        }
+        private void btnExport_Click(object sender, RoutedEventArgs e) { ExportCostComparison(); }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)
         {
+            if(_isGenerating)return;
+            if(doc==null||ui==null)return;
+            InvalidateCandidates();
             ui.RunInMainThread(() =>
             {
                 using (new Transaction("清理拆分模型"))
@@ -409,112 +296,6 @@ namespace Axisnetextr
         private void btnClose_Click(object sender, RoutedEventArgs e)
         {
             this.Close();
-        }
-
-        private List<Dictionary<string, object>> BuildWallPanelList(Dictionary<string, int> stats)
-        {
-            var list = new List<Dictionary<string, object>>();
-            foreach (var kvp in stats)
-            {
-                var parts = kvp.Key.Split('×');
-                if (parts.Length >= 3)
-                {
-                    double.TryParse(parts[0].Trim(), out double w);
-                    double.TryParse(parts[1].Trim(), out double h);
-                    double.TryParse(parts[2].Replace("mm", "").Trim(), out double t);
-                    list.Add(new Dictionary<string, object> {
-                        {"width", w}, {"height", h}, {"thickness", t}, {"count", kvp.Value}
-                    });
-                }
-            }
-            return list;
-        }
-
-        private List<Dictionary<string, object>> BuildSlabPanelList(Dictionary<string, int> stats)
-        {
-            var list = new List<Dictionary<string, object>>();
-            foreach (var kvp in stats)
-            {
-                var parts = kvp.Key.Split('×');
-                if (parts.Length >= 3)
-                {
-                    double.TryParse(parts[0].Trim(), out double w);
-                    double.TryParse(parts[1].Trim(), out double l);
-                    double.TryParse(parts[2].Replace("mm", "").Trim(), out double t);
-                    list.Add(new Dictionary<string, object> {
-                        {"width", w}, {"length", l}, {"thickness", t}, {"count", kvp.Value}
-                    });
-                }
-            }
-            return list;
-        }
-
-        private string FormatCostSummary(Dictionary<string, object> result)
-        {
-            var sb = new StringBuilder();
-            sb.AppendLine();
-            sb.AppendLine("══════ 构件统计与成本汇总 ══════");
-            sb.AppendLine();
-
-            // JSON.NET 反序列化到 Dictionary<string,object> 时，嵌套对象是 JObject，数组是 JArray
-            JObject ps = result["panel_stats"] as JObject;
-            if (ps != null)
-            {
-                sb.AppendLine("■ 构件数量");
-                sb.AppendLine($"  墙板: {ps["wall_total"]} 块  |  楼板: {ps["slab_total"]} 块  |  合计: {ps["total_panels"]} 块");
-                sb.AppendLine($"  拼缝: {ps["total_seams"]} 道  |  螺栓: {ps["total_bolts"]} 套  |  钢板: {ps["total_steel_plate_kg"]} kg");
-                sb.AppendLine();
-
-                JArray wallSizes = ps["wall_sizes"] as JArray;
-                if (wallSizes != null && wallSizes.Count > 0)
-                {
-                    sb.AppendLine("  墙板尺寸分布:");
-                    foreach (var item in wallSizes)
-                        sb.AppendLine($"    {item["size"]} mm — {item["count"]} 块");
-                }
-                JArray slabSizes = ps["slab_sizes"] as JArray;
-                if (slabSizes != null && slabSizes.Count > 0)
-                {
-                    sb.AppendLine("  楼板尺寸分布:");
-                    foreach (var item in slabSizes)
-                        sb.AppendLine($"    {item["size"]} mm — {item["count"]} 块");
-                }
-            }
-
-            JObject up = result["unit_prices"] as JObject;
-            if (up != null)
-            {
-                sb.AppendLine();
-                sb.AppendLine("■ 计价基准");
-                sb.AppendLine($"  混凝土: {up["concrete_per_m3"]} 元/m³ | 钢筋: {up["rebar_per_ton"]} 元/T");
-                sb.AppendLine($"  钢板: {up["steel_plate_per_kg"]} 元/kg | 螺栓: {up["bolt_per_set"]} 元/套");
-                sb.AppendLine($"  生产人工: {up["prod_labor_per_m3"]} 元/m³ | 安装人工: {up["install_labor_per_m3"]} 元/m³");
-            }
-
-            JObject cb = result["cost_breakdown"] as JObject;
-            JObject tt = result["totals"] as JObject;
-            if (cb != null && tt != null)
-            {
-                sb.AppendLine();
-                sb.AppendLine("■ 费用明细 (元/m²)");
-                sb.AppendLine("  材料费:");
-                sb.AppendLine($"    混凝土: {cb["concrete"]?.Value<double>(),8:F2}    钢筋: {cb["rebar"]?.Value<double>(),8:F2}");
-                sb.AppendLine($"    钢板:   {cb["steel_plate"]?.Value<double>(),8:F2}    螺栓: {cb["bolts"]?.Value<double>(),8:F2}");
-                sb.AppendLine($"    生产辅材: {cb["prod_aux"]?.Value<double>(),6:F2}    安装辅材: {cb["install_aux"]?.Value<double>(),6:F2}");
-                sb.AppendLine($"  模具费:        {cb["mold"]?.Value<double>(),8:F2}");
-                sb.AppendLine("  人工费:");
-                sb.AppendLine($"    生产: {cb["production_labor"]?.Value<double>(),8:F2}    安装: {cb["installation_labor"]?.Value<double>(),8:F2}");
-                sb.AppendLine($"  场地费:        {cb["site"]?.Value<double>(),8:F2}");
-                sb.AppendLine($"  管理费:        {cb["management"]?.Value<double>(),8:F2}    运输: {cb["transport"]?.Value<double>(),8:F2}");
-                sb.AppendLine($"  税金:          {cb["tax"]?.Value<double>(),8:F2}");
-                sb.AppendLine("  ─────────────────────────────");
-                sb.AppendLine($"  税前单价: {tt["pretax_per_m2"]?.Value<double>(),8:F2} 元/m²");
-                sb.AppendLine($"  含税单价: {tt["withtax_per_m2"]?.Value<double>(),8:F2} 元/m²");
-                sb.AppendLine($"  税前总价: {tt["pretax_total"]?.Value<double>():,0} 元");
-                sb.AppendLine($"  含税总价: {tt["withtax_total"]?.Value<double>():,0} 元");
-            }
-
-            return sb.ToString();
         }
 
         protected override void OnClosed(EventArgs e) { _inst = null; base.OnClosed(e); }

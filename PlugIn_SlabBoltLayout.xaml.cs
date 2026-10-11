@@ -10,9 +10,8 @@ using System.Windows.Threading;
 
 namespace Axisnetextr
 {
-    public partial class PlugIn_SlabBoltLayout : Window
+    public partial class PlugIn_SlabBoltLayout : ConnectionLayoutPane
     {
-        public static PlugIn_SlabBoltLayout _inst = null;
         private UserInterface ui;
         private Document doc;
 
@@ -21,119 +20,42 @@ namespace Axisnetextr
             InitializeComponent();
             ui = commandData.UI;
             doc = commandData.Document;
-            _inst = this;
-            if (System.Windows.Application.Current != null) this.Owner = System.Windows.Application.Current.MainWindow;
-            this.Loaded += (s, e) =>
+            InitializeAssistant();
+            var economicNodes=SlicingEconomicApplication.NodesFor(doc);
+            if(economicNodes!=null)
             {
-                if (this.Owner != null)
-                {
-                    this.Left = this.Owner.Left + 200;
-                    this.Top = this.Owner.Top + (this.Owner.Height - this.Height) / 2;
-                }
-                UpdateMechanicalEstimate();
-            };
-        }
-
-        // 文本框输入改变时触发
-        private void OnParameterChanged(object sender, TextChangedEventArgs e) { UpdateMechanicalEstimate(); }
-        private void OnParameterChanged_Text(object sender, TextChangedEventArgs e) { UpdateMechanicalEstimate(); }
-
-        // 下拉菜单选择改变时触发
-        private void OnParameterChanged_Combo(object sender, SelectionChangedEventArgs e) { UpdateMechanicalEstimate(); }
-        private void OnParameterChangedCombo(object sender, SelectionChangedEventArgs e) { UpdateMechanicalEstimate(); }
-
-        /// <summary>
-        /// 核心力学验算逻辑：根据 UI 参数实时更新计算书
-        /// </summary>
-        private void UpdateMechanicalEstimate()
-        {
-            // 增加对 cmbBoltNum 的非空检查
-            if (txtFinalCapacity == null || cmbSteelGrade == null || cmbBoltGrade == null || cmbBoltNum == null || txtDetails == null) return;
-
-            // 1. 读取几何与数量参数
-            if (!double.TryParse(txtPlateThick.Text, out double t) ||
-                !double.TryParse(txtBoltDia.Text, out double d))
-            {
-                txtFinalCapacity.Text = "数据无效";
-                return;
+                txtBaseWidth.Text=economicNodes.SlabWidth.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                txtBaseHeight.Text=economicNodes.SlabHeight.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                txtPlateThick.Text=economicNodes.PlateThickness.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                txtBoltDia.Text=economicNodes.BoltDiameter.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                txtEdgeDist.Text=economicNodes.EdgeDistance.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                cmbBoltNum.SelectedIndex=economicNodes.SlabBoltCount==2?0:1;
+                txtFeedback.Text="已载入当前经济方案的节点参数；修改构造后需要重新进行经济评价。";
             }
-
-            // 获取下拉框选中的螺栓数量 (2 或 4)
-            int n = int.Parse((cmbBoltNum.SelectedItem as ComboBoxItem).Content.ToString());
-
-            // 2. 确定材料设计强度 (依据 GB 50017-2017)
-            string boltGradeStr = (cmbBoltGrade.SelectedItem as ComboBoxItem).Content.ToString();
-            string steelGradeStr = (cmbSteelGrade.SelectedItem as ComboBoxItem).Content.ToString();
-
-            double fv = 320.0; // 8.8级默认
-            if (cmbBoltGrade.SelectedIndex == 0) fv = 140.0;      // 4.8级
-            else if (cmbBoltGrade.SelectedIndex == 2) fv = 500.0; // 10.9级
-
-            double fc = 470.0; // Q355默认
-            switch (cmbSteelGrade.SelectedIndex)
-            {
-                case 0: fc = 305.0; break; // Q235
-                case 1: fc = 470.0; break; // Q355
-                case 2: fc = 505.0; break; // Q390
-                case 3: fc = 540.0; break; // Q420
-                case 4: fc = 590.0; break; // Q460
-            }
-
-            // 3. 执行核心逻辑计算
-            double boltArea = Math.PI * ((d / 2.0) * (d / 2.0));
-            // 抗剪与承压计算均乘以 UI 选择的数量 n
-            double totalBoltShear = (n * boltArea * fv) / 1000.0;
-            double totalPlateBearing = (n * d * t * fc) / 1000.0;
-            double finalCapacity = Math.Min(totalBoltShear, totalPlateBearing);
-
-            // 4. 更新 UI 数值显示
-            txtShearLimit.Text = totalBoltShear.ToString("F1") + " kN";
-            txtBearingLimit.Text = totalPlateBearing.ToString("F1") + " kN";
-            txtFinalCapacity.Text = finalCapacity.ToString("F1") + " kN";
-
-            // 5. 生成详细的计算推导过程
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("======= 节点力学验算书 (依据 GB 50017) =======");
-            sb.AppendLine($"[设计参数]");
-            sb.AppendLine($" · 钢板厚度(t): {t} mm | 螺栓直径(d): {d} mm");
-            sb.AppendLine($" · 单边螺栓数量(n): {n} 个");
-            sb.AppendLine($" · 钢材等级: {steelGradeStr} -> fc={fc} MPa");
-            sb.AppendLine($" · 螺栓等级: {boltGradeStr} -> fv={fv} MPa");
-            sb.AppendLine();
-
-            sb.AppendLine("[计算过程]");
-            sb.AppendLine($" 1. 螺栓抗剪承载力 (单侧{n}颗螺栓):");
-            sb.AppendLine($"    公式: N_v = n * (π * d² / 4) * fv");
-            sb.AppendLine($"    过程: {n} * (3.14 * {d}² / 4) * {fv} / 1000");
-            sb.AppendLine($"    结果: {totalBoltShear:F2} kN");
-            sb.AppendLine();
-
-            sb.AppendLine($" 2. 钢板孔壁承压承载力 (单侧{n}个孔):");
-            sb.AppendLine($"    公式: N_c = n * d * t * fc");
-            sb.AppendLine($"    过程: {n} * {d} * {t} * {fc} / 1000");
-            sb.AppendLine($"    结果: {totalPlateBearing:F2} kN");
-            sb.AppendLine();
-
-            sb.AppendLine("[验算结论]");
-            string limitingFactor = totalBoltShear < totalPlateBearing ? "螺栓抗剪" : "孔壁承压";
-            sb.AppendLine($" ➤ 单节点有效设计承载力: {finalCapacity:F2} kN");
-            sb.AppendLine($"   (受[{limitingFactor}]强度控制)");
-            sb.AppendLine("==========================================");
-
-            txtDetails.Text = sb.ToString();
         }
 
         private void btnGenerate_Click(object sender, RoutedEventArgs e)
         {
-            // 读取 UI 各项参数
-            double.TryParse(txtBaseWidth.Text, out double bWidth);
-            double.TryParse(txtBaseHeight.Text, out double bHeight);
-            double.TryParse(txtPlateThick.Text, out double pThick);
-            double.TryParse(txtBoltDia.Text, out double bDia);
-            double.TryParse(txtEdgeDist.Text, out double eDist);
+            double[] values;
+            if (!ConnectionWindowSupport.ReadDimensions(
+                new[] { txtBaseWidth, txtBaseHeight, txtPlateThick, txtBoltDia, txtEdgeDist },
+                new[] { "单边宽度", "整体高度", "板厚", "螺栓直径", "退边距" }, txtFeedback, out values)) return;
+            double bWidth = values[0], bHeight = values[1], pThick = values[2], bDia = values[3], eDist = values[4];
 
             // 读取下拉框选中的螺栓数量
             int bNum = int.Parse((cmbBoltNum.SelectedItem as ComboBoxItem).Content.ToString());
+            // The engine applies a 50 mm minimum; evaluate the actual value, without silently changing the input.
+            double effectiveEdge = Math.Max(eDist, 50.0);
+            string fitError = ConnectionWorkflowRules.CheckHoleRows(bHeight, effectiveEdge, bDia, "整体高度");
+            if (bNum == 4) fitError = fitError ?? ConnectionWorkflowRules.CheckHoleRows(bWidth, effectiveEdge, bDia, "单边宽度");
+            else if (bWidth < bDia) fitError = "单边宽度小于孔径，孔洞会越出钢板。请核对参数。";
+            if (fitError != null) { txtFeedback.Text = fitError; return; }
+            if (eDist < effectiveEdge)
+            {
+                txtFeedback.Text = "楼板拼缝布置引擎的现有最小退边距为 50 mm；请将退边距明确设置为至少 50 mm 后再运行。";
+                txtEdgeDist.BringIntoView(); txtEdgeDist.Focus(); txtEdgeDist.SelectAll();
+                return;
+            }
 
             LoadingOverlay.Visibility = Visibility.Visible;
             btnGenerate.IsEnabled = false;
@@ -149,7 +71,8 @@ namespace Axisnetextr
                 {
                     TransManager.TransClose = true;
                     Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui, PumpLayoutUi);
-                    res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, 20.0, 20.0, 20.0);
+                    var savedNodes=SlicingEconomicApplication.NodesFor(doc);
+                    res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, savedNodes?.SlabGap ?? 20.0, savedNodes?.GrooveExtension ?? 20.0, savedNodes?.GrooveDepth ?? 20.0);
                     ui.RedrawAllViews();
                 }
             }
@@ -162,6 +85,7 @@ namespace Axisnetextr
                 TransManager.TransClose = false;
                 Title = originalTitle;
                 txtDetails.Text += "\n\n" + res;
+                txtFeedback.Text = res;
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 btnGenerate.IsEnabled = true;
                 btnDetailed.IsEnabled = true;
@@ -191,6 +115,7 @@ namespace Axisnetextr
                 TransManager.TransClose = false;
                 Title = originalTitle;
                 txtDetails.Text += "\n\n" + result;
+                txtFeedback.Text = result;
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 btnGenerate.IsEnabled = true;
                 btnDetailed.IsEnabled = true;
@@ -200,6 +125,8 @@ namespace Axisnetextr
         private void PumpLayoutUi(int percent, string message)
         {
             Title = $"楼板拼接：正在布置 {percent}%";
+            txtProgress.Text = message;
+            layoutProgress.Value = percent;
             txtDetails.Text = $"运行状态：{message}\n进度：{percent}%\n\n请保持 EasyBIM 与本窗口打开。";
             LoadingOverlay.UpdateLayout();
             var frame = new DispatcherFrame();
@@ -213,6 +140,10 @@ namespace Axisnetextr
 
         private void btnClear_Click(object sender, RoutedEventArgs e)
         {
+            if (MessageBox.Show(Window.GetWindow(this), "清理全部楼层的楼板拼缝平钢板。保留墙—楼板连接的连续盖板及跨洞连接。是否继续？",
+                "确认清理范围", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            try
+            {
             ui.RunInMainThread(() =>
             {
                 using (new Transaction("清理图元"))
@@ -220,6 +151,7 @@ namespace Axisnetextr
                     TransManager.TransClose = true;
                     List<DbElement> platesToRemove = new List<DbElement>();
                     HashSet<string> affectedSlabIds = new HashSet<string>();
+                    HashSet<string> seenPlateIds = new HashSet<string>();
                     bool hadDetailedConnections = false;
 
                     // 遍历所有视图（与布置逻辑一致），收集所有平钢板图元
@@ -232,7 +164,9 @@ namespace Axisnetextr
                         if (view == null) continue;
                         foreach (DbElement ele in doc.GetElements(view))
                         {
-                            if (ele is EbSlabPlate plate)
+                            if (ele is EbSlabPlate plate
+                                && !ConnectionWorkflowRules.IsWallAssemblyPlate(plate.LayoutSourceWallUid, plate.LayoutAssemblyId)
+                                && seenPlateIds.Add(plate.UniqueId))
                             {
                                 platesToRemove.Add(ele);
                                 if (!plate.LightweightMode) hadDetailedConnections = true;
@@ -260,15 +194,24 @@ namespace Axisnetextr
                         }
                     }
 
-                    // 重置计算书显示
-                    UpdateMechanicalEstimate();
+                    // 更新布置反馈
+
+                    txtFeedback.Text = $"已清理 {platesToRemove.Count} 个楼板拼缝构件，保留墙—楼板节点盖板。请检查节点位置及布置记录。";
                     TransManager.TransClose = false;
                     ui.RedrawAllViews();
                 }
             });
+            }
+            catch (Exception ex) { txtFeedback.Text = "清理未完成：" + ex.Message + "。请检查模型后再操作。"; }
+            finally { TransManager.TransClose = false; }
         }
 
-        private void btnClose_Click(object sender, RoutedEventArgs e) { this.Close(); }
-        protected override void OnClosed(EventArgs e) { _inst = null; base.OnClosed(e); }
+
+        private void btnClose_Click(object sender, RoutedEventArgs e) { Window.GetWindow(this)?.Close(); }
+        private void btnCopyReport_Click(object sender, RoutedEventArgs e)
+        {
+            try { Clipboard.SetText(txtFeedback.Text + "\n\n" + txtDetails.Text); }
+            catch (Exception ex) { txtFeedback.Text = "复制失败，请重试：" + ex.Message; }
+        }
     }
 }

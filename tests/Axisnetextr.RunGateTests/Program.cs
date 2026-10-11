@@ -20,6 +20,7 @@ internal static class Program
             Directory.CreateDirectory(artifactRoot);
 
             TestStructuralModelGate();
+            TestConnectionWorkflowRules();
             TestStructuralConnectionAudit();
             TestStructuralAnalysisOptions();
             TestStructuralDemandEnvelope(artifactRoot);
@@ -42,6 +43,23 @@ internal static class Program
             Console.Error.WriteLine("FAIL: " + ex);
             return 1;
         }
+    }
+
+    private static void TestConnectionWorkflowRules()
+    {
+        double value;
+        foreach (var text in new[] { "", "abc", "NaN", "Infinity", "-1", "0", "1e9999" })
+            Require(!ConnectionWorkflowRules.TryPositiveDimension(text, out value), "Invalid layout dimension accepted: " + text);
+        Require(ConnectionWorkflowRules.TryPositiveDimension("190", out value) && value == 190, "Valid dimension rejected");
+        Require(!ConnectionWorkflowRules.IsWallAssemblyPlate("", ""), "Step 9 plate ownership");
+        Require(!ConnectionWorkflowRules.IsWallAssemblyPlate(null, null), "Legacy step 9 plate ownership");
+        Require(ConnectionWorkflowRules.IsWallAssemblyPlate("wall-1", "roof-1"), "Roof plate must survive step 9");
+        Require(ConnectionWorkflowRules.IsWallAssemblyPlate("wall-1", ""), "Legacy wall plate must survive step 9");
+        Require(ConnectionWorkflowRules.IsWallAssemblyPlate("", "door-opening-1"), "Incomplete metadata must not cause deletion");
+        Require(ConnectionWorkflowRules.CheckHoleRows(190, 50, 20, "plate") == null, "Default hole layout rejected");
+        Require(ConnectionWorkflowRules.CheckHoleRows(119, 50, 20, "plate") != null, "Overlapping rows accepted");
+        Require(ConnectionWorkflowRules.CheckHoleRows(120, 50, 20, "plate") == null, "Geometric boundary rejected");
+        Require(ConnectionWorkflowRules.CheckHoleRows(190, 5, 20, "plate") != null, "Hole crossing edge accepted");
     }
 
     private static void TestStructuralDemandEnvelope(string artifactRoot)

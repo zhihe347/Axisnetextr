@@ -3236,8 +3236,7 @@ namespace Axisnetextr
     // ================================================================
     // 命令 12: 参数确认→导出→求解→显示结果
     // ================================================================
-    [CommandType("Complex", "12. 结构计算")]
-    public class Cmd_12_StructuralAnalysis : IExternalCommand
+    internal class Cmd_12_StructuralAnalysis
     {
         public Result Execute(ExternalCommandData commandData)
         {

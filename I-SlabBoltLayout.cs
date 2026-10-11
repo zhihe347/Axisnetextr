@@ -14,8 +14,7 @@ namespace Axisnetextr
     {
         public Result Execute(ExternalCommandData commandData)
         {
-            if (PlugIn_SlabBoltLayout._inst != null) { PlugIn_SlabBoltLayout._inst.Activate(); return Result.Succeeded; }
-            commandData.UI.RunInMainThread(() => { try { new PlugIn_SlabBoltLayout(commandData).Show(); } catch { } });
+            ConnectionLayoutWindow.Open(commandData, 2);
             return Result.Succeeded;
         }
 
@@ -26,12 +25,13 @@ namespace Axisnetextr
                 public double X, Y, Z, Ux, Uy, Vx, Vy, HalfAlong, HalfAcross;
             }
 
-            private Document doc;
+            private ConnectionModelAccess doc;
+            public SlabBoltEngine(ConnectionModelAccess model) { doc = model; }
             private UserInterface ui;
             private readonly Action<int, string> progressReporter;
 
             public SlabBoltEngine(Document document, UserInterface userInterface, Action<int, string> progress = null)
-            { doc = document; ui = userInterface; progressReporter = progress; }
+            { doc = new ConnectionModelAccess(document); ui = userInterface; progressReporter = progress; }
 
             private void ReportProgress(int percent, string message)
             {
@@ -41,6 +41,7 @@ namespace Axisnetextr
             public string ExecuteLayout(double baseWidth, double baseHeight, double plateThick, double boltDia, double edgeDist, int boltNum, double defaultGap, double grooveExt, double grooveDepth,
                 bool quickMode = true)
             {
+                doc.RequireNodeParameters("slab",baseWidth,baseHeight,plateThick,boltDia,edgeDist,boltNum,defaultGap,grooveExt,grooveDepth);
                 // =====================================================================
                 //  T/CECS 1408-2023 6.6.6 第5款
                 // 强制要求预制夹心楼板预留螺栓孔距板边不宜小于 70mm
@@ -61,12 +62,14 @@ namespace Axisnetextr
                         foreach (DbElement ele in doc.GetElements(v))
                         {
                             if (ele is EbSlab slab && slab.ConPts.Count >= 4) { globalSlabs[slab.UniqueId] = slab; slabViews[slab.UniqueId] = v; }
-                            if (ele is EbSlabPlate existingPlate) existingPlates[existingPlate.UniqueId] = existingPlate;
+                            if (ele is EbSlabPlate existingPlate
+                                && !ConnectionWorkflowRules.IsWallAssemblyPlate(existingPlate.LayoutSourceWallUid, existingPlate.LayoutAssemblyId))
+                                existingPlates[existingPlate.UniqueId] = existingPlate;
                             if (ele is EbWallPanel wall && wall.ConPts.Count >= 2) { globalWalls[wall.UniqueId] = wall; }
                             if (ele is EbWallHole hole && hole.ConPts.Count >= 2 && globalHoleIds.Add(hole.UniqueId)) { globalHoles.Add(hole); }
                         }
                     }
-                    catch { }
+                    catch { if (doc.IsPreview) throw; }
                 };
 
                 ExtractData(doc.ActiveView2D);
@@ -311,11 +314,12 @@ namespace Axisnetextr
                                     if (addTop)
                                     {
                                         DbPt normTop = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation + 100);
-                                        EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop);
+                                        EbSlabPlate topPlate = new EbSlabPlate(insertPtTop, ptDir, normTop, doc.IsPreview);
                                         topPlate.IsInitializing = true;
                                         topPlate.BaseWidth = baseWidth; topPlate.BaseHeight = baseHeight; topPlate.EdgeDist = edgeDist; topPlate.BoltDiameter = boltDia; topPlate.PlateThickness = plateThick; topPlate.BoltNumPerSide = boltNum; topPlate.CenterGap = hasLowerWall ? wallThick : actualGap; topPlate.GrooveExt = grooveExt; topPlate.GrooveDepth = grooveDepth;
                                         topPlate.LightweightMode = quickMode;
                                         topPlate.IsInitializing = false;
+                                        doc.RecordNodeOwners(topPlate, s1.UniqueId, s2.UniqueId);
                                         platesToAddByView[targetView].Add(topPlate);
                                         totalPlates++;
                                         affectedSlabIds.Add(s1.UniqueId);
@@ -327,11 +331,12 @@ namespace Axisnetextr
                                         DbPt insertPtBot = new DbPt(insertPtTop.X, insertPtTop.Y, s1.Elevation - s1.Thickness);
                                         DbPt normBot = new DbPt(insertPtBot.X, insertPtBot.Y, s1.Elevation - s1.Thickness - 100);
 
-                                        EbSlabPlate botPlate = new EbSlabPlate(insertPtBot, ptDir, normBot);
+                                        EbSlabPlate botPlate = new EbSlabPlate(insertPtBot, ptDir, normBot, doc.IsPreview);
                                         botPlate.IsInitializing = true;
                                         botPlate.BaseWidth = baseWidth; botPlate.BaseHeight = baseHeight; botPlate.EdgeDist = edgeDist; botPlate.BoltDiameter = boltDia; botPlate.PlateThickness = plateThick; botPlate.BoltNumPerSide = boltNum; botPlate.CenterGap = actualGap; botPlate.GrooveExt = grooveExt; botPlate.GrooveDepth = grooveDepth;
                                         botPlate.LightweightMode = quickMode;
                                         botPlate.IsInitializing = false;
+                                        doc.RecordNodeOwners(botPlate, s1.UniqueId, s2.UniqueId);
                                         platesToAddByView[targetView].Add(botPlate);
                                         totalPlates++;
                                         affectedSlabIds.Add(s1.UniqueId);
@@ -350,24 +355,24 @@ namespace Axisnetextr
                     ReportProgress(70, "候选位置检查完成，正在批量创建楼板连接");
                     View viewToInsert = kvp.Key;
                     List<DbElement> elementsToAdd = new List<DbElement>();
-                    foreach (EbSlabPlate p in kvp.Value) { p.Activate(); p.CalSolid(); elementsToAdd.Add(p); }
+                    foreach (EbSlabPlate p in kvp.Value) { if (!doc.IsPreview) p.Activate(); if (!doc.IsPreview) p.CalSolid(); elementsToAdd.Add(p); }
                     doc.AddElements(elementsToAdd, viewToInsert);
                     // 将所有新钢板加入快速通道缓存
-                    if (!quickMode) EbSlab.CommandTempCutters.AddRange(elementsToAdd.Cast<DbElement>());
+                    if (!quickMode && !doc.IsPreview) EbSlab.CommandTempCutters.AddRange(elementsToAdd.Cast<DbElement>());
                 }
 
                 if (totalPlates > 0 && !quickMode)
                 {
-                    EbSlab.FastRefreshMode = true;
+                    if (!doc.IsPreview) EbSlab.FastRefreshMode = true;
                     foreach (string id in affectedSlabIds)
                     {
                         if (globalSlabs.TryGetValue(id, out var slab))
                         {
-                            slab.Activate();
-                            slab.CalSolid();
+                            if (!doc.IsPreview) slab.Activate();
+                            if (!doc.IsPreview) slab.CalSolid();
                         }
                     }
-                    EbSlab.FastRefreshMode = false;
+                    if (!doc.IsPreview) EbSlab.FastRefreshMode = false;
                 }
 
                 ReportProgress(100, quickMode ? "楼板连接快速布置完成；未执行主体布尔切割" : "楼板连接布置和实体更新完成");

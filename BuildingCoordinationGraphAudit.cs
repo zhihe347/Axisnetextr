@@ -162,6 +162,7 @@ namespace Axisnetextr
                     ["elevation_mm"] = RoundMm(slab.Elevation),
                     ["thickness_mm"] = RoundMm(slab.Thickness),
                     ["corners_mm"] = corners,
+                    ["layout_span_direction"] = slab.LayoutSpanDirection,
                     ["confirmed_support_stack_ids"] = new JArray(confirmedStackIds.OrderBy(x => x, StringComparer.Ordinal)),
                     ["candidate_support_stack_ids"] = new JArray(candidateStackIds.Except(confirmedStackIds).OrderBy(x => x, StringComparer.Ordinal)),
                     ["support_resolution"] = confirmedStackIds.Count > 0 ? "resolved" : "unresolved",

@@ -103,9 +103,10 @@ namespace Axisnetextr
 
         public EbSlabPlate() { _if3D = true; this.ColorIndex = 4; }
 
-        public EbSlabPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm)
+        public EbSlabPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm) : this(ptCenter, ptDir, ptNorm, false) { }
+        public EbSlabPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm, bool previewOnly)
         {
-            _if3D = true; this.ColorIndex = 4;
+            _if3D = true; if (!previewOnly) this.ColorIndex = 4;
             ConPts.Add(ptCenter.EleCopy()); ConPts.Add(ptDir.EleCopy()); ConPts.Add(ptNorm.EleCopy());
         }
 

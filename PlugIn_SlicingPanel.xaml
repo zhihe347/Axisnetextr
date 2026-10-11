@@ -1,115 +1,59 @@
-<Window x:Class="Axisnetextr.PlugIn_SlicingPanel"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="构件智能划分" Height="830" Width="420" 
-        WindowStyle="ToolWindow" Topmost="True" 
-        ResizeMode="NoResize" WindowStartupLocation="Manual">
-
-    <Grid Background="#F0F0F0">
-        <Border x:Name="LoadingOverlay" Background="#99FFFFFF" Panel.ZIndex="100" Visibility="Collapsed">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="结构智能布置中..." FontWeight="Bold" Foreground="#333" HorizontalAlignment="Center" Margin="0,0,0,10"/>
-                <ProgressBar IsIndeterminate="True" Width="140" Height="15"/>
-            </StackPanel>
-        </Border>
-
-        <Grid Margin="10">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <Border Grid.Row="0" BorderBrush="LightGray" BorderThickness="1" Background="White" Margin="0,0,0,10" Padding="5">
-                <StackPanel Orientation="Vertical">
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="算法模式：" VerticalAlignment="Center" Width="105"/>
-                        <ComboBox x:Name="cmbAlgorithmMode" Grid.Column="1" Height="24">
-                            <ComboBoxItem Content="生产模式（旧PPO/规则自动择优）" IsSelected="True" Tag="legacy"/>
-                            <ComboBoxItem Content="实验模式（冻结P4-B Agent）" Tag="p4b"/>
-                            <ComboBoxItem Content="P5-C2规定方案（Rule=CP-SAT）" Tag="p5c2"/>
-                            <ComboBoxItem Content="P5-C3 latest whole-building Agent (current model)" Tag="p5c3"/>
-                        </ComboBox>
-                    </Grid>
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="运输方式：" VerticalAlignment="Center" Width="105"/>
-                        <ComboBox x:Name="cmbTransportMode" Grid.Column="1" Height="24">
-                            <ComboBoxItem Content="常规标准运输 (限宽2.7m)" IsSelected="True"/>
-                            <ComboBoxItem Content="特种超宽运输 (限宽4.2m)"/>
-                        </ComboBox>
-                    </Grid>
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="竖向缝宽度(mm)：" VerticalAlignment="Center" Width="105"/>
-                        <TextBox x:Name="txtVerticalGap" Grid.Column="1" Text="20" Height="24" VerticalContentAlignment="Center"/>
-                    </Grid>
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="楼板间偏移(mm)：" VerticalAlignment="Center" Width="105"/>
-                        <TextBox x:Name="txtSlabGap" Grid.Column="1" Text="10" Height="24" VerticalContentAlignment="Center"/>
-                    </Grid>
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="钢板钢号：" VerticalAlignment="Center" Width="105"/>
-                        <ComboBox x:Name="cmbSteelGrade" Grid.Column="1" Height="24">
-                            <ComboBoxItem Content="Q235B (5.1元/kg·含加工运费)" IsSelected="True"/>
-                            <ComboBoxItem Content="Q355B (5.3元/kg·含加工运费)"/>
-                            <ComboBoxItem Content="Q390 (5.5元/kg·含加工运费)"/>
-                            <ComboBoxItem Content="Q420 (5.7元/kg·含加工运费)"/>
-                        </ComboBox>
-                    </Grid>
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="运输距离(km)：" VerticalAlignment="Center" Width="105"/>
-                        <TextBox x:Name="txtDistance" Grid.Column="1" Text="100" Height="24" VerticalContentAlignment="Center"/>
-                    </Grid>
-                    <Grid Margin="0,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="项目地区：" VerticalAlignment="Center" Width="105"/>
-                        <ComboBox x:Name="cmbRegion" Grid.Column="1" Height="24">
-                            <ComboBoxItem Content="大同·中部地区（自产模式）" IsSelected="True" Tag="datong"/>
-                        </ComboBox>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <Border Grid.Row="1" BorderBrush="DarkGray" BorderThickness="1" Background="White" Margin="0,0,0,10">
-                
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <TextBlock x:Name="txtDetails" TextWrapping="Wrap" LineHeight="20"><Run Text="等待生成拆分方案... 【智能拆分流程】 "/><LineBreak/><Run Text="Block A — 刚性规则 (C#) ·"/><Run Language="zh-cn" Text="："/><LineBreak/><Run Language="zh-cn"/><Run Text="拐角包边退让 "/><LineBreak/><Run Text="门窗≥1900mm强制中分 "/><LineBreak/><Run Text=" 洞口禁切区±400mm "/><LineBreak/><Run Text="T/L节点强制断开 "/><LineBreak/><Run Text="碎片自动合并（&lt;1200mm） "/><LineBreak/><Run Text="Block B — 全局模数优选 (C#) "/><LineBreak/><Run Text="12种标模(900~4200)遍历评分 "/><LineBreak/><Run Text="全楼统一最优模数"/><LineBreak/><Run Text=" Block C — AI柔性切分 (C#→Python PPO v4) · BEV鸟瞰图 + 成本画像驱动决策 "/><LineBreak/><Run Text=" Block D — 楼板跟随切分 (C#) "/><LineBreak/><Run Text="P5-C3：楼板900mm为硬下限、1200mm为优选下限；每块原始楼板最多比2500mm上限决定的理论最少板数多1块，并在此范围内协调墙缝投影。特种超宽运输允许墙板最大4200mm。选择项目地区、钢号、运距后，点击「布置生成」。 完成后可「导出成本测算」生成 Excel 报表。"/></TextBlock>
-                </ScrollViewer>
-            </Border>
-
-            <StackPanel Grid.Row="2" Orientation="Vertical">
-                <Button x:Name="btnGenerate" Content="布置生成" Height="35" Margin="0,3" Background="#D5E8D4" FontWeight="Bold" Click="btnGenerate_Click"/>
-                <Button x:Name="btnWholeBuildingAgent" Content="Whole-building Agent (Preview)" Height="35" Margin="0,3" Background="#CFE8F3" FontWeight="Bold" Click="btnWholeBuildingAgent_Click"/>
-                <Button x:Name="btnExport" Content="导出成本测算" Height="30" Margin="0,3" Background="#D4E0F0" Click="btnExport_Click" IsEnabled="False"/>
-                <Button x:Name="btnClear" Content="清理恢复" Height="30" Margin="0,3" Background="#FAD7D4" Click="btnClear_Click"/>
-                <Button x:Name="btnClose" Content="关闭" Height="30" Margin="0,3" Background="#E1E1E1" Click="btnClose_Click"/>
-            </StackPanel>
-        </Grid>
-    </Grid>
+﻿<Window x:Class="Axisnetextr.PlugIn_SlicingPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="构件智能划分" Width="1160" Height="800" MinWidth="900" MinHeight="650" WindowStartupLocation="CenterOwner" Background="#F1F5F9" Foreground="#0F172A" FontFamily="Microsoft YaHei" FontSize="13">
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="EconomicsTheme.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></Window.Resources>
+ <Grid Margin="24" Background="#F1F5F9">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,18"><TextBlock Text="构件智能划分" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="从可行划分中，选择更经济的方案。" Foreground="#475569" Margin="0,6,0,0"/><TextBlock x:Name="txtState" Text="待检查模型" Margin="0,10,0,0" Foreground="#315B73"/></StackPanel>
+  <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="280"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Border x:Name="panelSlicingInputs" Background="White" CornerRadius="8" BorderBrush="#E2E8F0" BorderThickness="1" Padding="16"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,8,0"><TextBlock Text="划分条件" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/><StackPanel Margin="0,0,0,12"><TextBlock Text="模型来源" Margin="0,0,0,5"/><CheckBox x:Name="chkDirectExistingModel" Content="使用当前已有模型" IsChecked="True"/></StackPanel><StackPanel Margin="0,0,0,12"><TextBlock Text="划分方式" Margin="0,0,0,5"/><ComboBox x:Name="cmbAlgorithmMode" SelectedIndex="3"><ComboBoxItem Content="规则与局部算法"/><ComboBoxItem Content="实验 · P4-B"/><ComboBoxItem Content="验证 · P5-C2 固定方案"/><ComboBoxItem Content="整栋协同划分 · P5-C3"/></ComboBox></StackPanel><StackPanel Margin="0,0,0,12"><TextBlock Text="运输条件" Margin="0,0,0,5"/><ComboBox x:Name="cmbTransportMode" SelectedIndex="0"><ComboBoxItem Content="常规运输 · 墙板限宽 2700 mm"/><ComboBoxItem Content="超宽运输 · 墙板限宽 4200 mm"/></ComboBox></StackPanel><UniformGrid Columns="2" Visibility="Collapsed" Margin="0,0,0,12"><StackPanel Margin="0,0,10,0"><TextBlock Text="墙板竖缝 · mm" Margin="0,0,0,5"/><TextBox x:Name="txtVerticalGap" Text="20"/></StackPanel><StackPanel><TextBlock Text="楼板偏移 · mm" Margin="0,0,0,5"/><TextBox x:Name="txtSlabGap" Text="10"/></StackPanel></UniformGrid><TextBlock Visibility="Collapsed" x:Name="txtModeHint" TextWrapping="Wrap" Foreground="#475569" Margin="0,0,0,14"/>
+    <Expander Visibility="Collapsed" Header="旧算法兼容参数" Margin="0,0,0,14"><StackPanel Margin="0,12,0,0"><StackPanel Margin="0,0,0,12"><TextBlock Text="钢号" Margin="0,0,0,5"/><ComboBox x:Name="cmbSteelGrade" SelectedIndex="0"><ComboBoxItem Content="Q235B · 5.1 元/kg"/><ComboBoxItem Content="Q355B · 5.3 元/kg"/><ComboBoxItem Content="Q390 · 5.5 元/kg"/><ComboBoxItem Content="Q420 · 5.7 元/kg"/></ComboBox></StackPanel><StackPanel Margin="0,0,0,12"><TextBlock Text="运输距离 / km" Margin="0,0,0,5"/><TextBox x:Name="txtDistance" Text="100"/></StackPanel><StackPanel Margin="0,0,0,12"><TextBlock Text="项目地区" Margin="0,0,0,5"/><ComboBox x:Name="cmbRegion" SelectedIndex="0"><ComboBoxItem Content="大同 · 中部地区（自产）" Tag="datong"/></ComboBox></StackPanel></StackPanel></Expander>
+    <TextBlock Text="经济优选" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,12"/>
+    <CheckBox x:Name="chkEconomic" Content="启用多方案经济优选" IsChecked="True" Margin="0,0,0,12"/>
+    <DockPanel Margin="0,0,0,12"><TextBlock Text="候选尝试次数 · 2～8" VerticalAlignment="Center"/><TextBox x:Name="txtCandidateCount" Text="2" Width="64" HorizontalAlignment="Right"/></DockPanel>
+    <Button Content="项目成本与施工条件" Click="btnCostSettings_Click" Margin="0,0,0,10"/>
+    <TextBlock Text="已提供可修改的参考单价。车辆、起重能力仍需按项目实际设置。" TextWrapping="Wrap" Foreground="#475569" LineHeight="22" Margin="0,0,0,14"/>
+    <Expander Header="高级 · 离线方案预览"><Button x:Name="btnWholeBuildingAgent" Content="打开方案文件预览" Click="btnWholeBuildingAgent_Click" Margin="0,10,0,0"/></Expander>
+   </StackPanel></ScrollViewer></Border>
+   <TabControl Grid.Column="2">
+    <TabItem x:Name="tabConstruction" Header="构造设置"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="18">
+     <Expander Header="自动构造规则与方向识别" IsExpanded="False"><StackPanel><TextBlock Text="节点与方向自动识别" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+     <TextBlock Text="T/L 节点先断开，再按内外墙关系做包边和退让。搭接凹槽朝建筑内侧，顶部及底部企口朝外侧；端点反向时同步换向。内外侧无法确定时停止并给出墙编号。" TextWrapping="Wrap" LineHeight="24"/>
+     <Separator Margin="0,18"/>
+     <TextBlock Text="逐层构造" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+     <TextBlock Text="首层外墙：内侧顶部搭接，不设底企口。&#10;有上层墙的外墙：顶部外企口；非首层加底企口。&#10;无上层墙的屋面外墙：女儿墙替代顶部企口，非首层保留底企口。&#10;内墙：不套用外墙凹槽、企口和女儿墙；新布置内墙按搭接深度降低墙顶。&#10;划分结果逐层列出实际应用数量。" TextWrapping="Wrap" LineHeight="26"/>
+     </StackPanel></Expander>
+     <Border Background="#EFF6FF" CornerRadius="8" Padding="20" Margin="0,18,0,0"><StackPanel>
+      <TextBlock Text="逐层构造 · 三维预览" FontSize="19" FontWeight="SemiBold"/>
+      <TextBlock Text="查看搭接、企口与屋面收口，按楼层调整尺寸。" TextWrapping="Wrap" Foreground="#475569" Margin="0,8,0,14"/>
+      <Button Content="打开三维构造设置" Click="btnConstruction_Click" HorizontalAlignment="Left"/>
+      <TextBlock x:Name="txtConstructionSummary" Text="尚未逐层调整，使用默认构造尺寸。" TextWrapping="Wrap" Foreground="#475569" Margin="0,12,0,0"/>
+     </StackPanel></Border>
+     <UniformGrid Columns="3" Visibility="Collapsed"><TextBox x:Name="txtLapWidth" Text="100"/><TextBox x:Name="txtLapDepth" Text="150"/><TextBox x:Name="txtParapetHeight" Text="600"/></UniformGrid>
+     <Separator Margin="0,18"/>
+     <TextBlock Text="划分约束" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+     <TextBlock x:Name="txtRuleSummary" TextWrapping="Wrap" LineHeight="24"/>
+     <Button Content="检查当前模型" Click="btnCheck_Click" HorizontalAlignment="Left" Margin="0,18,0,0"/>
+    </StackPanel></ScrollViewer></TabItem>
+    <TabItem x:Name="tabEconomics" Header="方案比较"><Grid Margin="14">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="110"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <StackPanel><TextBlock x:Name="txtEconomicsState" Text="先生成候选，再填写或导入项目报价与资源条件。" TextWrapping="Wrap" Foreground="#315B73" Margin="0,0,0,8"/><Button Content="编辑项目报价" Click="btnCostSettings_Click" HorizontalAlignment="Left" Margin="0,0,0,10"/></StackPanel>
+     <DataGrid x:Name="gridCostSchemes" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True" RowHeaderWidth="0" CanUserAddRows="False" SelectionMode="Single" Background="White">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="排序" Binding="{Binding DisplayRank}" Width="42"/>
+       <DataGridTextColumn Header="方案" Binding="{Binding Name}" Width="*" MinWidth="80"/>
+       <DataGridTextColumn Header="墙板" Binding="{Binding Walls}" Width="46"/>
+       <DataGridTextColumn Header="楼板" Binding="{Binding Slabs}" Width="46"/>
+       <DataGridTextColumn Header="差异费用 / 元" Binding="{Binding Amount}" Width="112"/>
+       <DataGridTextColumn Header="评价状态" Binding="{Binding State}" Width="1.1*" MinWidth="90"/>
+      </DataGrid.Columns>
+     </DataGrid>
+     <TextBlock Grid.Row="2" Text="比较方案间的差异费用，不含共同费用。" Foreground="#475569" TextWrapping="Wrap" Margin="0,10"/>
+     <TextBox x:Name="txtCostDetails" VerticalContentAlignment="Top" Text="生成候选后，选择方案查看费用明细与校验结果。" Grid.Row="3" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderBrush="#E2E6EA" Padding="10"/>
+    </Grid></TabItem>
+    <TabItem x:Name="tabResult" Header="应用记录"><ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16"><TextBox x:Name="txtDetails" VerticalContentAlignment="Top" Text="应用方案后，在这里查看划分结果与校验记录。" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"/></ScrollViewer></TabItem>
+   </TabControl>
+  </Grid>
+  <DockPanel Grid.Row="2" Margin="0,18,0,0"><Button x:Name="btnClose" Content="关闭" Click="btnClose_Click" DockPanel.Dock="Right" Margin="0"/><StackPanel Orientation="Horizontal"><Button x:Name="btnGenerate" Content="生成候选" Style="{StaticResource EconomicsPrimary}" Click="btnGenerate_Click"/><Button x:Name="btnApplyScheme" Content="应用所选方案" IsEnabled="False" Click="btnApplyScheme_Click"/><Button x:Name="btnExport" Content="导出比较" IsEnabled="False" Click="btnExport_Click"/><Button x:Name="btnClear" Content="清理恢复" Foreground="#B91C1C" Margin="16,0,0,0" Click="btnClear_Click"/></StackPanel></DockPanel>
+  <Border x:Name="LoadingOverlay" Grid.RowSpan="3" Panel.ZIndex="100" Background="#EFFFFFFF" Visibility="Collapsed"><StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="正在求解与校验，请稍候…" FontSize="16"/><TextBlock x:Name="txtLoadingProgress" Text="校验完成后先展示候选，选中后再应用" Margin="0,10" HorizontalAlignment="Center"/><ProgressBar IsIndeterminate="True" Height="5" Width="280"/></StackPanel></Border>
+ </Grid>
 </Window>

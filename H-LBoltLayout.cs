@@ -14,18 +14,19 @@ namespace Axisnetextr
     {
         public Result Execute(ExternalCommandData data)
         {
-            if (PlugIn_LBoltLayout._inst != null) { PlugIn_LBoltLayout._inst.Activate(); return Result.Succeeded; }
-            data.UI.RunInMainThread(() => { try { new PlugIn_LBoltLayout(data).Show(); } catch { } });
+            ConnectionLayoutWindow.Open(data, 0);
             return Result.Succeeded;
         }
 
         public class LBoltEngine
         {
-            private Document doc;
-            public LBoltEngine(Document d) { doc = d; }
+            private ConnectionModelAccess doc;
+            public LBoltEngine(ConnectionModelAccess model) { doc = model; }
+            public LBoltEngine(Document d) { doc = new ConnectionModelAccess(d); }
 
             public string ExecuteLayout(double baseLeg, double pH, double pT, double bD, double gExt, double gDepth)
             {
+                doc.RequireNodeParameters("L",baseLeg,pH,pT,bD,gExt,gDepth);
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
                 Dictionary<string, View> wallViews = new Dictionary<string, View>();
 
@@ -140,7 +141,7 @@ namespace Axisnetextr
                                         if (gap2_end_in < 0) gap2_end_in = 0;
                                     }
 
-                                    AddPlate(targetV, C_in, r1, r2, baseLeg, baseLeg, 0, 0, gap1_start_in, gap1_end_in, gap2_start_in, gap2_end_in, z, pH, pT, bD, gExt, gDepth, true);
+                                    AddPlate(targetV, C_in, r1, r2, baseLeg, baseLeg, 0, 0, gap1_start_in, gap1_end_in, gap2_start_in, gap2_end_in, z, pH, pT, bD, gExt, gDepth, true, w1.UniqueId, w2.UniqueId);
                                     count++;
                                 }
                             }
@@ -211,7 +212,7 @@ namespace Axisnetextr
                                     double L1_out = baseLeg + off1_out;
                                     double L2_out = baseLeg + off2_out;
 
-                                    AddPlate(targetV, C_out, r1, r2, L1_out, L2_out, off1_out, off2_out, gap1_start_out, gap1_end_out, gap2_start_out, gap2_end_out, z, pH, pT, bD, gExt, gDepth, false);
+                                    AddPlate(targetV, C_out, r1, r2, L1_out, L2_out, off1_out, off2_out, gap1_start_out, gap1_end_out, gap2_start_out, gap2_end_out, z, pH, pT, bD, gExt, gDepth, false, w1.UniqueId, w2.UniqueId);
                                     count++;
                                 }
                             }
@@ -219,21 +220,22 @@ namespace Axisnetextr
                     }
                 }
 
-                if (count > 0) foreach (EbWallPanel w in allWalls) { w.Activate(); w.ElePreCut(); w.EleCut(); w.CalSolid(); }
+                if (count > 0) foreach (EbWallPanel w in allWalls) { if (!doc.IsPreview) w.Activate(); if (!doc.IsPreview) w.ElePreCut(); if (!doc.IsPreview) w.EleCut(); if (!doc.IsPreview) w.CalSolid(); }
                 return $"✅ 完成！在全楼层 {count} 组节点成功排布！";
             }
 
-            private void AddPlate(View v, DbPt c, DbPt d1, DbPt d2, double l1, double l2, double off1, double off2, double gap1S, double gap1E, double gap2S, double gap2E, double z, double pH, double pT, double bD, double gE, double gD, bool isIn)
+            private void AddPlate(View v, DbPt c, DbPt d1, DbPt d2, double l1, double l2, double off1, double off2, double gap1S, double gap1E, double gap2S, double gap2E, double z, double pH, double pT, double bD, double gE, double gD, bool isIn, params string[] owners)
             {
                 DbPt n1 = isIn ? new DbPt(-d2.X, -d2.Y, 0) : new DbPt(d2.X, d2.Y, 0);
                 DbPt n2 = isIn ? new DbPt(-d1.X, -d1.Y, 0) : new DbPt(d1.X, d1.Y, 0);
                 DbPt ptC = new DbPt(c.X, c.Y, z);
-                var p = new EbLShapedPlate(ptC, new DbPt(ptC.X + d1.X, ptC.Y + d1.Y, z), new DbPt(ptC.X + n1.X, ptC.Y + n1.Y, z), new DbPt(ptC.X + d2.X, ptC.Y + d2.Y, z), new DbPt(ptC.X + n2.X, ptC.Y + n2.Y, z));
+                var p = new EbLShapedPlate(ptC, new DbPt(ptC.X + d1.X, ptC.Y + d1.Y, z), new DbPt(ptC.X + n1.X, ptC.Y + n1.Y, z), new DbPt(ptC.X + d2.X, ptC.Y + d2.Y, z), new DbPt(ptC.X + n2.X, ptC.Y + n2.Y, z), doc.IsPreview);
                 p.IsInitializing = true;
                 p.Leg1Length = l1; p.Leg2Length = l2; p.CornerOffset1 = off1; p.CornerOffset2 = off2; p.Gap1Start = gap1S; p.Gap1End = gap1E; p.Gap2Start = gap2S; p.Gap2End = gap2E; p.PlateHeight = pH; p.PlateThickness = pT; p.BoltDiameter = bD; p.GrooveExtension = gE; p.GrooveDepth = gD;
                 p.IsInitializing = false;
 
-                p.Activate(); p.CalSolid();
+                if (!doc.IsPreview) p.Activate(); if (!doc.IsPreview) p.CalSolid();
+                doc.RecordNodeOwners(p, owners);
                 doc.AddElement(p, v);
             }
 

@@ -1,4 +1,4 @@
-using EBAPI.Core;
+﻿using EBAPI.Core;
 using EBAPI.Elements;
 using EBAPI.Enums;
 using EBCore;
@@ -35,12 +35,6 @@ namespace Axisnetextr
             View targetFloorView = null;
             if (doc.ActiveView2D != null && doc.ActiveView2D.VSort == ViewSort.FloorView)
                 targetFloorView = doc.ActiveView2D;
-            else
-            {
-                var floors = doc.GetViews(ViewFilter.FloorView);
-                if (floors != null && floors.Count > 0)
-                    targetFloorView = doc.GetViewByUniqueId(floors[0].UniqueId);
-            }
             if (targetFloorView == null)
             {
                 ui.WriteCmdLine("请转到楼层平面视图使用此功能。", null, null, true);
@@ -48,14 +42,20 @@ namespace Axisnetextr
             }
 
             // —— 读取楼层标高 ——
-            double floorBotElev = 0.0, floorTopElev = 3000.0;
+            double floorBotElev, floorTopElev;
             try
             {
                 floorBotElev = targetFloorView.BotLevel;
                 floorTopElev = targetFloorView.TopLevel;
-                if (floorTopElev <= floorBotElev) floorTopElev = floorBotElev + 3000.0;
+                if (double.IsNaN(floorBotElev) || double.IsInfinity(floorBotElev) ||
+                    double.IsNaN(floorTopElev) || double.IsInfinity(floorTopElev) || floorTopElev <= floorBotElev)
+                    throw new InvalidOperationException("楼层上下标高应为有效数值，且上标高高于下标高。");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ui.WriteCmdLine("请先核定当前楼层标高：" + ex.Message, null, null, true);
+                return Result.Cancelled;
+            }
 
             // —— 判断是否为首层 ——
             double lowestElev = double.MaxValue;

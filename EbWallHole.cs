@@ -40,6 +40,7 @@ namespace Axisnetextr
         // ==============================================================================
         private void NotifyRefresh()
         {
+            if (IsInitializing) return;
             if (ConPts != null && ConPts.Count >= 2)
             {
                 // 1. 根据新的 OpeningWidth 重新推算自己的左右端点，修复边框线问题！
@@ -237,6 +238,9 @@ namespace Axisnetextr
         public override void CalSolid()
         {
             _solid = null;
+            // DataLoad is called while the host is rebuilding its element collections.
+            // Do not refresh other elements during deserialization.
+            if (IsInitializing) return;
 
             // 洞口被删除时，EasyBIM 会调用 CalSolid() 做清理
             // 此时需要刷新相交墙板，让墙板 EleCut/CalSolid 重新扫描文档
@@ -308,7 +312,7 @@ namespace Axisnetextr
                 Document doc = this.GetDocument();
                 if (doc != null && this._view != null)
                 {
-                    foreach (DbElement ele in doc.GetElements(this._view))
+                    foreach (DbElement ele in new List<DbElement>(doc.GetElements(this._view)))
                     {
                         if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
                             wall.CalSolid();
@@ -321,6 +325,7 @@ namespace Axisnetextr
         public override DbElement EleCopy(bool changeUid = false)
         {
             EbWallHole ele = new EbWallHole();
+            ele.IsInitializing = true;
             PubCopy(ele);
 
             ele.IsDoor = this.IsDoor;
@@ -333,6 +338,7 @@ namespace Axisnetextr
             {
                 ele.UniqueId = Guid.NewGuid().ToString();
             }
+            ele.IsInitializing = false;
             return ele;
         }
 

@@ -73,10 +73,11 @@ namespace Axisnetextr
                     MinShearWeightRatio = ParseDouble(txtMinShearRatioPercent, "最小剪重比") / 100.0
                 };
                 var errors = value.Validate();
-                if (errors.Count > 0) { txtValidation.Text = string.Join("\n", errors); return; }
+                if (errors.Count > 0) { txtValidation.Text = string.Join("\n", errors); txtValidation.BringIntoView(); return; }
                 if (string.IsNullOrWhiteSpace(value.SolverPath) || !File.Exists(value.SolverPath))
                 {
                     txtValidation.Text = "请选择存在的 OpenSees.exe 后再开始计算。";
+                    txtSolverPath.BringIntoView(); txtSolverPath.Focus(); txtSolverPath.SelectAll();
                     return;
                 }
                 Options = value;
@@ -97,14 +98,23 @@ namespace Axisnetextr
         private static int ParseInt(TextBox box, string name)
         {
             int value;
-            if (!int.TryParse(box.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) throw new FormatException(name + "必须是整数。");
+            if (!int.TryParse(box.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+            {
+                box.BringIntoView(); box.Focus(); box.SelectAll();
+                throw new FormatException(name + "必须是整数。");
+            }
             return value;
         }
         private static double ParseDouble(TextBox box, string name)
         {
             double value;
             string text = (box.Text ?? "").Trim().Replace(',', '.');
-            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) throw new FormatException(name + "必须是有效数值。");
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                || double.IsNaN(value) || double.IsInfinity(value))
+            {
+                box.BringIntoView(); box.Focus(); box.SelectAll();
+                throw new FormatException(name + "必须是有限的有效数值。");
+            }
             return value;
         }
     }

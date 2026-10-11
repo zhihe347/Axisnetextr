@@ -70,9 +70,10 @@ namespace Axisnetextr
 
         public EbLShapedPlate() { _if3D = true; this.ColorIndex = 4; }
 
-        public EbLShapedPlate(DbPt ptC, DbPt ptD1, DbPt ptN1, DbPt ptD2, DbPt ptN2)
+        public EbLShapedPlate(DbPt ptC, DbPt ptD1, DbPt ptN1, DbPt ptD2, DbPt ptN2) : this(ptC, ptD1, ptN1, ptD2, ptN2, false) { }
+        public EbLShapedPlate(DbPt ptC, DbPt ptD1, DbPt ptN1, DbPt ptD2, DbPt ptN2, bool previewOnly)
         {
-            _if3D = true; this.ColorIndex = 4;
+            _if3D = true; if (!previewOnly) this.ColorIndex = 4;
             ConPts.Add(ptC.EleCopy()); ConPts.Add(ptD1.EleCopy()); ConPts.Add(ptN1.EleCopy());
             ConPts.Add(ptD2.EleCopy()); ConPts.Add(ptN2.EleCopy());
         }
@@ -335,7 +336,7 @@ namespace Axisnetextr
                 Document doc = this.GetDocument();
                 if (doc != null && this._view != null)
                 {
-                    foreach (DbElement ele in doc.GetElements(this._view))
+                    foreach (DbElement ele in new List<DbElement>(doc.GetElements(this._view)))
                     {
                         if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
                             wall.CalSolid();

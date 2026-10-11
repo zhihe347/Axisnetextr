@@ -1,0 +1,20 @@
+﻿[
+  {
+    "Floor": "一层",
+    "Walls": 14,
+    "RemainingStructuralAdjustments": 0,
+    "ArchitecturalRepairedWalls": 14,
+    "Idempotent": true,
+    "OpeningParentsPreserved": true,
+    "SourceSha256": "0871d8caa6653ebb4335c17a84fad449fe45ae5e51a6818b02e89c000c6eca31"
+  },
+  {
+    "Floor": "二层",
+    "Walls": 9,
+    "RemainingStructuralAdjustments": 0,
+    "ArchitecturalRepairedWalls": 9,
+    "Idempotent": true,
+    "OpeningParentsPreserved": true,
+    "SourceSha256": "0871d8caa6653ebb4335c17a84fad449fe45ae5e51a6818b02e89c000c6eca31"
+  }
+]

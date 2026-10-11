@@ -1,4 +1,4 @@
-using EB3DDB;
+﻿using EB3DDB;
 using EB3DMath;
 using EBAPI.Core;
 using EBAPI.Elements;
@@ -65,9 +65,10 @@ namespace Axisnetextr
         #endregion
 
         public EbCoverPlate() { _if3D = true; this.ColorIndex = 4; }
-        public EbCoverPlate(DbPt center, DbPt dirW, DbPt normal)
+        public EbCoverPlate(DbPt center, DbPt dirW, DbPt normal) : this(center, dirW, normal, false) { }
+        public EbCoverPlate(DbPt center, DbPt dirW, DbPt normal, bool previewOnly)
         {
-            _if3D = true; this.ColorIndex = 4;
+            _if3D = true; if (!previewOnly) this.ColorIndex = 4;
             ConPts.Add(center.EleCopy()); ConPts.Add(dirW.EleCopy()); ConPts.Add(normal.EleCopy());
         }
 

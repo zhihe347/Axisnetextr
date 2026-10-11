@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -124,6 +124,8 @@
   <ItemGroup>
     <Compile Include="BEVExtractor.cs" />
     <Compile Include="BimModelExporter.cs" />
+    <Compile Include="AnalysisIfcExport.cs" />
+    <Compile Include="AnalysisIfcExportWindow.cs" />
     <Compile Include="BuildingSkeletonCmd.cs" />
     <Compile Include="BuildingCoordinationGraphAudit.cs" />
     <Compile Include="DwgAutoClassifier.cs" />
@@ -138,6 +140,20 @@
     <Compile Include="EbWallHole.cs" />
     <Compile Include="EbWallPanel.cs" />
     <Compile Include="F-ModularSlicing.cs" />
+    <Compile Include="SlicingEconomics.cs" />
+    <Compile Include="ConnectionModelAccess.cs" />
+    <Compile Include="SlicingCostProfile.cs" />
+    <Compile Include="SlicingReferencePrices.cs" />
+    <Compile Include="SlicingResourceEstimator.cs" />
+    <Compile Include="SlicingNodeDirections.cs" />
+    <Compile Include="SlicingOpeningPriority.cs" />
+    <Compile Include="SlicingPerformance.cs" />
+    <Compile Include="SlicingQuantityCollector.cs" />
+    <Compile Include="SlicingCostSettingsWindow.cs" />
+    <Compile Include="SlicingEconomicsUi.cs" />
+    <Compile Include="SlicingConstructionWindow.cs" />
+    <Compile Include="SlicingEconomicApplication.cs" />
+    <Page Include="EconomicsTheme.xaml"><Generator>MSBuild:Compile</Generator><SubType>Designer</SubType></Page>
     <Compile Include="P1ContractBridge.cs" />
     <Compile Include="P5C2PrescribedAlgorithm.cs" />
     <Compile Include="P5C3PrescribedAlgorithm.cs" />
@@ -152,6 +168,15 @@
     <Compile Include="H-LBoltLayout.cs" />
     <Compile Include="IfcGeometryParser.cs" />
     <Compile Include="I-SlabBoltLayout.cs" />
+    <Compile Include="ConnectionWorkflowRules.cs" />
+    <Compile Include="ConnectionWindowSupport.cs" />
+    <Compile Include="ConnectionLayoutWindow.cs" />
+    <Compile Include="ConnectionPlatePreview.cs" />
+    <Compile Include="RebarWorkflow.cs" />
+    <Compile Include="RebarUsability.cs" />
+    <Compile Include="RebarNativeDrawings.cs" />
+    <Compile Include="RebarWorkbenchHost.cs" />
+    <Compile Include="RebarWorkbenchWindow.cs" />
     <Compile Include="J-WallSlabJoint.cs" />
     <Compile Include="K-OpenSeesExport.cs" />
     <Compile Include="MyDemoAxis.cs" />
@@ -204,6 +229,17 @@
     </Compile>
     <Compile Include="StructuralElementIdentity.cs" />
     <Compile Include="StructuralModelGate.cs" />
+    <Compile Include="ArchitecturalWorkflow.cs" />
+    <Compile Include="ArchitecturalTopology.cs" />
+    <Compile Include="ArrangementModel.cs" />
+    <Compile Include="ArrangementModelHost.cs" />
+    <Compile Include="ArrangementWorkbench.cs" />
+    <Compile Include="ArchitecturalWorkflowWindow.cs" />
+    <Compile Include="ArchitecturalDrawingWizard.cs" />
+    <Compile Include="DrawingPrecision.cs" />
+    <Compile Include="StructuralLayoutWorkflow.cs" />
+    <Compile Include="StructuralLayoutHost.cs" />
+    <Compile Include="StructuralLayoutWindow.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="ScanMeshData.cs" />
     <Compile Include="SlabManager.cs" />

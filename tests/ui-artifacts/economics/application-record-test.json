@@ -1,0 +1,207 @@
+﻿{
+  "schema": "easybim-economic-application-v1",
+  "applied_at": "2026-10-04T17:42:23.7712898+08:00",
+  "economic_evaluation": true,
+  "scheme_id": "frozen-fixture",
+  "cost_basis": "墙板和楼板估算差异成本，非项目总造价",
+  "project_profile": {
+    "Schema": "easybim-difference-cost-v1",
+    "Project": "",
+    "QuoteDate": "",
+    "UseReferencePrices": false,
+    "Quotes": [
+      {
+        "Key": "wall-work",
+        "Name": "墙板基本作业",
+        "Unit": "块",
+        "Price": 123.0,
+        "Coverage": "每块重复的生产、司索和基本安装作业；不含模具、连接、车辆和起重机费用",
+        "Source": "Fixture only"
+      },
+      {
+        "Key": "slab-work",
+        "Name": "楼板基本作业",
+        "Unit": "块",
+        "Price": null,
+        "Coverage": "每块重复的生产、司索和基本安装作业；不含模具、连接、车辆和起重机费用",
+        "Source": null
+      },
+      {
+        "Key": "wall-type",
+        "Name": "墙板新增类型",
+        "Unit": "种",
+        "Price": null,
+        "Coverage": "本项目每种完整构造类型的模具及换型综合费，只计一次；不自动共模",
+        "Source": null
+      },
+      {
+        "Key": "slab-type",
+        "Name": "楼板新增类型",
+        "Unit": "种",
+        "Price": null,
+        "Coverage": "本项目每种完整构造类型的模具及换型综合费，只计一次；不自动共模",
+        "Source": null
+      },
+      {
+        "Key": "wall-joint",
+        "Name": "墙板新增拼缝",
+        "Unit": "m",
+        "Price": null,
+        "Coverage": "新增竖向拼缝填缝、密封材料和施工；不含钢板螺栓连接，不计方案间共同接缝",
+        "Source": null
+      },
+      {
+        "Key": "slab-joint",
+        "Name": "楼板新增拼缝",
+        "Unit": "m",
+        "Price": null,
+        "Coverage": "新增楼板拼缝材料和施工；不含连接件，不计方案间共同接缝",
+        "Source": null
+      },
+      {
+        "Key": "node-L",
+        "Name": "竖缝 L 型连接",
+        "Unit": "套",
+        "Price": null,
+        "Coverage": "一片 L 型钢板及配套螺栓、安装施工的综合价",
+        "Source": null
+      },
+      {
+        "Key": "node-straight",
+        "Name": "竖缝直钢板连接",
+        "Unit": "套",
+        "Price": null,
+        "Coverage": "一片直钢板及配套螺栓、安装施工的综合价",
+        "Source": null
+      },
+      {
+        "Key": "node-slab",
+        "Name": "楼板平钢板连接",
+        "Unit": "套",
+        "Price": null,
+        "Coverage": "一片平钢板及配套螺栓、安装施工的综合价，上下片分别计数",
+        "Source": null
+      }
+    ],
+    "DensityTonM3": null,
+    "RiggingTon": null,
+    "LiftFactor": null,
+    "WorkingRadiusM": null,
+    "WorkingHeightM": null,
+    "Trucks": [],
+    "Cranes": [],
+    "Nodes": {
+      "CornerLeg": 140.0,
+      "VerticalWidth": 240.0,
+      "VerticalHeight": 190.0,
+      "PlateThickness": 6.0,
+      "BoltDiameter": 20.0,
+      "GrooveExtension": 20.0,
+      "GrooveDepth": 20.0,
+      "SlabWidth": 190.0,
+      "SlabHeight": 190.0,
+      "EdgeDistance": 50.0,
+      "SlabBoltCount": 4,
+      "SlabGap": 20.0,
+      "CompositeStraightWidth": 190.0,
+      "CompositeStraightHeight": 200.0,
+      "CompositeLWidth": 190.0,
+      "CompositeLeg": 200.0,
+      "HoleDepth": 150.0
+    }
+  },
+  "candidate": {
+    "Name": null,
+    "Rank": 0,
+    "DisplayRank": "—",
+    "SchemeId": "frozen-fixture",
+    "Walls": 0,
+    "Slabs": 0,
+    "Amount": "123",
+    "Resources": "",
+    "State": "待评价",
+    "Report": null,
+    "Quantities": {
+      "Quantities": [
+        {
+          "Key": "wall-work",
+          "Quantity": 0.0,
+          "Basis": "通过划分校验后的墙板实际数量"
+        },
+        {
+          "Key": "slab-work",
+          "Quantity": 3.0,
+          "Basis": "通过划分校验后的楼板实际数量"
+        },
+        {
+          "Key": "wall-type",
+          "Quantity": 0.0,
+          "Basis": "完整尺寸、构造、洞口、配筋及连接预埋位置特征逐项区分；不按板宽共模"
+        },
+        {
+          "Key": "slab-type",
+          "Quantity": 3.0,
+          "Basis": "完整局部轮廓、厚度、配筋及连接位置特征逐项区分；不自动共模"
+        },
+        {
+          "Key": "wall-joint",
+          "Quantity": 0.0,
+          "Basis": "同一原墙新增相邻分板竖缝的有效高度，扣除洞口区间；m"
+        },
+        {
+          "Key": "slab-joint",
+          "Quantity": 5.995,
+          "Basis": "同一原楼板新增相邻分板边的实际重叠长度；m"
+        },
+        {
+          "Key": "node-L",
+          "Quantity": 0.0,
+          "Basis": "复用竖缝 L 型钢板布置规则，逐片统计"
+        },
+        {
+          "Key": "node-straight",
+          "Quantity": 0.0,
+          "Basis": "复用竖缝直钢板布置规则，逐片统计，不含复合节点内钢板"
+        },
+        {
+          "Key": "node-slab",
+          "Quantity": 8.0,
+          "Basis": "复用楼板平钢板布置规则，经过墙板连接区域冲突剔除，逐片统计"
+        }
+      ],
+      "Cargo": [
+        {
+          "Id": "976e3225-cdd3-4447-8d40-938b6a516c5b",
+          "Kind": "楼板",
+          "LongSideMm": 4000.0,
+          "ShortSideMm": 1995.0,
+          "ThicknessMm": 200.0,
+          "EnvelopeVolumeM3": 1.596
+        },
+        {
+          "Id": "7e1aa12d-aff1-4285-9510-157de322f10e",
+          "Kind": "楼板",
+          "LongSideMm": 4000.0,
+          "ShortSideMm": 1995.0,
+          "ThicknessMm": 200.0,
+          "EnvelopeVolumeM3": 1.596
+        },
+        {
+          "Id": "9105dbf5-713e-4f03-b9a7-ec7cd10152b3",
+          "Kind": "楼板",
+          "LongSideMm": 4000.0,
+          "ShortSideMm": 1995.0,
+          "ThicknessMm": 200.0,
+          "EnvelopeVolumeM3": 1.596
+        }
+      ],
+      "NodeReport": "✅ 完成！在全楼层 0 组节点成功排布！\n【警告】未能在模型中捕捉到墙板图元！\n➤ 成功排布 8 块楼板平钢板连接件（快速逻辑模式）；避让重复/相交候选 0 个。\n扫描完毕：未找到有效墙板。",
+      "NodeConfiguration": "{\"CornerLeg\":140.0,\"VerticalWidth\":240.0,\"VerticalHeight\":190.0,\"PlateThickness\":6.0,\"BoltDiameter\":20.0,\"GrooveExtension\":20.0,\"GrooveDepth\":20.0,\"SlabWidth\":190.0,\"SlabHeight\":190.0,\"EdgeDistance\":50.0,\"SlabBoltCount\":4,\"SlabGap\":20.0,\"CompositeStraightWidth\":190.0,\"CompositeStraightHeight\":200.0,\"CompositeLWidth\":190.0,\"CompositeLeg\":200.0,\"HoleDepth\":150.0}",
+      "MinimumLiftHeightM": 0.2
+    },
+    "QuantityError": null,
+    "NodePreviewInput": null,
+    "Estimate": null,
+    "ResourceEstimate": null
+  }
+}

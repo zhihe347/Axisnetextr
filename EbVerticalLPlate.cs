@@ -93,9 +93,10 @@ namespace Axisnetextr
         #endregion
 
         public EbVerticalLPlate() { _if3D = true; this.ColorIndex = 4; }
-        public EbVerticalLPlate(DbPt corner, DbPt dir, DbPt nWall, DbPt nSlab)
+        public EbVerticalLPlate(DbPt corner, DbPt dir, DbPt nWall, DbPt nSlab) : this(corner, dir, nWall, nSlab, false) { }
+        public EbVerticalLPlate(DbPt corner, DbPt dir, DbPt nWall, DbPt nSlab, bool previewOnly)
         {
-            _if3D = true; this.ColorIndex = 4;
+            _if3D = true; if (!previewOnly) this.ColorIndex = 4;
             ConPts.Add(corner.EleCopy()); ConPts.Add(dir.EleCopy()); ConPts.Add(nWall.EleCopy()); ConPts.Add(nSlab.EleCopy());
         }
 

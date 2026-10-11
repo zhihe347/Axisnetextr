@@ -1,4 +1,4 @@
-using EBAPI.Core;
+﻿using EBAPI.Core;
 using EBAPI.Enums;
 using GuiDB;
 using GuiMath;
@@ -15,7 +15,7 @@ using Newtonsoft.Json.Linq;
 namespace Axisnetextr
 {
     [CommandType("Complex", "06. 构件拆分")]
-    public class Cmd_06_ModularSlicing : IExternalCommand
+    public partial class Cmd_06_ModularSlicing : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData)
         {
@@ -222,6 +222,8 @@ namespace Axisnetextr
             public int RawAgentInfeasibleCount { get; set; }
             public int AcceptedServerCutCount { get; set; }
             public int CSharpRepairOperationCount { get; set; }
+            public int WholePanelMergedCuts { get; set; }
+            public int OpeningCrossingSeamCount { get; set; }
             public int FinalVerticalPairCount { get; set; }
             public double FinalMaximumVerticalSeamOffsetMm { get; set; }
             public int WallSlabProjectionCount { get; set; }
@@ -403,8 +405,90 @@ namespace Axisnetextr
             }
         }
 
-        public class ModularSlicingPipeline
+        public partial class ModularSlicingPipeline
         {
+            public double? ConstructionLapWidthMm { get; set; }
+            public double? ConstructionLapDepthMm { get; set; }
+            public double? ConstructionParapetHeightMm { get; set; }
+            public bool PreferWholePanels { get; set; }
+            public List<SlicingFloorConstruction> FloorConstruction { get; set; } = new List<SlicingFloorConstruction>();
+            private readonly Dictionary<string,Tuple<DbPt,DbPt>> layoutAxes=new Dictionary<string,Tuple<DbPt,DbPt>>();
+            private List<EbWallPanel> roofContextWalls=new List<EbWallPanel>();
+            private List<EbWallHole> nodePlanningHoles=new List<EbWallHole>();
+            private void ResolveLayoutAxes(List<EbWallPanel> walls)
+            {
+                layoutAxes.Clear();
+                foreach(var wall in walls.Where(w=>!string.IsNullOrEmpty(w.ArrangementSchemeId)))
+                {
+                    var points=new[]{wall.ConPts[0],wall.ConPts[1]};
+                    for(int end=0;end<2;end++)
+                    {
+                        var candidates=new List<DbPt>();
+                        foreach(var other in walls.Where(w=>w!=wall&&Math.Abs(w.BotBaseElev-wall.BotBaseElev)<1))
+                        {
+                            var intersection=GetIntersection(wall.ConPts[0],wall.ConPts[1],other.ConPts[0],other.ConPts[1]);
+                            if(intersection==null)continue;
+                            if(GMath.Distance2D(points[end],intersection)<=Math.Max(wall.Thickness,other.Thickness)/2+10&&
+                               PointToLineDistance(intersection,other.ConPts[0],other.ConPts[1])<=other.Thickness/2+10)candidates.Add(intersection);
+                        }
+                        if(candidates.Count>0)points[end]=candidates.OrderBy(x=>GMath.Distance2D(x,points[end])).First();
+                    }
+                    layoutAxes[wall.UniqueId]=Tuple.Create(points[0],points[1]);
+                }
+            }
+            private EbWallPanel ConstructionFor(EbWallPanel original,List<EbWallPanel> floorWalls,bool outer,bool ground,bool roof)
+            {
+                var result=(EbWallPanel)original.EleCopy(true);
+                if(ConstructionLapWidthMm.HasValue)result.LapWidth=ConstructionLapWidthMm.Value;
+                if(ConstructionLapDepthMm.HasValue)result.LapDepth=ConstructionLapDepthMm.Value;
+                if(ConstructionParapetHeightMm.HasValue)result.ParapetWallHeight=ConstructionParapetHeightMm.Value;
+                var floor=FloorConstruction.FirstOrDefault(f=>Math.Abs(f.ElevationMm-original.BotBaseElev)<0.51);
+                if(floor!=null){floor.Validate();result.LapWidth=floor.LapWidthMm;result.LapDepth=floor.LapDepthMm;result.ParapetWallHeight=floor.ParapetHeightMm;}
+                if(floor?.OverrideRabbets==true)
+                {result.RabbetTopWidth=floor.RabbetTopWidth;result.RabbetBottomWidth=floor.RabbetBottomWidth;result.RabbetDepth=floor.RabbetDepth;result.BottomRabbetTopWidth=floor.BottomRabbetTopWidth;result.BottomRabbetBottomWidth=floor.BottomRabbetBottomWidth;result.BottomRabbetDepth=floor.BottomRabbetDepth;}
+                if(outer)
+                {
+                    var a=GetAxisStart(original);var b=GetAxisEnd(original);var d=GetDir(a,b);double offset=original.Thickness/2+100;
+                    var left=new DbPt((a.X+b.X)/2-d.Y*offset,(a.Y+b.Y)/2+d.X*offset,a.Z);
+                    var right=new DbPt((a.X+b.X)/2+d.Y*offset,(a.Y+b.Y)/2-d.X*offset,a.Z);
+                    bool le=IsPointExposed(left,floorWalls),re=IsPointExposed(right,floorWalls);
+                    if(le==re)throw new InvalidOperationException("无法确定墙板内外侧，请检查本层墙体闭合与节点连接。墙ID："+original.UniqueId);
+                    result.NotchSide=le?NotchSideType.右侧:NotchSideType.左侧;
+                }
+                result.HasNotch=outer;result.HasParapetWall=outer&&roof;result.HasRabbet=outer&&!roof;
+                result.HasBottomRabbet=outer&&!ground;
+                if(outer&&((!roof&&(result.LapWidth+Math.Max(result.RabbetTopWidth,result.RabbetBottomWidth)>=original.Thickness||result.RabbetDepth>=original.TopBaseElev-original.BotBaseElev))
+                    ||(!ground&&(Math.Max(result.BottomRabbetTopWidth,result.BottomRabbetBottomWidth)>=original.Thickness||result.BottomRabbetDepth>=original.TopBaseElev-original.BotBaseElev))))
+                    throw new InvalidOperationException("企口尺寸不适用于当前墙厚或墙高。墙ID："+original.UniqueId);
+                if(!outer&&!string.IsNullOrEmpty(original.ArrangementSchemeId))result.TopBaseElev=original.TopBaseElev-result.LapDepth;
+                if(result.LapWidth<=0||result.LapDepth<=0||result.LapDepth>=original.TopBaseElev-original.BotBaseElev||
+                   (outer&&result.LapWidth+(roof?0:result.RabbetTopWidth)>=original.Thickness))
+                    throw new InvalidOperationException("墙板搭接与企口尺寸不适用于当前厚度或层高。墙ID："+original.UniqueId);
+                return result;
+            }
+
+            private int ValidateNodeBreaks(IEnumerable<EbWallPanel> panels,List<EbWallPanel> originals)
+            {
+                int checkedNodes=0;
+                foreach(var panel in panels)
+                {
+                    var a=panel.ConPts[0];var b=panel.ConPts[1];var dir=GetDir(a,b);double length=GMath.Distance2D(a,b);
+                    foreach(var other in originals.Where(w=>Math.Abs(w.BotBaseElev-panel.BotBaseElev)<1))
+                    {
+                        var oa=GetAxisStart(other);var ob=GetAxisEnd(other);var od=GetDir(oa,ob);
+                        if(Math.Abs(dir.X*od.X+dir.Y*od.Y)>0.5)continue;
+                        var point=GetIntersection(a,b,oa,ob);if(point==null)continue;
+                        double position=ProjectLength(a,dir,point),otherPosition=ProjectLength(oa,od,point);
+                        if(otherPosition < -10||otherPosition>GMath.Distance2D(oa,ob)+10)continue;
+                        double endZone=panel.Thickness/2+SlicingConfig.CornerGap+1;
+                        if(position>endZone&&position<length-endZone)
+                            throw new InvalidOperationException("T/L 节点校验失败：生成墙板仍跨越交接节点。墙板 "+panel.UniqueId+"，相交墙 "+other.UniqueId);
+                        if(position>=-endZone&&position<=length+endZone)checkedNodes++;
+                    }
+                }
+                return checkedNodes;
+            }
+
             private Document doc;
             private UserInterface ui;
             private readonly ISlicingAlgorithm _algorithm;
@@ -424,10 +508,18 @@ namespace Axisnetextr
             public async Task<(string Report, Action ApplyModifications)> ExecuteRankedSchemesAsync(
                 bool isSpecialTransport, double totalVertGap, double totalSlabGap,
                 string steelGrade, double steelPricePerKg, double distanceKm,
-                string region = "datong")
+                string region = "datong", bool directExistingModel = false)
             {
                 View activeView = doc.ActiveView2D ?? doc.ActiveView3D;
+                Stage("读取并核对模型");
                 if (activeView == null) return ("请打开一个楼层平面或三维视图。", null);
+
+                HashSet<string> layoutSelectedIds;
+                string layoutReason, layoutConfirmationToken;
+                if (!StructuralLayoutHost.TryGetSlicingInput(doc, directExistingModel, out layoutSelectedIds, out layoutConfirmationToken, out layoutReason))
+                    return ("划分输入尚未就绪：\n" + layoutReason, null);
+                BatchPreparation?.RequireToken(layoutConfirmationToken);
+
 
                 double halfVertGap = totalVertGap / 2.0;
                 double halfSlabGap = totalSlabGap / 2.0;
@@ -438,13 +530,23 @@ namespace Axisnetextr
                 List<DbElement> originalAxes = new List<DbElement>();
                 Dictionary<DbElement, string> originalToViewId = new Dictionary<DbElement, string>();
 
+                if(BatchPreparation?.Walls!=null)
+                {
+                    originalWalls=new List<EbWallPanel>(BatchPreparation.Walls);originalSlabs=new List<EbSlab>(BatchPreparation.Slabs);
+                    originalHoles=new List<EbWallHole>(BatchPreparation.Holes);originalAxes=new List<DbElement>(BatchPreparation.Axes);
+                    originalToViewId=new Dictionary<DbElement,string>(BatchPreparation.Views);
+                }
+                else
+                {
                 List<View> allValidViews = new List<View>();
                 var floorViews = doc.GetViews(ViewFilter.FloorView);
                 if (floorViews != null && floorViews.Count > 0)
                 {
                     foreach (var fvEle in floorViews) { View v = doc.GetViewByUniqueId(fvEle.UniqueId); if (v != null) allValidViews.Add(v); }
                 }
-                else { if (activeView != null) allValidViews.Add(activeView); }
+                if (activeView != null && !allValidViews.Any(v => v.UniqueId == activeView.UniqueId))
+                    allValidViews.Add(activeView);
+                if (allValidViews.Count == 0 && activeView != null) allValidViews.Add(activeView);
 
                 HashSet<string> processedUids = new HashSet<string>();
                 foreach (View v in allValidViews)
@@ -460,6 +562,23 @@ namespace Axisnetextr
                     }
                 }
 
+                // Layout selection filters the slicing input, never deletes excluded source elements.
+                var layoutExcludedWalls = originalWalls.Where(w => !layoutSelectedIds.Contains(w.UniqueId)).ToList();
+                originalWalls = originalWalls.Where(w => layoutSelectedIds.Contains(w.UniqueId)).ToList();
+                originalSlabs = originalSlabs.Where(w => layoutSelectedIds.Contains(w.UniqueId)).ToList();
+                Func<EbWallPanel, EbWallHole, bool> layoutHoleCrossesWall = (w, h) =>
+                    h.ConPts.Count >= 2 && Math.Abs(w.BotBaseElev - h.ConPts[0].Z) < 500.0 && w.EleArea.IfCross(h.EleArea);
+                if (originalHoles.Any(h => originalWalls.Any(w => layoutHoleCrossesWall(w, h)) &&
+                    layoutExcludedWalls.Any(w => layoutHoleCrossesWall(w, h))))
+                    return ("同一洞口同时关联纳入与排除的墙体，请先在结构布置中核对这些墙体的选择。", null);
+                originalHoles = originalHoles.Where(h => layoutSelectedIds.Contains(h.UniqueId) &&
+                    originalWalls.Any(w => layoutHoleCrossesWall(w, h))).ToList();
+                if(BatchPreparation!=null){BatchPreparation.Walls=new List<EbWallPanel>(originalWalls);BatchPreparation.Slabs=new List<EbSlab>(originalSlabs);
+                    BatchPreparation.Holes=new List<EbWallHole>(originalHoles);BatchPreparation.Axes=new List<DbElement>(originalAxes);
+                    BatchPreparation.Views=new Dictionary<DbElement,string>(originalToViewId);}
+                }
+                var layoutRebuiltHoleIds = new HashSet<string>();
+
                 if (originalSlabs.Count == 0 && originalWalls.Count == 0) return ("未找到宏观骨架。", null);
 
                 if (_algorithm is P5C2PrescribedAlgorithm p5c2Algorithm)
@@ -467,24 +586,29 @@ namespace Axisnetextr
                 else if (_algorithm is P5C3PrescribedAlgorithm p5c3Algorithm)
                     p5c3Algorithm.ValidateCurrentModel(originalWalls, originalSlabs);
 
+                Stage("准备建筑关系与构造");
+                ResolveLayoutAxes(originalWalls);
+                roofContextWalls=originalWalls;
+                nodePlanningHoles=originalHoles;
                 HashSet<string> outerWallIds = DetectOuterWalls(originalWalls);
-                HashSet<string> parapetWallIds = DetectParapetWalls(originalWalls, outerWallIds);
 
                 List<double> elevations = new List<double>();
                 foreach (var w in originalWalls) { double elev = Math.Round(w.BotBaseElev, 0); if (!elevations.Any(e => Math.Abs(e - elev) < 500.0)) elevations.Add(elev); }
                 elevations.Sort();
 
                 // === 跨楼层 WallStack 构建 + 切点求解（替换逐墙 DRL） ===
-                var wallStacks = BuildWallStacks(originalWalls);
-                ResolveCutPoints(wallStacks, originalHoles);
+                var wallStacks = BatchPreparation?.Stacks;
+                if(wallStacks==null){wallStacks=BuildWallStacks(originalWalls);ResolveCutPoints(wallStacks, originalHoles);
+                    if(BatchPreparation!=null)BatchPreparation.Stacks=wallStacks;}
 
                 // P5-C1：只读建立整栋建筑关系图，不修改任何构件或切点。
                 BuildingCoordinationGraphAudit.Result coordinationGraph = null;
                 string coordinationGraphError = null;
                 try
                 {
-                    coordinationGraph = BuildingCoordinationGraphAudit.BuildAndWrite(
+                    coordinationGraph = BatchPreparation?.Graph ?? BuildingCoordinationGraphAudit.BuildAndWrite(
                         originalWalls, originalSlabs, originalHoles, wallStacks, originalToViewId);
+                    if(BatchPreparation!=null&&coordinationGraph.IntegrityPassed)BatchPreparation.Graph=coordinationGraph;
                 }
                 catch (Exception ex)
                 {
@@ -495,7 +619,9 @@ namespace Axisnetextr
                 {
                     if (coordinationGraph == null || !coordinationGraph.IntegrityPassed)
                         throw new InvalidOperationException("Current building graph failed integrity checks; live P5-C3 inference was not executed.");
+                    Stage("整栋服务请求（含候选准备、推理与楼板协调）");
                     await liveAgent.PrepareAsync(coordinationGraph.AuditPath, isSpecialTransport ? 4200.0 : 2700.0);
+                    Stage("节点方向与洞口协调");
                 }
 
                 // wallUid → 该墙所属 WallStack 的候选切点位置（距 AxisStart）
@@ -511,7 +637,6 @@ namespace Axisnetextr
                 // 单方案模式：运输方式由用户选择，其余参数固定
                 double maxAllowableWidth = isSpecialTransport ? 4200.0 : 2700.0;
                 double currentModulus = maxAllowableWidth;
-                bool currentXPriority = true;
                 double currentSlabOffset = 0.0;
 
                 SchemeData sData = new SchemeData
@@ -520,7 +645,6 @@ namespace Axisnetextr
                     IsSpecialTransport = isSpecialTransport,
                     Modulus = currentModulus,
                     SlabOffset = currentSlabOffset,
-                    XPriority = currentXPriority,
                     OuterWallSeamCount = 0
                 };
                 if (_algorithm is DrlSlicingAlgorithm configuredAlgorithm)
@@ -558,109 +682,34 @@ namespace Axisnetextr
                     bool specialTransport = sData.IsSpecialTransport;
                     double maxAllowWidth = specialTransport ? 4200.0 : 2700.0;
 
+                    var preparedFloors=elevations.ToDictionary(e=>e,e=>PreSplitMacroWalls(originalWalls.Where(w=>Math.Abs(w.BotBaseElev-e)<500.0).ToList()));
+                    var nodePlan=PlanNodeDirections(preparedFloors,outerWallIds,maxAllowWidth,totalVertGap);
+                    Stage("生成墙板与提交校验");
                     foreach (double currentElev in elevations)
                     {
                         var floorWalls = originalWalls.Where(w => Math.Abs(w.BotBaseElev - currentElev) < 500.0).ToList();
                         var floorHoles = originalHoles.Where(h => Math.Abs(h.ConPts[0].Z - currentElev) < 500.0).ToList();
 
-                        List<Tuple<EbWallPanel, EbWallPanel>> preSplitFloorWalls = PreSplitMacroWalls(floorWalls);
+                        List<Tuple<EbWallPanel, EbWallPanel>> preSplitFloorWalls = preparedFloors[currentElev];
 
                         foreach (var tupleWall in preSplitFloorWalls)
                         {
                             EbWallPanel wall = tupleWall.Item1;
                             EbWallPanel origMacroWall = tupleWall.Item2;
                             bool thisIsOuter = outerWallIds.Contains(origMacroWall.UniqueId);
+                            var segmentConstruction=ConstructionFor(origMacroWall,floorWalls,thisIsOuter,
+                                Math.Abs(origMacroWall.BotBaseElev-elevations[0])<1,
+                                !HasUpperCoverage(wall,origMacroWall,originalWalls));
 
                             DbPt rawStart = wall.ConPts[0]; DbPt rawEnd = wall.ConPts[1];
                             DbPt wDir = GetDir(rawStart, rawEnd);
-                            bool isWallXAligned = Math.Abs(wDir.X) > Math.Abs(wDir.Y);
-                            bool isDominantAxis = (isWallXAligned && sData.XPriority) || (!isWallXAligned && !sData.XPriority);
-
-                            DbPt axisStart = GetAxisStart(wall);
-                            DbPt axisEnd = GetAxisEnd(wall);
-
-                            bool startIsCorner = false; bool endIsCorner = false;
-                            bool startHasCollinearDominant = false; bool endHasCollinearDominant = false;
-                            EbWallPanel startCollinear = null; EbWallPanel endCollinear = null;
-                            EbWallPanel startPerp = null; EbWallPanel endPerp = null;
-                            bool startHasOuterPerp = false; bool startHasInnerPerp = false;
-                            bool startHasOuterColl = false; bool startHasInnerColl = false;
-                            EbWallPanel startOuterCollWall = null;
-                            bool endHasOuterPerp = false; bool endHasInnerPerp = false;
-                            bool endHasOuterColl = false; bool endHasInnerColl = false;
-                            EbWallPanel endOuterCollWall = null;
-
-                            foreach (var otherTuple in preSplitFloorWalls)
-                            {
-                                EbWallPanel w = otherTuple.Item1;
-                                EbWallPanel wMacro = otherTuple.Item2;
-                                if (w == wall) continue;
-
-                                DbPt oDir = GetDir(w.ConPts[0], w.ConPts[1]);
-                                bool oIsXAligned = Math.Abs(oDir.X) > Math.Abs(oDir.Y);
-                                bool oIsDominant = (oIsXAligned && sData.XPriority) || (!oIsXAligned && !sData.XPriority);
-                                DbPt oAxisSt = GetAxisStart(w); DbPt oAxisEd = GetAxisEnd(w);
-                                bool isPerpendicular = Math.Abs(wDir.X * oDir.X + wDir.Y * oDir.Y) < 0.5;
-                                bool isCollinear = !isPerpendicular;
-
-                                bool stMatch = GMath.Distance2D(axisStart, oAxisSt) < 10.0 || GMath.Distance2D(axisStart, oAxisEd) < 10.0;
-                                bool edMatch = GMath.Distance2D(axisEnd, oAxisSt) < 10.0 || GMath.Distance2D(axisEnd, oAxisEd) < 10.0;
-                                bool oIsOuterWall = outerWallIds.Contains(wMacro.UniqueId);
-
-                                if (stMatch)
-                                {
-                                    if (isPerpendicular) { startIsCorner = true; startPerp = w; if (oIsOuterWall) startHasOuterPerp = true; else startHasInnerPerp = true; }
-                                    if (isCollinear) { if (oIsOuterWall) { startHasOuterColl = true; startOuterCollWall = w; } else startHasInnerColl = true; }
-                                    if (isCollinear && oIsDominant) { startHasCollinearDominant = true; startCollinear = w; }
-                                }
-                                if (edMatch)
-                                {
-                                    if (isPerpendicular) { endIsCorner = true; endPerp = w; if (oIsOuterWall) endHasOuterPerp = true; else endHasInnerPerp = true; }
-                                    if (isCollinear) { if (oIsOuterWall) { endHasOuterColl = true; endOuterCollWall = w; } else endHasInnerColl = true; }
-                                    if (isCollinear && oIsDominant) { endHasCollinearDominant = true; endCollinear = w; }
-                                }
-                            }
-
-                            double startAdjust = 0.0; double endAdjust = 0.0;
-                            if (startIsCorner || startHasCollinearDominant || startHasOuterPerp || startHasInnerPerp || startHasOuterColl || startHasInnerColl)
-                            {
-                                bool effectiveDominant = isDominantAxis;
-                                if (thisIsOuter && !isDominantAxis) { if (!startHasOuterPerp && startHasInnerPerp) effectiveDominant = true; }
-                                if (!thisIsOuter && (startHasOuterPerp || startHasOuterColl)) { startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
-                                else
-                                {
-                                    if (effectiveDominant)
-                                    {
-                                        EbWallPanel competitor = null;
-                                        if (thisIsOuter && startHasOuterColl) competitor = startOuterCollWall; else if (!thisIsOuter && startHasCollinearDominant) competitor = startCollinear;
-                                        if (competitor != null) { DbPt cThis = new DbPt((wall.ConPts[0].X + wall.ConPts[1].X) / 2.0, (wall.ConPts[0].Y + wall.ConPts[1].Y) / 2.0, 0); DbPt cOther = new DbPt((competitor.ConPts[0].X + competitor.ConPts[1].X) / 2.0, (competitor.ConPts[0].Y + competitor.ConPts[1].Y) / 2.0, 0); if ((cThis.X + cThis.Y) > (cOther.X + cOther.Y)) startAdjust = 0.0; else startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); } else { startAdjust = 0.0; }
-                                    }
-                                    else { startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
-                                }
-                            }
-
-                            if (endIsCorner || endHasCollinearDominant || endHasOuterPerp || endHasInnerPerp || endHasOuterColl || endHasInnerColl)
-                            {
-                                bool effectiveDominant = isDominantAxis;
-                                if (thisIsOuter && !isDominantAxis) { if (!endHasOuterPerp && endHasInnerPerp) effectiveDominant = true; }
-                                if (!thisIsOuter && (endHasOuterPerp || endHasOuterColl)) { endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
-                                else
-                                {
-                                    if (effectiveDominant)
-                                    {
-                                        EbWallPanel competitor = null;
-                                        if (thisIsOuter && endHasOuterColl) competitor = endOuterCollWall; else if (!thisIsOuter && endHasCollinearDominant) competitor = endCollinear;
-                                        if (competitor != null) { DbPt cThis = new DbPt((wall.ConPts[0].X + wall.ConPts[1].X) / 2.0, (wall.ConPts[0].Y + wall.ConPts[1].Y) / 2.0, 0); DbPt cOther = new DbPt((competitor.ConPts[0].X + competitor.ConPts[1].X) / 2.0, (competitor.ConPts[0].Y + competitor.ConPts[1].Y) / 2.0, 0); if ((cThis.X + cThis.Y) > (cOther.X + cOther.Y)) endAdjust = 0.0; else endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); } else { endAdjust = 0.0; }
-                                    }
-                                    else { endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
-                                }
-                            }
-
+                            var adjustments = nodePlan[wall.UniqueId];
+                            double startAdjust=adjustments.Item1, endAdjust=adjustments.Item2;
                             DbPt physStart = new DbPt(rawStart.X - wDir.X * startAdjust, rawStart.Y - wDir.Y * startAdjust, wall.BotBaseElev);
                             DbPt physEnd = new DbPt(rawEnd.X + wDir.X * endAdjust, rawEnd.Y + wDir.Y * endAdjust, wall.BotBaseElev);
                             double physLen = GMath.Distance2D(physStart, physEnd);
 
-                            if (physLen < SlicingConfig.MinWallWidth) continue;
+                            if (physLen < SlicingConfig.MinWallWidth-SlicingConfig.P1GeometryToleranceMm) throw new InvalidOperationException("节点方向选择后墙肢不足900 mm，候选拒绝，未删除墙体："+origMacroWall.UniqueId);
 
                             if (!thisIsOuter)
                             {
@@ -686,7 +735,6 @@ namespace Axisnetextr
                                     double hEnd = holeProj + hWidth / 2.0;
 
                                     bool mustCenterCut = false;
-                                    if (hWidth >= 1900.0 && !specialTransport) mustCenterCut = true;
                                     if (hWidth + 800.0 > maxAllowWidth) mustCenterCut = true;
 
                                     if (mustCenterCut && !(_algorithm is P5C3OnlineAgentAlgorithm))
@@ -729,6 +777,7 @@ namespace Axisnetextr
                             // ★ 存入 Pass1 结果，不做等距均分
                             allPass1Results.Add(new WallPass1Result
                             {
+                                Construction=segmentConstruction,
                                 Wall = wall,
                                 OrigMacroWall = origMacroWall,
                                 OrigMacroWallId = origMacroWall.UniqueId,
@@ -755,6 +804,12 @@ namespace Axisnetextr
                     // Block C: Pass 2 —— 用 WallStack 对齐切点拆分所有墙段
                     // ============================================================
                     int alignedSeamsCount = 0; int totalSeamsCount = 0;
+                    if(BatchPreparation==null)openingPlanCache.Clear();
+                    coordinatedOpeningCuts=PlanIntactOpeningCuts(allPass1Results.Select(p=>new WholePanelRow {
+                        Wall=p.Wall, OriginalUid=p.OrigMacroWallId, Start=p.PhysStart, Direction=p.WallDir,
+                        Length=p.PhysLen, Mandatory=p.CleanRigidCuts,
+                        Holes=originalHoles.Where(h=>OpeningBelongsToWall(h,p.Wall)).ToList()
+                    }).ToList(),maxAllowWidth);
                     List<DbPt> allFloorSeams = new List<DbPt>();
                     var finalWallCutRecords = new List<FinalWallCutRecord>();
                     var elevGroups = allPass1Results.GroupBy(r => Math.Round(r.CurrentElev / 500.0) * 500.0);
@@ -789,7 +844,7 @@ namespace Axisnetextr
 
                             // AI 混合决策引擎：刚性点 + 柔性对齐参考 → AI 多目标对缝寻优
                             var intersectingHoles = floorHoles
-                                .Where(h => pass1.Wall.EleArea != null && h.EleArea != null && pass1.Wall.EleArea.IfCross(h.EleArea))
+                                .Where(h => OpeningBelongsToWall(h,pass1.Wall))
                                 .ToList();
 
                             var floorWalls = elevGroup.Select(p => p.Wall).ToList();
@@ -803,6 +858,7 @@ namespace Axisnetextr
                                     pass1.OrigMacroWall, wallStack, currentElev,
                                     steelPricePerKg, distanceKm, region);
 
+                            sData.OpeningCrossingSeamCount+=OpeningCutCount(compCuts,pass1.PhysStart,pass1.WallDir,intersectingHoles);
                             finalWallCutRecords.Add(new FinalWallCutRecord
                             {
                                 OriginalWallUid = pass1.OrigMacroWallId,
@@ -848,6 +904,7 @@ namespace Axisnetextr
                                         if (splitHole.ConPts.Count > 2) splitHole.ConPts[2] = new DbPt((preciseStPt.X + preciseEdPt.X) / 2.0, (preciseStPt.Y + preciseEdPt.Y) / 2.0, origHole.ConPts[0].Z);
                                         sData.ElementsWithView.Add(new Tuple<DbElement, string>(splitHole, originalToViewId[origHole]));
                                         sData.HoleCount++;
+                                        layoutRebuiltHoleIds.Add(origHole.UniqueId);
                                     }
                                 }
                             }
@@ -856,8 +913,9 @@ namespace Axisnetextr
                             {
                                 double sLen = compCuts[i]; double eLen = compCuts[i + 1];
                                 if (eLen - sLen < 100.0) continue;
+                                var construction=pass1.Construction;
                                 double rawWallLen = eLen - sLen;
-                                string wKey = $"{Math.Round(rawWallLen, 0)} × {Math.Round(pass1.Wall.TopBaseElev - pass1.Wall.BotBaseElev, 0)} × {Math.Round(pass1.Wall.Thickness, 0)} mm";
+                                string wKey = $"{Math.Round(rawWallLen, 0)} × {Math.Round(construction.TopBaseElev - pass1.Wall.BotBaseElev, 0)} × {Math.Round(pass1.Wall.Thickness, 0)} mm";
                                 if (sData.WallStats.ContainsKey(wKey)) sData.WallStats[wKey]++; else sData.WallStats[wKey] = 1;
 
                                 if (i > 0)
@@ -872,13 +930,10 @@ namespace Axisnetextr
                                 DbPt pS = new DbPt(pass1.PhysStart.X + pass1.WallDir.X * (sLen + offsetCutStart), pass1.PhysStart.Y + pass1.WallDir.Y * (sLen + offsetCutStart), pass1.Wall.BotBaseElev);
                                 DbPt pE = new DbPt(pass1.PhysStart.X + pass1.WallDir.X * (eLen - offsetCutEnd), pass1.PhysStart.Y + pass1.WallDir.Y * (eLen - offsetCutEnd), pass1.Wall.BotBaseElev);
 
-                                bool isGroundFloor = elevations.Count > 0 && Math.Abs(currentElev - elevations[0]) < 100.0;
-                                bool shouldHaveBottomRabbet = pass1.OrigMacroWall.HasBottomRabbet;
-                                if (pass1.IsOuter && !isGroundFloor) shouldHaveBottomRabbet = true;
+                                bool shouldHaveBottomRabbet=construction.HasBottomRabbet;
 
-                                EbWallPanel smallWall = new EbWallPanel(pS, pE, pass1.Wall.BotBaseElev, pass1.Wall.TopBaseElev, pass1.OrigMacroWall.HasNotch)
-                                { Thickness = pass1.Wall.Thickness, IsPrefab = pass1.OrigMacroWall.IsPrefab, MaterialStrength = pass1.OrigMacroWall.MaterialStrength, WallCategory = pass1.OrigMacroWall.WallCategory, NotchSide = pass1.OrigMacroWall.NotchSide, LapDepth = pass1.OrigMacroWall.LapDepth, HasRabbet = pass1.OrigMacroWall.HasRabbet, HasBottomRabbet = shouldHaveBottomRabbet, BottomRabbetTopWidth = pass1.OrigMacroWall.BottomRabbetTopWidth, BottomRabbetBottomWidth = pass1.OrigMacroWall.BottomRabbetBottomWidth, BottomRabbetDepth = pass1.OrigMacroWall.BottomRabbetDepth, VerticalRebarDia = pass1.OrigMacroWall.VerticalRebarDia, VerticalRebarSpacing = pass1.OrigMacroWall.VerticalRebarSpacing, HorizontalRebarDia = pass1.OrigMacroWall.HorizontalRebarDia, HorizontalRebarSpacing = pass1.OrigMacroWall.HorizontalRebarSpacing, BoundaryRebarDia = pass1.OrigMacroWall.BoundaryRebarDia, BoundaryRebarCount = pass1.OrigMacroWall.BoundaryRebarCount, StirrupDia = pass1.OrigMacroWall.StirrupDia, StirrupSpacing = pass1.OrigMacroWall.StirrupSpacing };
-                                if (parapetWallIds.Contains(pass1.OrigMacroWall.UniqueId)) { BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasParapetWall", true); BimElementFactory.SetPrivateFieldSafe(smallWall, "_parapetWallHeight", 600.0); BimElementFactory.SetPrivateFieldSafe(smallWall, "_hasRabbet", false); }
+                                EbWallPanel smallWall = new EbWallPanel(pS, pE, pass1.Wall.BotBaseElev, construction.TopBaseElev, construction.HasNotch)
+                                { ArrangementSchemeId = pass1.OrigMacroWall.ArrangementSchemeId, ArrangementMemberId = pass1.OrigMacroWall.ArrangementMemberId, ArchitecturalSourceIds = pass1.OrigMacroWall.ArchitecturalSourceIds, Thickness = pass1.Wall.Thickness, IsPrefab = pass1.OrigMacroWall.IsPrefab, MaterialStrength = pass1.OrigMacroWall.MaterialStrength, SeismicGrade = pass1.OrigMacroWall.SeismicGrade, WallCategory = pass1.OrigMacroWall.WallCategory, NotchSide = construction.NotchSide, LapWidth = construction.LapWidth, LapDepth = construction.LapDepth, HasParapetWall = construction.HasParapetWall, ParapetWallHeight = construction.ParapetWallHeight, HasRabbet = construction.HasRabbet, RabbetTopWidth = construction.RabbetTopWidth, RabbetBottomWidth = construction.RabbetBottomWidth, RabbetDepth = construction.RabbetDepth, HasBottomRabbet = shouldHaveBottomRabbet, BottomRabbetTopWidth = construction.BottomRabbetTopWidth, BottomRabbetBottomWidth = construction.BottomRabbetBottomWidth, BottomRabbetDepth = construction.BottomRabbetDepth, VerticalRebarDia = pass1.OrigMacroWall.VerticalRebarDia, VerticalRebarSpacing = pass1.OrigMacroWall.VerticalRebarSpacing, HorizontalRebarDia = pass1.OrigMacroWall.HorizontalRebarDia, HorizontalRebarSpacing = pass1.OrigMacroWall.HorizontalRebarSpacing, BoundaryRebarDia = pass1.OrigMacroWall.BoundaryRebarDia, BoundaryRebarCount = pass1.OrigMacroWall.BoundaryRebarCount, StirrupDia = pass1.OrigMacroWall.StirrupDia, StirrupSpacing = pass1.OrigMacroWall.StirrupSpacing };
                                 string wallSegmentId = StructuralModelGate.BuildStableSegmentId("wall", pass1.OrigMacroWall.UniqueId, sLen, eLen);
                                 StructuralElementIdentity.StampWall(smallWall, pass1.OrigMacroWall.UniqueId, wallSegmentId);
                                 sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallWall, originalToViewId[pass1.OrigMacroWall]));
@@ -887,6 +942,11 @@ namespace Axisnetextr
                         }
                         allFloorSeams.AddRange(currentFloorSeams);
                     }
+
+                    Stage("等待最终 P1 校验");
+                    if(ValidationQueue!=null)await ValidationQueue.CompleteAsync();
+                    Stage("跨层检查与楼板生成");
+                    int checkedNodeEnds=ValidateNodeBreaks(sData.ElementsWithView.Select(x=>x.Item1).OfType<EbWallPanel>(),originalWalls);
 
                     if (_algorithm is P5C3OnlineAgentAlgorithm finalGateAgent)
                     {
@@ -909,7 +969,7 @@ namespace Axisnetextr
 
                         DbPt longSt, longEd, shortSt, shortEd;
                         double layLen, spanLen;
-                        if (d01 > d12) { longSt = s0; longEd = s1; shortSt = s3; shortEd = s2; layLen = d01; spanLen = d12; }
+                        if (ArrangementEngine.SplitAlongFirstEdge(s0.X,s0.Y,s1.X,s1.Y,slab.LayoutSpanDirection,d01>d12)) { longSt = s0; longEd = s1; shortSt = s3; shortEd = s2; layLen = d01; spanLen = d12; }
                         else           { longSt = s1; longEd = s2; shortSt = s0; shortEd = s3; layLen = d12; spanLen = d01; }
 
                         DbPt longDir = GetDir(longSt, longEd);
@@ -986,7 +1046,7 @@ namespace Axisnetextr
                             DbPt corner3 = InterpolatePt(shortSt, shortEd, tStart);
 
                             EbSlab smallSlab = new EbSlab(new List<DbPt> { corner0, corner1, corner2, corner3 }, slab.Elevation, slab.Thickness)
-                            { MaterialStrength = slab.MaterialStrength, IsPrefab = slab.IsPrefab, TopRebarDiaX = slab.TopRebarDiaX, TopRebarSpacingX = slab.TopRebarSpacingX, TopRebarDiaY = slab.TopRebarDiaY, TopRebarSpacingY = slab.TopRebarSpacingY, BotRebarDiaX = slab.BotRebarDiaX, BotRebarSpacingX = slab.BotRebarSpacingX, BotRebarDiaY = slab.BotRebarDiaY, BotRebarSpacingY = slab.BotRebarSpacingY };
+                            { LayoutSpanDirection = slab.LayoutSpanDirection, ArrangementSchemeId = slab.ArrangementSchemeId, ArrangementMemberId = slab.ArrangementMemberId, ArchitecturalSourceIds = slab.ArchitecturalSourceIds, MaterialStrength = slab.MaterialStrength, IsPrefab = slab.IsPrefab, TopRebarDiaX = slab.TopRebarDiaX, TopRebarSpacingX = slab.TopRebarSpacingX, TopRebarDiaY = slab.TopRebarDiaY, TopRebarSpacingY = slab.TopRebarSpacingY, BotRebarDiaX = slab.BotRebarDiaX, BotRebarSpacingX = slab.BotRebarSpacingX, BotRebarDiaY = slab.BotRebarDiaY, BotRebarSpacingY = slab.BotRebarSpacingY };
                             string slabSegmentId = StructuralModelGate.BuildStableSegmentId("slab", slab.UniqueId, slabCuts[i], slabCuts[i + 1]);
                             StructuralElementIdentity.StampSlab(smallSlab, slab.UniqueId, slabSegmentId);
                             sData.ElementsWithView.Add(new Tuple<DbElement, string>(smallSlab, originalToViewId[slab]));
@@ -1030,10 +1090,13 @@ namespace Axisnetextr
                 finalReport.AppendLine($"══════ 构件拆分方案 ══════");
                 finalReport.AppendLine($"算法模式：{sData.AlgorithmMode}");
                 finalReport.AppendLine($"划分方案ID：{sData.SchemeId}");
+                finalReport.AppendLine(NodeDirectionReport);
                 finalReport.AppendLine($"模型SHA-256：{sData.ModelSha256}");
                 finalReport.AppendLine($"上游推理：{sData.UpstreamInferenceCount} 次；原始可行/不可行：{sData.RawAgentFeasibleCount}/{sData.RawAgentInfeasibleCount}");
                 finalReport.AppendLine($"算法来源：{string.Join(", ", sData.SelectedSourceCounts.Select(x => x.Key + "=" + x.Value))}");
                 finalReport.AppendLine($"服务切点采纳：{sData.AcceptedServerCutCount}；C#修复操作：{sData.CSharpRepairOperationCount}");
+                finalReport.AppendLine("洞口完整优先：启用；额外整板优先："+(PreferWholePanels?"是":"否")+"；限宽内取消可选切缝 "+sData.WholePanelMergedCuts+" 处；强制节点与最终校验保留。");
+                finalReport.AppendLine("切穿洞口的墙段内缝："+sData.OpeningCrossingSeamCount+" 处。经济推荐先比较洞口中切数量，再比较费用；保留的中切属于当前有限搜索未找到完整洞口可行切法的备选。");
                 if (_algorithm is P5C3OnlineAgentAlgorithm)
                 {
                     finalReport.AppendLine($"最终竖缝门禁：{sData.FinalVerticalPairCount} 对全部通过；最大纵向偏差 {sData.FinalMaximumVerticalSeamOffsetMm:F3} mm");
@@ -1051,8 +1114,10 @@ namespace Axisnetextr
                 {
                     finalReport.AppendLine($"P5-C1关系图：生成失败（{coordinationGraphError}）");
                 }
-                finalReport.AppendLine($"钢板钢号：{steelGrade}（{steelPricePerKg:F1}元/kg）");
-                finalReport.AppendLine($"运输距离：{distanceKm:F0} km");
+                if (!(_algorithm is P5C3OnlineAgentAlgorithm))
+                {
+                    finalReport.AppendLine($"旧算法兼容参数 · 钢板钢号：{steelGrade}（{steelPricePerKg:F1}元/kg）；距离 {distanceKm:F0} km，不用于新差异成本比较。");
+                }
                 finalReport.AppendLine($"运输方式：{transType}");
                 finalReport.AppendLine($"模数基准：{sData.Modulus} mm");
                 finalReport.AppendLine($"物理约束：墙肢≥400mm，墙板≥{SlicingConfig.MinWallWidth}mm，楼板≥{SlicingConfig.MinSlabWidth}mm");
@@ -1069,9 +1134,11 @@ namespace Axisnetextr
 
                 Action applyModifications = () =>
                 {
+                    StructuralLayoutHost.RequireSlicingInputUnchanged(doc, directExistingModel, layoutConfirmationToken);
+                    StructuralLayoutHost.Invalidate(doc);
                     foreach (var ele in originalSlabs) doc.RemoveElement(ele);
                     foreach (var ele in originalWalls) doc.RemoveElement(ele);
-                    foreach (var ele in originalHoles) doc.RemoveElement(ele);
+                    foreach (var ele in originalHoles.Where(h => layoutRebuiltHoleIds.Contains(h.UniqueId))) doc.RemoveElement(ele);
                     foreach (var ele in originalAxes) doc.RemoveElement(ele);
 
                     foreach (var kvp in finalOutputByView) { View targetV = doc.GetViewByUniqueId(kvp.Key); if (targetV != null) doc.AddElements(kvp.Value, targetV); else doc.AddElements(kvp.Value, activeView); }
@@ -1083,6 +1150,12 @@ namespace Axisnetextr
                     }
                 };
 
+                finalReport.AppendLine($"T/L 节点最终检查通过：检查 {checkedNodeEnds} 处墙端交接，未发现跨越节点的墙板。");
+                foreach(var floor in originalWalls.GroupBy(w=>w.BotBaseElev).OrderBy(g=>g.Key))
+                {
+                    var c=sData.ElementsWithView.Select(t=>t.Item1).OfType<EbWallPanel>().Where(w=>Math.Abs(w.BotBaseElev-floor.Key)<1).ToList();
+                    finalReport.AppendLine($"楼层底标高 {floor.Key:F0} mm 构造：内侧搭接 {c.Count(w=>w.HasNotch)} 面，外侧顶企口 {c.Count(w=>w.HasRabbet)} 面，底企口 {c.Count(w=>w.HasBottomRabbet)} 面，女儿墙 {c.Count(w=>w.HasParapetWall)} 面。");
+                }
                 LastSchemeData = sData;
                 return (finalReport.ToString(), applyModifications);
             }
@@ -1113,18 +1186,112 @@ namespace Axisnetextr
                 {
                     if (outerWallIds.Contains(wallA.UniqueId))
                     {
-                        bool hasTop = false;
-                        foreach (var wallB in originalWalls) { if (wallA.UniqueId != wallB.UniqueId && Math.Abs(wallA.TopBaseElev - wallB.BotBaseElev) < 500.0) { DbPt midPt = new DbPt((wallA.ConPts[0].X + wallA.ConPts[1].X) / 2.0, (wallA.ConPts[0].Y + wallA.ConPts[1].Y) / 2.0, wallA.ConPts[0].Z); if (PointToLineDistance(midPt, wallB.ConPts[0], wallB.ConPts[1]) < wallA.Thickness) { hasTop = true; break; } } }
+                        bool hasTop = HasUpperCoverage(wallA,wallA,originalWalls);
                         if (!hasTop) parapetWallIds.Add(wallA.UniqueId);
                     }
                 }
                 return parapetWallIds;
             }
 
+            private List<Tuple<double,double>> UpperCoverage(EbWallPanel wall,List<EbWallPanel> all)
+            {
+                var start=GetAxisStart(wall);var end=GetAxisEnd(wall);var dir=GetDir(start,end);
+                double length=GMath.Distance2D(start,end);var intervals=new List<Tuple<double,double>>();
+                foreach(var upper in all)
+                {
+                    if(upper.UniqueId==wall.UniqueId||upper.BotBaseElev<=wall.BotBaseElev+1||Math.Abs(wall.TopBaseElev-upper.BotBaseElev)>=500)continue;
+                    var a=GetAxisStart(upper);var b=GetAxisEnd(upper);var d=GetDir(a,b);
+                    if(Math.Abs(dir.X*d.X+dir.Y*d.Y)<0.998)continue;
+                    if(Math.Abs((a.X-start.X)*dir.Y-(a.Y-start.Y)*dir.X)>=Math.Min(wall.Thickness,upper.Thickness))continue;
+                    double pa=ProjectLength(start,dir,a),pb=ProjectLength(start,dir,b);
+                    double lo=Math.Max(0,Math.Min(pa,pb)),hi=Math.Min(length,Math.Max(pa,pb));
+                    if(hi-lo>10)intervals.Add(Tuple.Create(lo,hi));
+                }
+                var merged=new List<Tuple<double,double>>();
+                foreach(var interval in intervals.OrderBy(r=>r.Item1))
+                {
+                    if(merged.Count>0&&interval.Item1<=merged.Last().Item2+10)
+                        merged[merged.Count-1]=Tuple.Create(merged.Last().Item1,Math.Max(merged.Last().Item2,interval.Item2));
+                    else merged.Add(interval);
+                }
+                return merged;
+            }
+            private bool HasUpperCoverage(EbWallPanel segment,EbWallPanel original,List<EbWallPanel> all)
+            {
+                var origin=GetAxisStart(original);var direction=GetDir(origin,GetAxisEnd(original));
+                double a=ProjectLength(origin,direction,GetAxisStart(segment)),b=ProjectLength(origin,direction,GetAxisEnd(segment));
+                return UpperCoverage(original,all).Any(r=>Math.Min(Math.Max(a,b),r.Item2)-Math.Max(Math.Min(a,b),r.Item1)>10);
+            }
+
+            private sealed class WholePanelRow
+            {
+                public EbWallPanel Wall;
+                public string OriginalUid;
+                public DbPt Start,Direction;
+                public double Length;
+                public List<double> Mandatory;
+                public List<EbWallHole> Holes;
+            }
+            // A vertical-pair component changes together, or keeps its original Agent seams.
+            // A window on one storey must not cause a unilateral removal on that storey.
+            private HashSet<string> CoordinatedWholePanels(List<WholePanelRow> rows,double maximum)
+            {
+                openingPlanCache.Clear();
+                return new HashSet<string>(PlanIntactOpeningCuts(rows,maximum).Where(p=>p.Value.Count==2).Select(p=>p.Key),StringComparer.Ordinal);
+            }
+
+            private int MergeWholePanelCandidate(List<double> cuts,List<double> mandatory,double length,double maximum,
+                DbPt start,DbPt direction,List<EbWallHole> holes)
+            {
+                if(cuts.Count<=2||length<SlicingConfig.MinWallWidth||length>maximum+SlicingConfig.P1GeometryToleranceMm)return 0;
+                if(mandatory.Any(c=>c>0.5&&c<length-0.5))return 0;
+                foreach(var hole in holes??new List<EbWallHole>())
+                {
+                    var midpoint=new DbPt((hole.ConPts[0].X+hole.ConPts[1].X)/2,(hole.ConPts[0].Y+hole.ConPts[1].Y)/2,0);
+                    double openingWidth=Math.Max(hole.OpeningWidth,GMath.Distance2D(hole.ConPts[0],hole.ConPts[1]));
+                    double center=ProjectLength(start,direction,midpoint),half=openingWidth/2;
+                    if(center-half<400-0.5||center+half>length-400+0.5)return 0;
+                    if(openingWidth+800>maximum)return 0;
+                }
+                int removed=cuts.Count-2;cuts.Clear();cuts.Add(0);cuts.Add(length);return removed;
+            }
+
+            // Host by axis geometry, not cached display polygons (which may only touch or be stale).
+            private bool OpeningBelongsToWall(EbWallHole hole,EbWallPanel wall)
+            {
+                if(hole?.ConPts==null||hole.ConPts.Count<2||wall?.ConPts==null||wall.ConPts.Count<2
+                    ||Math.Abs(hole.ConPts[0].Z-wall.BotBaseElev)>=500)return false;
+                var start=wall.ConPts[0];var end=wall.ConPts[1];
+                double length=GMath.Distance2D(start,end);
+                if(length<1||GMath.Distance2D(hole.ConPts[0],hole.ConPts[1])<1)return false;
+                var d=GetDir(start,end);var hd=GetDir(hole.ConPts[0],hole.ConPts[1]);
+                if(Math.Abs(d.X*hd.X+d.Y*hd.Y)<0.998)return false;
+                foreach(var p in hole.ConPts.Take(2))
+                    if(Math.Abs((p.X-start.X)*d.Y-(p.Y-start.Y)*d.X)>wall.Thickness/2+1)return false;
+                double a=ProjectLength(start,d,hole.ConPts[0]),b=ProjectLength(start,d,hole.ConPts[1]);
+                return Math.Max(a,b)>0.5&&Math.Min(a,b)<length-0.5;
+            }
+
+            private int OpeningCutCount(List<double> cuts,DbPt start,DbPt direction,List<EbWallHole> holes)
+            {
+                return cuts.Skip(1).Take(Math.Max(0,cuts.Count-2)).Count(c=>(holes??new List<EbWallHole>()).Any(h=>
+                {
+                    var midpoint=new DbPt((h.ConPts[0].X+h.ConPts[1].X)/2,(h.ConPts[0].Y+h.ConPts[1].Y)/2,0);
+                    double center=ProjectLength(start,direction,midpoint),half=Math.Max(h.OpeningWidth,GMath.Distance2D(h.ConPts[0],h.ConPts[1]))/2;
+                    return c>center-half+0.5&&c<center+half-0.5;
+                }));
+            }
+            private int MergeOpeningAwareCandidate(List<double> cuts,List<double> mandatory,double length,double maximum,
+                DbPt start,DbPt direction,List<EbWallHole> holes)
+            {
+                if(!PreferWholePanels&&OpeningCutCount(cuts,start,direction,holes)==0)return 0;
+                return MergeWholePanelCandidate(cuts,mandatory,length,maximum,start,direction,holes);
+            }
+
             private bool IsPointExposed(DbPt pt, List<EbWallPanel> floorWalls, double maxDist = 50000.0)
             {
                 DbPt[] dirs = { new DbPt(1, 0, 0), new DbPt(-1, 0, 0), new DbPt(0, 1, 0), new DbPt(0, -1, 0), new DbPt(0.7071, 0.7071, 0), new DbPt(-0.7071, 0.7071, 0), new DbPt(0.7071, -0.7071, 0), new DbPt(-0.7071, -0.7071, 0) };
-                foreach (var D in dirs) { bool hit = false; foreach (var w in floorWalls) { DbPt A = w.ConPts[0]; DbPt B = w.ConPts[1]; double dx = B.X - A.X; double dy = B.Y - A.Y; double det = -D.X * dy + D.Y * dx; if (Math.Abs(det) > 0.0001) { double t = (-(A.X - pt.X) * dy + (A.Y - pt.Y) * dx) / det; double u = (D.X * (A.Y - pt.Y) - D.Y * (A.X - pt.X)) / det; if (t > 1.0 && t < maxDist && u >= 0.0 && u <= 1.0) { hit = true; break; } } } if (!hit) return true; }
+                foreach (var D in dirs) { bool hit = false; foreach (var w in floorWalls) { DbPt A = GetAxisStart(w); DbPt B = GetAxisEnd(w); double dx = B.X - A.X; double dy = B.Y - A.Y; double det = -D.X * dy + D.Y * dx; if (Math.Abs(det) > 0.0001) { double t = (-(A.X - pt.X) * dy + (A.Y - pt.Y) * dx) / det; double u = (D.X * (A.Y - pt.Y) - D.Y * (A.X - pt.X)) / det; if (t > 1.0 && t < maxDist && u >= 0.0 && u <= 1.0) { hit = true; break; } } } if (!hit) return true; }
                 return false;
             }
 
@@ -1350,6 +1517,101 @@ namespace Axisnetextr
                 }
             }
 
+
+            private Tuple<double,double> NodeAdjustments(EbWallPanel wall, bool thisIsOuter,
+                List<Tuple<EbWallPanel,EbWallPanel>> preSplitFloorWalls, HashSet<string> outerWallIds,
+                bool startXPriority, bool endXPriority)
+            {
+                var wDir=GetDir(wall.ConPts[0],wall.ConPts[1]);
+                            bool isWallXAligned = Math.Abs(wDir.X) > Math.Abs(wDir.Y);
+                            bool startDominant = isWallXAligned == startXPriority;
+                            bool endDominant = isWallXAligned == endXPriority;
+
+                            DbPt axisStart = GetAxisStart(wall);
+                            DbPt axisEnd = GetAxisEnd(wall);
+
+                            bool startIsCorner = false; bool endIsCorner = false;
+                            bool startHasCollinearDominant = false; bool endHasCollinearDominant = false;
+                            EbWallPanel startCollinear = null; EbWallPanel endCollinear = null;
+                            EbWallPanel startPerp = null; EbWallPanel endPerp = null;
+                            bool startHasOuterPerp = false; bool startHasInnerPerp = false;
+                            bool startHasOuterColl = false; bool startHasInnerColl = false;
+                            EbWallPanel startOuterCollWall = null;
+                            bool endHasOuterPerp = false; bool endHasInnerPerp = false;
+                            bool endHasOuterColl = false; bool endHasInnerColl = false;
+                            EbWallPanel endOuterCollWall = null;
+
+                            foreach (var otherTuple in preSplitFloorWalls)
+                            {
+                                EbWallPanel w = otherTuple.Item1;
+                                EbWallPanel wMacro = otherTuple.Item2;
+                                if (w == wall) continue;
+
+                                DbPt oDir = GetDir(w.ConPts[0], w.ConPts[1]);
+                                bool oIsXAligned = Math.Abs(oDir.X) > Math.Abs(oDir.Y);
+                                bool oStartDominant = oIsXAligned == startXPriority;
+                                bool oEndDominant = oIsXAligned == endXPriority;
+                                DbPt oAxisSt = GetAxisStart(w); DbPt oAxisEd = GetAxisEnd(w);
+                                bool isPerpendicular = Math.Abs(wDir.X * oDir.X + wDir.Y * oDir.Y) < 0.5;
+                                bool isCollinear = !isPerpendicular;
+
+                                bool stMatch = GMath.Distance2D(axisStart, oAxisSt) < 10.0 || GMath.Distance2D(axisStart, oAxisEd) < 10.0;
+                                bool edMatch = GMath.Distance2D(axisEnd, oAxisSt) < 10.0 || GMath.Distance2D(axisEnd, oAxisEd) < 10.0;
+                                bool oIsOuterWall = outerWallIds.Contains(wMacro.UniqueId);
+
+                                if (stMatch)
+                                {
+                                    if (isPerpendicular) { startIsCorner = true; startPerp = w; if (oIsOuterWall) startHasOuterPerp = true; else startHasInnerPerp = true; }
+                                    if (isCollinear) { if (oIsOuterWall) { startHasOuterColl = true; startOuterCollWall = w; } else startHasInnerColl = true; }
+                                    if (isCollinear && oStartDominant) { startHasCollinearDominant = true; startCollinear = w; }
+                                }
+                                if (edMatch)
+                                {
+                                    if (isPerpendicular) { endIsCorner = true; endPerp = w; if (oIsOuterWall) endHasOuterPerp = true; else endHasInnerPerp = true; }
+                                    if (isCollinear) { if (oIsOuterWall) { endHasOuterColl = true; endOuterCollWall = w; } else endHasInnerColl = true; }
+                                    if (isCollinear && oEndDominant) { endHasCollinearDominant = true; endCollinear = w; }
+                                }
+                            }
+
+                            double startAdjust = 0.0; double endAdjust = 0.0;
+                            if (startIsCorner || startHasCollinearDominant || startHasOuterPerp || startHasInnerPerp || startHasOuterColl || startHasInnerColl)
+                            {
+                                bool effectiveDominant = startDominant;
+                                bool startThrough=startHasOuterColl||startHasInnerColl;
+                                if (startThrough && thisIsOuter && !startDominant) { if (!startHasOuterPerp && startHasInnerPerp) effectiveDominant = true; }
+                                if (startThrough && !thisIsOuter && (startHasOuterPerp || startHasOuterColl)) { startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
+                                else
+                                {
+                                    if (effectiveDominant)
+                                    {
+                                        EbWallPanel competitor = null;
+                                        if (thisIsOuter && startHasOuterColl) competitor = startOuterCollWall; else if (!thisIsOuter && startHasCollinearDominant) competitor = startCollinear;
+                                        if (competitor != null) { DbPt cThis = new DbPt((wall.ConPts[0].X + wall.ConPts[1].X) / 2.0, (wall.ConPts[0].Y + wall.ConPts[1].Y) / 2.0, 0); DbPt cOther = new DbPt((competitor.ConPts[0].X + competitor.ConPts[1].X) / 2.0, (competitor.ConPts[0].Y + competitor.ConPts[1].Y) / 2.0, 0); if ((cThis.X + cThis.Y) > (cOther.X + cOther.Y)) startAdjust = 0.0; else startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); } else { startAdjust = 0.0; }
+                                    }
+                                    else { startAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
+                                }
+                            }
+
+                            if (endIsCorner || endHasCollinearDominant || endHasOuterPerp || endHasInnerPerp || endHasOuterColl || endHasInnerColl)
+                            {
+                                bool effectiveDominant = endDominant;
+                                bool endThrough=endHasOuterColl||endHasInnerColl;
+                                if (endThrough && thisIsOuter && !endDominant) { if (!endHasOuterPerp && endHasInnerPerp) effectiveDominant = true; }
+                                if (endThrough && !thisIsOuter && (endHasOuterPerp || endHasOuterColl)) { endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
+                                else
+                                {
+                                    if (effectiveDominant)
+                                    {
+                                        EbWallPanel competitor = null;
+                                        if (thisIsOuter && endHasOuterColl) competitor = endOuterCollWall; else if (!thisIsOuter && endHasCollinearDominant) competitor = endCollinear;
+                                        if (competitor != null) { DbPt cThis = new DbPt((wall.ConPts[0].X + wall.ConPts[1].X) / 2.0, (wall.ConPts[0].Y + wall.ConPts[1].Y) / 2.0, 0); DbPt cOther = new DbPt((competitor.ConPts[0].X + competitor.ConPts[1].X) / 2.0, (competitor.ConPts[0].Y + competitor.ConPts[1].Y) / 2.0, 0); if ((cThis.X + cThis.Y) > (cOther.X + cOther.Y)) endAdjust = 0.0; else endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); } else { endAdjust = 0.0; }
+                                    }
+                                    else { endAdjust = -(wall.Thickness + SlicingConfig.CornerGap); }
+                                }
+                            }
+
+                return Tuple.Create(startAdjust,endAdjust);
+            }
             private List<Tuple<EbWallPanel, EbWallPanel>> PreSplitMacroWalls(List<EbWallPanel> inputWalls)
             {
                 List<Tuple<EbWallPanel, EbWallPanel>> result = new List<Tuple<EbWallPanel, EbWallPanel>>();
@@ -1357,14 +1619,17 @@ namespace Axisnetextr
                 {
                     DbPt pA = GetAxisStart(wall); DbPt pB = GetAxisEnd(wall); DbPt wDir = GetDir(pA, pB); double len = GMath.Distance2D(pA, pB); List<double> cuts = new List<double> { 0.0, len };
                     foreach (var ow in inputWalls) { if (ow == wall) continue; DbPt opA = GetAxisStart(ow); DbPt opB = GetAxisEnd(ow); DbPt inter = GetIntersection(pA, pB, opA, opB); if (inter != null) { double distA = ProjectLength(pA, wDir, inter); double distOA = ProjectLength(opA, GetDir(opA, opB), inter); double lenO = GMath.Distance2D(opA, opB); if (distA > 10.0 && distA < len - 10.0 && distOA >= -10.0 && distOA <= lenO + 10.0) cuts.Add(distA); } }
+                    foreach(var covered in UpperCoverage(wall,roofContextWalls))
+                        foreach(double boundary in new[]{covered.Item1,covered.Item2})
+                            if(boundary>10&&boundary<len-10)cuts.Add(boundary);
                     cuts.Sort(); List<double> distinctCuts = new List<double>(); foreach (var c in cuts) { if (distinctCuts.Count == 0 || Math.Abs(c - distinctCuts.Last()) > 5.0) distinctCuts.Add(c); }
-                    for (int i = 0; i < distinctCuts.Count - 1; i++) { double d1 = distinctCuts[i]; double d2 = distinctCuts[i + 1]; if (d2 - d1 < 50.0) continue; DbPt subAxisSt = new DbPt(pA.X + wDir.X * d1, pA.Y + wDir.Y * d1, pA.Z); DbPt subAxisEd = new DbPt(pA.X + wDir.X * d2, pA.Y + wDir.Y * d2, pA.Z); DbPt subRawSt = new DbPt(subAxisSt.X - wDir.X * (wall.Thickness / 2.0), subAxisSt.Y - wDir.Y * (wall.Thickness / 2.0), wall.BotBaseElev); DbPt subRawEd = new DbPt(subAxisEd.X + wDir.X * (wall.Thickness / 2.0), subAxisEd.Y + wDir.Y * (wall.Thickness / 2.0), wall.BotBaseElev); EbWallPanel subWall = new EbWallPanel(subRawSt, subRawEd, wall.BotBaseElev, wall.TopBaseElev, wall.HasNotch) { Thickness = wall.Thickness, IsPrefab = wall.IsPrefab, MaterialStrength = wall.MaterialStrength, WallCategory = wall.WallCategory, NotchSide = wall.NotchSide, LapDepth = wall.LapDepth, HasRabbet = wall.HasRabbet }; result.Add(new Tuple<EbWallPanel, EbWallPanel>(subWall, wall)); }
+                    for (int i = 0; i < distinctCuts.Count - 1; i++) { double d1 = distinctCuts[i]; double d2 = distinctCuts[i + 1]; if (d2 - d1 < 50.0) continue; DbPt subAxisSt = new DbPt(pA.X + wDir.X * d1, pA.Y + wDir.Y * d1, pA.Z); DbPt subAxisEd = new DbPt(pA.X + wDir.X * d2, pA.Y + wDir.Y * d2, pA.Z); DbPt subRawSt = new DbPt(subAxisSt.X - wDir.X * (wall.Thickness / 2.0), subAxisSt.Y - wDir.Y * (wall.Thickness / 2.0), wall.BotBaseElev); DbPt subRawEd = new DbPt(subAxisEd.X + wDir.X * (wall.Thickness / 2.0), subAxisEd.Y + wDir.Y * (wall.Thickness / 2.0), wall.BotBaseElev); EbWallPanel subWall = new EbWallPanel(subRawSt, subRawEd, wall.BotBaseElev, wall.TopBaseElev, wall.HasNotch) { Thickness = wall.Thickness, IsPrefab = wall.IsPrefab, MaterialStrength = wall.MaterialStrength, SeismicGrade = wall.SeismicGrade, WallCategory = wall.WallCategory, NotchSide = wall.NotchSide, LapWidth = wall.LapWidth, LapDepth = wall.LapDepth, HasParapetWall = wall.HasParapetWall, ParapetWallHeight = wall.ParapetWallHeight, HasRabbet = wall.HasRabbet, RabbetTopWidth = wall.RabbetTopWidth, RabbetBottomWidth = wall.RabbetBottomWidth, RabbetDepth = wall.RabbetDepth, HasBottomRabbet = wall.HasBottomRabbet, BottomRabbetTopWidth = wall.BottomRabbetTopWidth, BottomRabbetBottomWidth = wall.BottomRabbetBottomWidth, BottomRabbetDepth = wall.BottomRabbetDepth, VerticalRebarDia = wall.VerticalRebarDia, VerticalRebarSpacing = wall.VerticalRebarSpacing, HorizontalRebarDia = wall.HorizontalRebarDia, HorizontalRebarSpacing = wall.HorizontalRebarSpacing, BoundaryRebarDia = wall.BoundaryRebarDia, BoundaryRebarCount = wall.BoundaryRebarCount, StirrupDia = wall.StirrupDia, StirrupSpacing = wall.StirrupSpacing }; result.Add(new Tuple<EbWallPanel, EbWallPanel>(subWall, wall)); }
                 }
                 return result;
             }
 
-            private DbPt GetAxisStart(EbWallPanel w) { DbPt d = GetDir(w.ConPts[0], w.ConPts[1]); return new DbPt(w.ConPts[0].X + d.X * (w.Thickness / 2.0), w.ConPts[0].Y + d.Y * (w.Thickness / 2.0), w.ConPts[0].Z); }
-            private DbPt GetAxisEnd(EbWallPanel w) { DbPt d = GetDir(w.ConPts[0], w.ConPts[1]); return new DbPt(w.ConPts[1].X - d.X * (w.Thickness / 2.0), w.ConPts[1].Y - d.Y * (w.Thickness / 2.0), w.ConPts[1].Z); }
+            private DbPt GetAxisStart(EbWallPanel w) { if(layoutAxes.TryGetValue(w.UniqueId,out var axis))return axis.Item1; DbPt d = GetDir(w.ConPts[0], w.ConPts[1]); return new DbPt(w.ConPts[0].X + d.X * (w.Thickness / 2.0), w.ConPts[0].Y + d.Y * (w.Thickness / 2.0), w.ConPts[0].Z); }
+            private DbPt GetAxisEnd(EbWallPanel w) { if(layoutAxes.TryGetValue(w.UniqueId,out var axis))return axis.Item2; DbPt d = GetDir(w.ConPts[0], w.ConPts[1]); return new DbPt(w.ConPts[1].X - d.X * (w.Thickness / 2.0), w.ConPts[1].Y - d.Y * (w.Thickness / 2.0), w.ConPts[1].Z); }
             private DbPt InterpolatePt(DbPt pA, DbPt pB, double t) { return new DbPt(pA.X + (pB.X - pA.X) * t, pA.Y + (pB.Y - pA.Y) * t, pA.Z); }
             private DbPt GetDir(DbPt p1, DbPt p2) { double dx = p2.X - p1.X; double dy = p2.Y - p1.Y; double len = Math.Sqrt(dx * dx + dy * dy); if (len == 0) return new DbPt(1, 0, 0); return new DbPt(dx / len, dy / len, 0); }
             private double PointToLineDistance(DbPt pt, DbPt p1, DbPt p2) { double l2 = ((p1.X - p2.X) * (p1.X - p2.X)) + ((p1.Y - p2.Y) * (p1.Y - p2.Y)); if (l2 == 0) return Math.Sqrt(((pt.X - p1.X) * (pt.X - p1.X)) + ((pt.Y - p1.Y) * (pt.Y - p1.Y))); double t = Math.Max(0, Math.Min(1, ((pt.X - p1.X) * (p2.X - p1.X) + (pt.Y - p1.Y) * (p2.Y - p1.Y)) / l2)); DbPt proj = new DbPt(p1.X + t * (p2.X - p1.X), p1.Y + t * (p2.Y - p1.Y), pt.Z); return Math.Sqrt(((pt.X - proj.X) * (pt.X - proj.X)) + ((pt.Y - proj.Y) * (pt.Y - proj.Y))); }
@@ -1377,6 +1642,7 @@ namespace Axisnetextr
             private class WallPass1Result
             {
                 public EbWallPanel Wall, OrigMacroWall;
+                public EbWallPanel Construction;
                 public string OrigMacroWallId;
                 public bool IsOuter;
                 public double CurrentElev;
@@ -1439,16 +1705,16 @@ namespace Axisnetextr
                     var upperSeams = upperBoundaries.Skip(1).Take(upperBoundaries.Count - 2).ToList();
                     if (lowerSeams.Count != upperSeams.Count)
                         throw new InvalidOperationException(
-                            $"Final vertical-seam gate rejected panel-count mismatch: {pair.Item1} has {lowerSeams.Count + 1} panels, " +
-                            $"{pair.Item2} has {upperSeams.Count + 1} panels.");
+                            $"跨层竖缝校验未通过：配对墙段板数不一致，下层 {lowerSeams.Count + 1} 块，上层 {upperSeams.Count + 1} 块。" +
+                            $"墙体标识：{pair.Item1} → {pair.Item2}。");
                     for (int index = 0; index < lowerSeams.Count; index++)
                     {
                         double offset = Math.Abs(lowerSeams[index] - upperSeams[index]);
                         maximumOffset = Math.Max(maximumOffset, offset);
                         if (offset > exactSeamToleranceMm)
                             throw new InvalidOperationException(
-                                $"Final vertical-seam gate rejected misalignment: {pair.Item1} -> {pair.Item2}, " +
-                                $"seam {index + 1}, offset {offset:F3} mm (limit {exactSeamToleranceMm:F3} mm).");
+                                $"跨层竖缝校验未通过：第 {index + 1} 条缝偏差 {offset:F3} mm，允许 {exactSeamToleranceMm:F3} mm。" +
+                                $"墙体标识：{pair.Item1} → {pair.Item2}。");
                     }
                     auditedPairs++;
                 }
@@ -1620,8 +1886,8 @@ namespace Axisnetextr
                 EbWallPanel originalPhysicalWall, WallStack wallStack, double storeyElevationMm,
                 double steelPricePerKg, double distanceKm, string region = "datong")
             {
-                DbPt originalAxisStart = originalPhysicalWall != null ? GetAxisStart(originalPhysicalWall) : physStart;
-                DbPt originalAxisEnd = originalPhysicalWall != null ? GetAxisEnd(originalPhysicalWall) : physEnd;
+                DbPt originalAxisStart = originalPhysicalWall != null ? (algorithm is P5C3OnlineAgentAlgorithm ? originalPhysicalWall.ConPts[0] : GetAxisStart(originalPhysicalWall)) : physStart;
+                DbPt originalAxisEnd = originalPhysicalWall != null ? (algorithm is P5C3OnlineAgentAlgorithm ? originalPhysicalWall.ConPts[1] : GetAxisEnd(originalPhysicalWall)) : physEnd;
                 DbPt originalDirection = GetDir(originalAxisStart, originalAxisEnd);
                 double originalLocalStart = ProjectLength(originalAxisStart, originalDirection, physStart);
                 double originalLocalEnd = ProjectLength(originalAxisStart, originalDirection, physEnd);
@@ -1784,7 +2050,8 @@ namespace Axisnetextr
                         // 4. C# 纯规则兜底：如果 AI 罢工或遗漏导致超宽，强行等距均分填补
                         //    🔥 必须做禁切区安检，防止等距切点劈开 <1900mm 的小门洞
                         double lastGap = end - finalSafeCuts.Last();
-                        if (lastGap > maxAllowWidth)
+                        if (lastGap > maxAllowWidth && !(algorithm is P5C3OnlineAgentAlgorithm &&
+                            coordinatedOpeningCuts!=null&&coordinatedOpeningCuts.ContainsKey(wall.UniqueId)))
                         {
                             if (algorithm is P5C3OnlineAgentAlgorithm)
                                 throw new InvalidOperationException(
@@ -1828,6 +2095,17 @@ namespace Axisnetextr
                     }
                 }
 
+                if(algorithm is P5C3OnlineAgentAlgorithm)
+                {
+                    if(coordinatedOpeningCuts!=null&&coordinatedOpeningCuts.TryGetValue(wall.UniqueId,out var intactCuts)
+                        &&!finalSafeCuts.SequenceEqual(intactCuts))
+                    {
+                        int removed=Math.Max(0,finalSafeCuts.Count-intactCuts.Count);
+                        csharpMergeRemovedCount+=removed;schemeData.WholePanelMergedCuts+=removed;
+                        csharpForbiddenAdjustmentCount+=intactCuts.Count(c=>!finalSafeCuts.Any(old=>Math.Abs(old-c)<0.5));
+                        finalSafeCuts=new List<double>(intactCuts);
+                    }
+                }
                 // 防碎尾与去重
                 if (finalSafeCuts.Count > 1 && Math.Abs(finalSafeCuts.Last() - physLen) < 1.0) {
                     if (physLen - finalSafeCuts[finalSafeCuts.Count - 2] + SlicingConfig.P1GeometryToleranceMm < SlicingConfig.MinWallWidth)
@@ -1926,12 +2204,14 @@ namespace Axisnetextr
                 List<double> deploymentInternalCuts = deploymentCuts.Count > 2
                     ? deploymentCuts.Skip(1).Take(deploymentCuts.Count - 2).ToList()
                     : new List<double>();
-                P1ValidationArtifact deploymentValidation = await P1ContractBridge.ValidateAndAuditAsync(
+                Func<Task<P1ValidationArtifact>> validate=()=>P1ContractBridge.ValidateAndAuditAsync(
                     deploymentRequest,
                     deploymentInternalCuts,
                     "csharp_repaired",
                     deploymentRequest.correlation_id,
                     deploymentAuditContext);
+                if(ValidationQueue!=null){ValidationQueue.Add(validate);return deploymentCuts;}
+                P1ValidationArtifact deploymentValidation=await validate();
                 if (!deploymentValidation.IsFeasible)
                 {
                     throw new InvalidOperationException(

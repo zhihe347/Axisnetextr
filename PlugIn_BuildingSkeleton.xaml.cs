@@ -1,4 +1,4 @@
-using EBAPI.Core;
+﻿using EBAPI.Core;
 using EBAPI.Elements;
 using EBCore;
 using GuiDB;
@@ -30,6 +30,43 @@ namespace Axisnetextr
         // 上层续建模式：隐藏轴网提取，复用已有轴网
         public static bool UpperFloorMode = false;
 
+        private string expectedDrawingPath, importedDrawingPath;
+        private double drawingCenterX, drawingCenterY;
+        public void ConfigureInformationMode(string path)
+        {
+            expectedDrawingPath=System.IO.Path.GetFullPath(path);
+            Title="建筑信息提取 · 仅返回待核建筑记录";
+            btnOK.Content="返回建筑信息";
+            txtSill.IsEnabled=false;
+            txtSill.Text="";
+        }
+        public List<ArchitecturalItem> ExportInformation(DrawingSource source)
+        {
+            if(IfCanceled||!basePointConfirmed||importedDrawingPath==null)throw new InvalidOperationException("图纸提取尚未完成。");
+            source.BaseX=PtBase.X+drawingCenterX;source.BaseY=PtBase.Y+drawingCenterY;
+            source.SelectionIds=string.Join(";",floorElementIds.OrderBy(x=>x,StringComparer.Ordinal));
+            var revision=ArchitecturalWorkflow.SourceRevision(source);
+            var output=new List<ArchitecturalItem>();
+            Func<DbPt,DbPt,string> coords=(a,b)=>string.Join(",",new[]{a.X-PtBase.X,a.Y-PtBase.Y,b.X-PtBase.X,b.Y-PtBase.Y}.Select(n=>n.ToString("R",System.Globalization.CultureInfo.InvariantCulture)));
+            foreach(var axis in ConvertedAxisLines)
+                if(axis.ConPts!=null&&axis.ConPts.Count>=2)
+                    output.Add(new ArchitecturalItem{SourceId=source.Id,SourceRevision=revision,Kind="轴网",Coordinates=coords(axis.ConPts[0],axis.ConPts[1]),Evidence="来源：本层选中图元；算法提取轴线，轴号及尺寸待核"});
+            foreach(var wall in ConvertedWallLines)
+                output.Add(new ArchitecturalItem{SourceId=source.Id,SourceRevision=revision,Kind="墙体",Coordinates=coords(wall.PtSt,wall.PtEnd),Evidence="来源：本层选中墙线；自动中心线/手动线须核对。墙厚、承重角色未指定"});
+            var raw=DwgAutoClassifier.ExtractAllLines(FloorElements.ToList());
+            var openings=DwgAutoClassifier.DetectOpenings(FloorElements.ToList(),raw,ConvertedWallLines,0,0);
+            foreach(var o in openings)
+            {
+                if(o.NearestWall==null||o.OnWallPoint==null)continue;
+                var dir=DwgAutoClassifier.NormalizedDir(o.NearestWall);
+                var a=new DbPt(o.OnWallPoint.X-dir.X*o.Width/2,o.OnWallPoint.Y-dir.Y*o.Width/2);
+                var b=new DbPt(o.OnWallPoint.X+dir.X*o.Width/2,o.OnWallPoint.Y+dir.Y*o.Width/2);
+                output.Add(new ArchitecturalItem{SourceId=source.Id,SourceRevision=revision,Kind="门窗洞口",Coordinates=coords(a,b),Label=o.MarkText,
+                    Height=o.Height>0?(double?)o.Height:null,Evidence="来源文字图元："+(o.TextElement?.UniqueId??"未知")+"；按编号与附近墙线推测，须核对门窗表及父墙；窗台未赋默认值"});
+            }
+            return output;
+        }
+
         private UserInterface ui;
         private Document doc;
         private GuiDB.View gView;
@@ -37,6 +74,59 @@ namespace Axisnetextr
         private List<DbElement> elesTemp = new List<DbElement>();
         private List<DbElement> initElemets = new List<DbElement>();
         private bool ifOpen = false, commandRunning = false;
+        private HashSet<string> floorElementIds;
+        private bool basePointConfirmed;
+        private IEnumerable<DbElement> FloorElements =>
+            initElemets.Where(e => floorElementIds != null && floorElementIds.Contains(e.UniqueId.ToString()));
+
+        private bool RequireFloorSelection()
+        {
+            if (floorElementIds != null && floorElementIds.Count > 0) return true;
+            ui.WriteCmdLine("请先框选本层图元，避免混入其他楼层、立面和详图。", null, null, true);
+            return false;
+        }
+
+        private void btnFloorScope_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ifOpen || commandRunning) return;
+            commandRunning = true;
+            gView.EleUsers.AddRange(gView.EleLocks);
+            gView.EleLocks.Clear();
+            ui.RunInChildThread(obj =>
+            {
+                try
+                {
+                    var picked = ui.BoxSelect("框选当前楼层完整平面图元（含轴网、墙线、门窗及编号），右键确认", out string _, null);
+                    if (picked == null || picked.Count == 0) return;
+                    var available = new HashSet<string>(initElemets.Select(x => x.UniqueId.ToString()));
+                    var selected = new HashSet<string>(picked.Select(x => x.UniqueId.ToString()).Where(available.Contains));
+                    if (selected.Count == 0) return;
+                    ui.RunInMainThread(() =>
+                    {
+                        floorElementIds = selected;
+                        axisPenId.Clear(); axisEleList.Clear();
+                        wallLayerIds.Clear(); highlightedWalls.Clear();
+                        doorGfxIds.Clear(); winGfxIds.Clear(); textLayerIds.Clear(); highlightedOpenings.Clear();
+                        ConvertedAxisLines.Clear(); ConvertedWallLines.Clear(); ExteriorWallIndices.Clear();
+                        ExtractedTexts.Clear(); ExtractedDoorGraphics.Clear(); ExtractedWindowGraphics.Clear();
+                        basePointConfirmed = false;
+                        txtBasePt.Text = "基点：待指定";
+                        foreach (var ele in initElemets) { ele.ColorIndex = -1; ele.WidthIndex = -1; }
+                        foreach (var ele in FloorElements) { ele.ColorIndex = 4; ele.WidthIndex = 3; }
+                        txtFloorScope.Text = $"本层已选 {selected.Count} 个图元";
+                    });
+                }
+                catch (Exception ex) { ui.WriteCmdLine("本层选择失败：" + ex.Message, null, null, true); }
+                finally
+                {
+                    ui.RunInMainThread(() =>
+                    {
+                        gView.EleLocks.AddRange(gView.EleUsers); gView.EleUsers.Clear();
+                        commandRunning = false; ui.RedrawActiveView();
+                    });
+                }
+            }, null, true);
+        }
 
         // 轴网状态
         private List<int> axisPenId = new List<int>();
@@ -72,9 +162,12 @@ namespace Axisnetextr
         private void btnOpenDwg_Click(object sender, RoutedEventArgs e)
         {
             if (commandRunning || ifOpen) { if (ifOpen) ui.WriteCmdLine("已打开图纸，不能重复打开！", null, null); return; }
-            OpenFileDialog dialog = new OpenFileDialog { Multiselect = false, Title = "请选择DWG文件", Filter = "(*.dwg)|*.dwg" };
+            OpenFileDialog dialog = new OpenFileDialog { Multiselect = false, Title = "请选择DWG文件", Filter = "(*.dwg)|*.dwg", FileName=expectedDrawingPath??"" };
             if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
             string strFile = System.IO.Path.GetFullPath(dialog.FileName);
+            if(expectedDrawingPath!=null&&!string.Equals(strFile,expectedDrawingPath,StringComparison.OrdinalIgnoreCase))
+            { ui.WriteCmdLine("请选择当前登记的原图："+expectedDrawingPath,null,null,true);return; }
+            importedDrawingPath=strFile;
             txtDwgPath.Text = System.IO.Path.GetFileName(strFile);
             try
             {
@@ -125,6 +218,7 @@ namespace Axisnetextr
             double dx_Min = elesTemp.Min(ele => ele.EleArea.MinX), dx_Max = elesTemp.Max(ele => ele.EleArea.MaxX);
             double dy_Min = elesTemp.Min(ele => ele.EleArea.MinY), dy_Max = elesTemp.Max(ele => ele.EleArea.MaxY);
             double dx = (dx_Max - dx_Min) / 2 + dx_Min, dy = (dy_Max - dy_Min) / 2 + dy_Min;
+            drawingCenterX=dx;drawingCenterY=dy;
             foreach (var ele in elesTemp)
             {
                 if (ele is Dimension dim && dim.Texts.Count > 0) { string str = dim.Texts[0].TextStr; dim.EleMove(-dx, -dy); dim.Texts[0].TextStr = str; }
@@ -141,11 +235,11 @@ namespace Axisnetextr
         #region 基点
         private void btnBasePt_Click(object sender, RoutedEventArgs e)
         {
-            if (commandRunning || !ifOpen) return; commandRunning = true;
+            if (commandRunning || !ifOpen || !RequireFloorSelection()) return; commandRunning = true;
             ui.RunInChildThread((obj) =>
             {
                 DbPt pt = ui.PickPoint("指定底图基点", out string _);
-                if (pt != null) { PtBase = new DbPt(pt.X, pt.Y); ui.RunInMainThread(() => txtBasePt.Text = $"基点: ({pt.X:F0}, {pt.Y:F0})"); }
+                if (pt != null) { PtBase = new DbPt(pt.X, pt.Y); basePointConfirmed = true; ui.RunInMainThread(() => txtBasePt.Text = $"基点: ({pt.X:F0}, {pt.Y:F0})"); }
                 commandRunning = false;
             }, null, false);
         }
@@ -159,12 +253,13 @@ namespace Axisnetextr
                 if (!ifOpen) ui.WriteCmdLine("请先打开 DWG 底图。", null, null, true);
                 return;
             }
+            if (!RequireFloorSelection()) return;
             commandRunning = true;
 
             try
             {
                 // 1. 通用提取所有线段
-                var allLines = DwgAutoClassifier.ExtractAllLines(elesTemp);
+                var allLines = DwgAutoClassifier.ExtractAllLines(FloorElements.ToList());
                 if (allLines.Count == 0)
                 {
                     ui.WriteCmdLine("底图中未检测到任何线段，请检查图纸内容。", null, null, true);
@@ -198,7 +293,7 @@ namespace Axisnetextr
 
                 // 5. 门窗识别（传原始线段用于图形精确定位）
                 // 注：内外墙判断由 BuildingSkeletonCmd.GenerateWallPanels 的图论法负责
-                var openings = DwgAutoClassifier.DetectOpenings(elesTemp, allLines, wallLines, 0, 0);
+                var openings = DwgAutoClassifier.DetectOpenings(FloorElements.ToList(), allLines, wallLines, 0, 0);
                 ExtractedTexts.Clear();
                 ExtractedDoorGraphics.Clear();
                 ExtractedWindowGraphics.Clear();
@@ -241,7 +336,7 @@ namespace Axisnetextr
         private void HighlightDetectedAxesInPreview(List<DbLine> axisLines)
         {
             // 遍历预览视图中的元素，将与轴网线重合的标记为红色
-            foreach (DbElement ele in doc.GetElements(gView))
+            foreach (DbElement ele in FloorElements)
             {
                 foreach (var axLine in axisLines)
                 {
@@ -272,7 +367,7 @@ namespace Axisnetextr
 
         private void HighlightDetectedWallsInPreview(List<DbLine> wallLines)
         {
-            foreach (DbElement ele in doc.GetElements(gView))
+            foreach (DbElement ele in FloorElements)
             {
                 // 跳过已标记为轴网的元素
                 if (ele.ColorIndex == 1) continue;
@@ -317,13 +412,14 @@ namespace Axisnetextr
 
         private void PickLayer(int type)
         {
-            if (!ifOpen || commandRunning) return; commandRunning = true;
+            if (!ifOpen || commandRunning || !RequireFloorSelection()) return; commandRunning = true;
             gView.EleUsers.AddRange(gView.EleLocks); gView.EleLocks.Clear(); ui.RedrawActiveView();
             ui.RunInChildThread((obj) =>
             {
                 string prompt = type == 1 ? "轴网线" : (type == 2 ? "墙线" : (type == 3 ? "门图形" : (type == 4 ? "窗图形" : "文字标注")));
                 ApiElementFilter filter = (type == 1) ? new ApiElementFilter(new HashSet<Type> { typeof(Line), typeof(ElementBlock) }) : null;
                 List<DbElement> picked = ui.BoxSelect($"拾取[{prompt}]图层 (右键确认)", out string _, filter);
+                if (picked != null) picked = picked.Where(x => floorElementIds.Contains(x.UniqueId.ToString())).ToList();
                 if (picked != null && picked.Count > 0)
                 {
                     int penNum = picked[0].LayerId;
@@ -333,7 +429,7 @@ namespace Axisnetextr
                     {
                         targetList.Add(penNum);
                         List<DbElement> hEles = new List<DbElement>();
-                        foreach (DbElement ele in doc.GetElements(gView))
+                        foreach (DbElement ele in FloorElements)
                             if (ele.LayerId == penNum) { ele.ColorIndex = colorIdx; ele.WidthIndex = 5; hEles.Add(ele); }
                         if (type == 1) axisEleList.Add(hEles);
                         else if (type == 2) highlightedWalls.Add(hEles);
@@ -409,7 +505,7 @@ namespace Axisnetextr
         {
             ConvertedWallLines.Clear();
             List<DbLine> rawLines = new List<DbLine>();
-            foreach (DbElement ele in doc.GetElements(gView))
+            foreach (DbElement ele in FloorElements)
             {
                 if (!wallLayerIds.Contains(ele.LayerId)) continue;
                 if (ele is ElementBlock block)
@@ -424,7 +520,7 @@ namespace Axisnetextr
         {
             double.TryParse(txtSill.Text, out UserSillHeight);
             ExtractedTexts.Clear(); ExtractedDoorGraphics.Clear(); ExtractedWindowGraphics.Clear();
-            foreach (DbElement ele in doc.GetElements(gView))
+            foreach (DbElement ele in FloorElements)
             {
                 if (textLayerIds.Contains(ele.LayerId) && ele.Texts != null && ele.Texts.Count > 0) ExtractedTexts.Add(ele);
                 if (doorGfxIds.Contains(ele.LayerId)) ExtractedDoorGraphics.Add(ele);
@@ -436,7 +532,12 @@ namespace Axisnetextr
         #region OK / Cancel
         private void btnOK_Click(object sender, RoutedEventArgs e)
         {
-            if (!ifOpen) return;
+            if (!ifOpen || commandRunning || !RequireFloorSelection()) return;
+            if (!basePointConfirmed)
+            {
+                ui.WriteCmdLine("请指定本层底图基点；各层应选取同一轴网交点。", null, null, true);
+                return;
+            }
             int cnt = 0;
 
             // 优先使用手动拾取结果，其次使用智能识别结果
@@ -453,7 +554,7 @@ namespace Axisnetextr
             IfCanceled = false; this.Close();
         }
         private void btnCancel_Click(object sender, RoutedEventArgs e) { IfCanceled = true; this.Close(); }
-        protected override void OnClosing(CancelEventArgs e) { _inst = null; base.OnClosing(e); }
+        protected override void OnClosing(CancelEventArgs e) { if (commandRunning) { e.Cancel = true; return; } _inst = null; base.OnClosing(e); }
         #endregion
     }
 }

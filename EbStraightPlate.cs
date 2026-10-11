@@ -101,9 +101,10 @@ namespace Axisnetextr
 
         public EbStraightPlate() { _if3D = true; this.ColorIndex = 4; }
 
-        public EbStraightPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm)
+        public EbStraightPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm) : this(ptCenter, ptDir, ptNorm, false) { }
+        public EbStraightPlate(DbPt ptCenter, DbPt ptDir, DbPt ptNorm, bool previewOnly)
         {
-            _if3D = true; this.ColorIndex = 4;
+            _if3D = true; if (!previewOnly) this.ColorIndex = 4;
             ConPts.Add(ptCenter.EleCopy()); ConPts.Add(ptDir.EleCopy()); ConPts.Add(ptNorm.EleCopy());
         }
 
@@ -362,7 +363,7 @@ namespace Axisnetextr
                 Document doc = this.GetDocument();
                 if (doc != null && this._view != null)
                 {
-                    foreach (DbElement ele in doc.GetElements(this._view))
+                    foreach (DbElement ele in new List<DbElement>(doc.GetElements(this._view)))
                     {
                         if (ele is EbWallPanel wall && this.EleArea != null && wall.EleArea != null && this.EleArea.IfCross(wall.EleArea))
                             wall.CalSolid();
