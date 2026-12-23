@@ -21,9 +21,10 @@ $doorResult=CollectNodes $doorItems
 if(-not ($doorResult.Quantities|Where-Object {$_.Key.StartsWith('assembly:') -and $_.Quantity -gt 0})){throw 'Door fixture passed with no composite nodes'}
 'PASS feasible 500 mm door limbs produce actual nodes'
 # 300 mm limbs genuinely cannot fit the required footprint; retain the failure gate.
-$door.ConPts[0]=[GuiDB.DbPt]::new(300,0,3000);$door.ConPts[1]=[GuiDB.DbPt]::new(1700,0,3000)
+$door.OpeningWidth=1400
+if ($door.ConPts[0].X -ne 300 -or $door.ConPts[1].X -ne 1700) { throw 'Door test geometry does not match opening width' }
 $failed=$false
-try{CollectNodes $doorItems|Out-Null}catch{$failed=$_.Exception.ToString().Contains('空间不足墙肢') -and $_.Exception.ToString().Contains('door-500')}
+try{CollectNodes $doorItems|Out-Null}catch{$failed=$_.Exception.ToString().Contains('空间不足墙肢') -and $_.Exception.ToString().Contains('door-500') -and $_.Exception.ToString().Contains('300、300 mm') -and $_.Exception.ToString().Contains('upper-door')}
 if(-not $failed){throw 'Unsafe narrow limbs were accepted or diagnostic lost source ID'}
 'PASS genuinely narrow limbs remain blocked with source-wall diagnostics'
 $floors=[Collections.Generic.List[Axisnetextr.SlicingFloorConstruction]]::new()

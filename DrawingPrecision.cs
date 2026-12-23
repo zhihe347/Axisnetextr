@@ -4,11 +4,29 @@ using System.Linq;
 namespace Axisnetextr
 {
     public sealed class PrecisionPoint
-    { public double X,Y;public string Kind;public double Distance; }
+    { public double X,Y;public string Kind;public double Distance;public List<string> Sources=new List<string>(); }
     public sealed class WallTrace
     { public DrawingStroke Line;public double Thickness;public bool NeedsReview;public string Issue; }
     public static class DrawingPrecision
     {
+        public static List<PrecisionPoint> SnapCandidates(IEnumerable<DrawingStroke> lines,double x,double y,double radius,bool intersections,bool endpoints)
+        {
+            var near=lines.Where(l=>l!=null&&new[]{l.X1,l.Y1,l.X2,l.Y2}.All(StructuralLayoutWorkflow.Finite)&&Distance(x,y,l)<=radius).ToList();
+            var result=new List<PrecisionPoint>();
+            Action<double,double,string,IEnumerable<string>> add=(px,py,kind,sources)=>{
+                double d=D(x,y,px,py);if(d>radius)return;
+                var point=result.FirstOrDefault(p=>D(px,py,p.X,p.Y)<0.001);if(point==null){point=new PrecisionPoint{X=px,Y=py,Distance=d,Kind=kind};result.Add(point);}point.Sources=point.Sources.Concat(sources.Select(v=>string.IsNullOrWhiteSpace(v)?"未命名图层":v)).Distinct().ToList();
+            };
+            if(intersections)for(int i=0;i<near.Count;i++)for(int j=i+1;j<near.Count;j++)
+            {
+                var a=near[i];var b=near[j];double dx=a.X2-a.X1,dy=a.Y2-a.Y1,ex=b.X2-b.X1,ey=b.Y2-b.Y1,den=dx*ey-dy*ex;
+                if(Math.Abs(den)<=1e-12*Math.Sqrt((dx*dx+dy*dy)*(ex*ex+ey*ey)))continue;
+                double t=((b.X1-a.X1)*ey-(b.Y1-a.Y1)*ex)/den,u=((b.X1-a.X1)*dy-(b.Y1-a.Y1)*dx)/den;
+                if(t>=-1e-10&&t<=1+1e-10&&u>=-1e-10&&u<=1+1e-10)add(a.X1+t*dx,a.Y1+t*dy,"交点",new[]{a.Layer,b.Layer});
+            }
+            if(endpoints)foreach(var l in near){add(l.X1,l.Y1,"端点",new[]{l.Layer});add(l.X2,l.Y2,"端点",new[]{l.Layer});}
+            return result.OrderBy(p=>p.Distance).ThenBy(p=>p.X).ThenBy(p=>p.Y).ToList();
+        }
         private static double D(double x,double y,double a,double b){return Math.Sqrt((x-a)*(x-a)+(y-b)*(y-b));}
         public static double Distance(double x,double y,DrawingStroke l)
         {
@@ -112,8 +130,10 @@ namespace Axisnetextr
             {
                 var z=Orthogonal(x.Line);
                 bool recurrent=merged.Count(t=>Math.Abs(t.Thickness-x.Thickness)<0.01)>=2;
-                x.NeedsReview=(z.B-z.A<=x.Thickness+0.01)||(!recurrent&&z.B-z.A<1000);
-                x.Issue=x.NeedsReview?"短段或罕见间距可能来自端部封口，须判定为墙或排除；未自动认定为墙。":"双边线几何候选，仍须对照原图核对。";
+                bool shorterThanThickness=z.B-z.A<=x.Thickness+0.01;
+                x.NeedsReview=shorterThanThickness||(!recurrent&&z.B-z.A<1000);
+                x.Issue=shorterThanThickness?"此段长度不大于墙厚，请对照原图辨认短墙或端部封口。":
+                    x.NeedsReview?"短段的双线间距较少见，请对照原图核定类别。":"双边线几何候选，仍须对照原图核对。";
             }
             return merged;
         }

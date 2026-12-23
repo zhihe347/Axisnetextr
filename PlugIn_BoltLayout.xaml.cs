@@ -50,6 +50,14 @@ namespace Axisnetextr
             {
                 TransManager.TransClose = true;
                 Cmd_07_BoltLayout.BoltEngine engine = new Cmd_07_BoltLayout.BoltEngine(doc, ui);
+                    engine.Progress = (percent, message) =>
+                    {
+                        txtProgress.Text = message;
+                        layoutProgress.IsIndeterminate = false;
+                        layoutProgress.Value = percent;
+                        ConnectionPlacementUi.Render();
+                    };
+                    engine.Progress(1, "计算钢板位置");
                 report = engine.ExecuteLayout(pWidth, pHeight, pThick, gExt, gDepth, bDia);
                 TransManager.TransClose = false;
                 ui.RedrawAllViews();

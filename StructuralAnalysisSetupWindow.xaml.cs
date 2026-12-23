@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using System;
 using System.Globalization;
 using System.IO;
@@ -16,6 +16,7 @@ namespace Axisnetextr
         public StructuralAnalysisSetupWindow(StructuralAnalysisOptions options)
         {
             InitializeComponent();
+            WorkflowUi.Apply(this);
             Options = options ?? StructuralAnalysisOptions.CreateDefault("");
             Populate();
         }

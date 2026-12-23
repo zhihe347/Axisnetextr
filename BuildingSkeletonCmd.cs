@@ -643,15 +643,21 @@ namespace Axisnetextr
     {
         public Result Execute(ExternalCommandData commandData)
         {
-            if (PlugIn_ScanCompare._inst != null)
-            {
-                PlugIn_ScanCompare._inst.Activate();
-                return Result.Succeeded;
-            }
             commandData.UI.RunInMainThread(() =>
             {
-                try { var dlg = new PlugIn_ScanCompare(commandData); dlg.Show(); }
-                catch { }
+                try
+                {
+                    var window=PlugIn_ScanCompare._inst;
+                    if(window!=null && !window.IsDocument(commandData.Document))
+                    { window.Close();window=null; }
+                    if(window==null)new PlugIn_ScanCompare(commandData).Show();
+                    else
+                    {
+                        if(window.WindowState==System.Windows.WindowState.Minimized)window.WindowState=System.Windows.WindowState.Normal;
+                        window.Activate();
+                    }
+                }
+                catch(Exception error){System.Windows.MessageBox.Show(error.GetBaseException().Message,"扫描对比");}
             });
             return Result.Succeeded;
         }

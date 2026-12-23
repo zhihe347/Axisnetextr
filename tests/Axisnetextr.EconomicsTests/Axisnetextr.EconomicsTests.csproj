@@ -4,7 +4,15 @@
     <TargetFramework>net9.0</TargetFramework>
     <LangVersion>7.3</LangVersion>
     <ImplicitUsings>disable</ImplicitUsings>
+    <EasyBimPlugin Condition="'$(EasyBimPlugin)'==''">$(MSBuildThisFileDirectory)..\..\bin\x64\Debug\Axisnetextr.dll</EasyBimPlugin>
+    <EasyBimSdk Condition="'$(EasyBimSdk)'==''">D:\EasyBIM\CSWADI EasyBIM</EasyBimSdk>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../../SlicingEconomics.cs" Link="SlicingEconomics.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../SlicingCostProfile.cs" Link="SlicingCostProfile.cs" /><Compile Include="../../SlicingResourceEstimator.cs" Link="SlicingResourceEstimator.cs" /></ItemGroup>
+  <!-- Test the same partial cost/profile classes that are shipped to EasyBIM. -->
+  <ItemGroup>
+    <Reference Include="Axisnetextr" HintPath="$(EasyBimPlugin)" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(EasyBimSdk)\Newtonsoft.Json.dll" />
+  </ItemGroup>
+  <Target Name="CheckPlugin" BeforeTargets="ResolveAssemblyReferences" Condition="!Exists('$(EasyBimPlugin)')">
+    <Error Text="Build the x64 plugin first or pass -p:EasyBimPlugin=...\Axisnetextr.dll." />
+  </Target>
 </Project>

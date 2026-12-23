@@ -112,8 +112,8 @@ namespace Axisnetextr
             {
                 w = V("txtBaseLeg"); h = V("txtHeight");
                 // Neutral 90-degree corner specimen; model corner offsets are not available in this form.
-                Plate(w, h, t, new[] { w - 40 }, new[] { h * .25, h * .75 }, d, new Point3D(0, t, 0), new Vector3D(1, 0, 0), new Vector3D(0, 0, 1), blue);
-                Plate(w, h, t, new[] { w - 40 }, new[] { h * .25, h * .75 }, d, new Point3D(), new Vector3D(0, 1, 0), new Vector3D(0, 0, 1), teal);
+                Plate(w, h, t, new[] { w - EbLShapedPlate.BoltEndDistance }, new[] { h * .25, h * .75 }, d, new Point3D(0, t, 0), new Vector3D(1, 0, 0), new Vector3D(0, 0, 1), blue);
+                Plate(w, h, t, new[] { w - EbLShapedPlate.BoltEndDistance }, new[] { h * .25, h * .75 }, d, new Point3D(), new Vector3D(0, 1, 0), new Vector3D(0, 0, 1), teal);
                 Dim(new Point3D(), new Point3D(w, 0, 0), new Vector3D(0, 0, -h * .16), "肢长 " + N(w));
                 Dim(new Point3D(), new Point3D(0, w, 0), new Vector3D(0, 0, -h * .16), "肢长 " + N(w));
                 Dim(new Point3D(w, 0, 0), new Point3D(w, 0, h), new Vector3D(w * .18, 0, 0), "高度 " + N(h));
@@ -145,8 +145,10 @@ namespace Axisnetextr
                 else if (kind == 3)
                 {
                     w = V("txtStrPlateW"); h = V("txtStrPlateH"); double edge = V("txtEdgeDist");
-                    xs = new[] { edge, w - edge }; ys = new[] { h * .25, h * .75 };
-                    note.Text = "外侧直板参数样件；实际高度和竖向孔排随层间关系调整。宽度方向孔中心退边 " + N(edge) + " mm。";
+                    double halfPitch=V("txtLPlateW")/2-edge;
+                    xs = new[] { w/2-halfPitch, w/2+halfPitch };
+                    ys = new[] { edge, V("txtLegLen")-edge };
+                    note.Text = "外侧直板与 L 型钢板共用孔距 " + N(2*halfPitch) + " mm。图示单段，跨层板高随楼板厚度调整。";
                 }
                 else
                 {

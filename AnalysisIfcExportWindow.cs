@@ -1,132 +1,139 @@
 using Microsoft.Win32;
 using System;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using Files=System.IO.Path;
 
 namespace Axisnetextr
 {
     public sealed class AnalysisIfcExportWindow : Window
     {
         private readonly AnalysisIfcModelSummary summary;
-        private readonly TextBlock validation;
-        private readonly CheckBox walls = Check("墙板（IfcWall）", true);
-        private readonly CheckBox slabs = Check("楼板（IfcSlab）", true);
-        private readonly CheckBox plates = Check("连接钢板（IfcPlate）", true);
-        private readonly CheckBox openings = Check("门窗洞口（IfcOpeningElement）", true);
-        private readonly CheckBox bolts = Check("螺栓点位（IfcMechanicalFastener）", true);
-        private readonly CheckBox materials = Check("材料与结构属性", true);
-        private readonly TextBox outputPath = new TextBox { Height = 29, Margin = new Thickness(0, 3, 8, 3), Padding = new Thickness(6, 3, 6, 3) };
+        private readonly TextBlock validation = new TextBlock { Foreground=Brushes.Firebrick,TextWrapping=TextWrapping.Wrap };
+        private readonly TextBlock count = new TextBlock {FontSize=16,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
+        private readonly CheckBox walls,slabs,plates,openings,bolts,materials;
+        private readonly CheckBox byLevel;
+        private readonly TextBox outputPath = new TextBox {MinHeight=34,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,10,3)};
+        private readonly Button export;
         public AnalysisIfcExportOptions Options { get; private set; }
         public string FilePath { get; private set; }
         public bool IsConfirmed { get; private set; }
 
         public AnalysisIfcExportWindow(AnalysisIfcModelSummary value)
         {
-            summary = value;
-            Title = "结构分析 IFC 导出 — 预处理确认";
-            Width = 720; Height = 700; MinWidth = 650; MinHeight = 600;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            WindowStyle = WindowStyle.ToolWindow; Topmost = true; ShowInTaskbar = false;
-            Background = new SolidColorBrush(Color.FromRgb(245, 247, 250));
-
-            var root = new Grid { Margin = new Thickness(16) };
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.Children.Add(Banner());
-            var body = new StackPanel(); Grid.SetRow(body, 1);
-            body.Children.Add(Card("模型预处理统计", SummaryGrid()));
-            body.Children.Add(Card("导出内容", OptionsPanel()));
-            body.Children.Add(Card("输出文件", OutputPanel()));
-            body.Children.Add(Card("数据质量检查", QualityPanel()));
-            validation = new TextBlock { Foreground = Brushes.Firebrick, Margin = new Thickness(4, 2, 4, 0), TextWrapping = TextWrapping.Wrap };
-            body.Children.Add(validation);
-            var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            Grid.SetRow(scroll, 1); root.Children.Add(scroll);
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-            var cancel = Button("取消", 86, Brushes.Gainsboro, Brushes.Black); cancel.Click += (s, e) => Close();
-            var export = Button("确认并导出", 130, new SolidColorBrush(Color.FromRgb(25, 67, 125)), Brushes.White); export.Click += Export_Click;
-            buttons.Children.Add(cancel); buttons.Children.Add(export); Grid.SetRow(buttons, 2); root.Children.Add(buttons);
-            Content = root;
-            outputPath.Text = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "EasyBIM_StructuralAnalysis.ifc");
-        }
-
-        private UIElement Banner()
-        {
-            var text = new TextBlock { Text = "此处展示实际将写入 IFC 的结构对象。导出采用简化八角点实体、标准构件分类和材料关系，供 OpenSees 前处理读取。", TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(13, 71, 161)) };
-            var border = new Border { Background = new SolidColorBrush(Color.FromRgb(227, 242, 253)), BorderBrush = new SolidColorBrush(Color.FromRgb(144, 202, 249)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 10), Child = text };
-            return border;
-        }
-
-        private UIElement SummaryGrid()
-        {
-            var grid = new UniformGrid { Columns = 3 };
-            grid.Children.Add(Stat("墙板", summary.WallCount)); grid.Children.Add(Stat("楼板", summary.SlabCount)); grid.Children.Add(Stat("钢板", summary.PlateCount));
-            grid.Children.Add(Stat("洞口", summary.OpeningCount)); grid.Children.Add(Stat("螺栓点", summary.BoltCount)); grid.Children.Add(Stat("总构件", summary.TotalCount));
-            return grid;
-        }
-
-        private UIElement OptionsPanel()
-        {
-            var grid = new UniformGrid { Columns = 2 };
-            foreach (var c in new[] { walls, slabs, plates, openings, bolts, materials }) grid.Children.Add(c);
-            return grid;
-        }
-
-        private UIElement OutputPanel()
-        {
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-            grid.Children.Add(outputPath);
-            var browse = Button("浏览…", 80, Brushes.Gainsboro, Brushes.Black); browse.Margin = new Thickness(0, 3, 0, 3);
-            browse.Click += (s, e) =>
+            summary=value??throw new ArgumentNullException(nameof(value));
+            WorkflowUi.Apply(this);
+            Title="导出 IFC"; Width=680;Height=500; MinWidth=510;MinHeight=410;
+            WindowStartupLocation=WindowStartupLocation.CenterOwner;
+            ShowInTaskbar=false;
+            var root=new DockPanel{Margin=new Thickness(20,15,20,15)};
+            Content=root;
+            var bottom=new DockPanel{Margin=new Thickness(0,10,0,0)};
+            DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
+            var actions=new WrapPanel();
+            DockPanel.SetDock(actions,Dock.Right);bottom.Children.Add(actions);
+            export=WorkflowUi.Command(actions,"导出 IFC","export",Export,true);
+            WorkflowUi.Command(actions,"取消",null,Close).IsCancel=true;
+            bottom.Children.Add(count);
+            var body=new StackPanel();
+            root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+            body.Children.Add(new TextBlock {Text="结构模型",FontSize=21,FontWeight=FontWeights.SemiBold});
+            body.Children.Add(Hint("IFC4    /    毫米    /    采用模型当前实体"));
+            var items=new UniformGrid {Columns=2,Margin=new Thickness(0,10,0,0)};
+            body.Children.Add(items);
+            CheckBox Add(string name,int? number,string help)
             {
-                var dialog = new SaveFileDialog { Title = "选择结构分析 IFC 输出位置", Filter = "IFC4 文件 (*.ifc)|*.ifc", FileName = System.IO.Path.GetFileName(outputPath.Text), AddExtension = true, DefaultExt = ".ifc" };
-                string directory = System.IO.Path.GetDirectoryName(outputPath.Text);
-                if (!string.IsNullOrWhiteSpace(directory) && System.IO.Directory.Exists(directory)) dialog.InitialDirectory = directory;
-                if (dialog.ShowDialog(this) == true) outputPath.Text = dialog.FileName;
-            };
-            Grid.SetColumn(browse, 1); grid.Children.Add(browse); return grid;
+                var box=new CheckBox{Content=name+(number.HasValue?"    "+number.Value.ToString("N0"):""),
+                    IsEnabled=number==null||number>0, IsChecked=number==null||number>0, ToolTip=help,
+                    Margin=new Thickness(1,7,12,7),VerticalContentAlignment=VerticalAlignment.Center};
+                items.Children.Add(box);
+                return box;
+            }
+            walls=Add("墙板",summary.WallCount,"IfcWall");
+            openings=Add("门窗洞口",summary.OpeningCount,"IfcOpeningElement，随宿主墙导出");
+            plates=Add("连接钢板",summary.PlateCount,"IfcPlate");
+            bolts=Add("螺栓点位",summary.BoltCount,"IfcMechanicalFastener，随钢板导出");
+            slabs=Add("楼板",summary.SlabCount,"IfcSlab");
+            materials=Add("材料与结构属性",null,"导出材料及构件结构参数");
+            body.Children.Add(Hint("洞口随墙板导出，螺栓点位随钢板导出。"));
+            if(summary.StoreyCount>0)
+            {
+                byLevel=new CheckBox { Content="按模型楼层导出    "+summary.StoreyCount+" 层", IsChecked=true,
+                    Margin=new Thickness(0,8,0,2), ToolTip="取消勾选后合为一个分析楼层。构件世界坐标保持不变。" };
+                body.Children.Add(byLevel);
+                if(summary.UnassignedCount>0)
+                    body.Children.Add(Hint(summary.UnassignedCount+" 个构件的来源楼层待核。"));
+            }
+            if(summary.OrphanOpeningCount>0)
+            {
+                var issues=new Expander { Header=summary.OrphanOpeningCount+" 个洞口未找到唯一宿主，本次跳过",
+                    Margin=new Thickness(0,5,0,0), Foreground=new SolidColorBrush(Color.FromRgb(147,72,15)),
+                    Content=Hint(string.Join(Environment.NewLine,summary.OpeningIssues)) };
+                body.Children.Add(issues);
+            }
+            WorkflowUi.SectionHeading(body,"输出文件");
+            var line=new DockPanel{LastChildFill=true};
+            body.Children.Add(line);
+            var browse=new Button{Content="浏览",Margin=new Thickness(0,3,0,3)};
+            WorkflowUi.Icon(browse,"open");browse.Click+=(s,e)=>Browse();
+            DockPanel.SetDock(browse,Dock.Right);line.Children.Add(browse);line.Children.Add(outputPath);
+            outputPath.Text=Files.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"EasyBIM_StructuralAnalysis.ifc");
+            outputPath.TextChanged+=(s,e)=>UpdateSelection();
+            foreach(var box in new[]{walls,slabs,plates,openings,bolts,materials})
+            {box.Checked+=(s,e)=>UpdateSelection();box.Unchecked+=(s,e)=>UpdateSelection();}
+            validation.Margin=new Thickness(0,6,0,0);body.Children.Add(validation);
+            UpdateSelection();
         }
-
-        private UIElement QualityPanel()
+        private static TextBlock Hint(string text) => new TextBlock {Text=text,TextWrapping=TextWrapping.Wrap,
+            Foreground=Brushes.SlateGray,Margin=new Thickness(0,5,0,0)};
+        private static bool Picked(CheckBox box) => box.IsEnabled && box.IsChecked==true;
+        private void UpdateSelection()
         {
-            string text = summary.TotalCount == 0 ? "未发现可导出的结构构件。" :
-                "✓ 构件将获得稳定 GlobalId 和可读名称\n✓ 坐标单位：毫米；IFC版本：IFC4\n✓ 墙/板/钢板按结构类型区分\n" +
-                (summary.OrphanOpeningCount == 0 ? "✓ 所有洞口均找到宿主墙" : "△ " + summary.OrphanOpeningCount + " 个洞口未找到宿主墙，将跳过") +
-                "\n△ 钢板和螺栓采用分析简化表达，请在接收端按属性集读取尺寸。";
-            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, LineHeight = 22, Foreground = summary.TotalCount == 0 ? Brushes.Firebrick : new SolidColorBrush(Color.FromRgb(55, 71, 79)) };
+            openings.IsEnabled=Picked(walls) && summary.OpeningCount>0;
+            bolts.IsEnabled=Picked(plates) && summary.BoltCount>0;
+            int n=(Picked(walls)?summary.WallCount:0)+(Picked(slabs)?summary.SlabCount:0)+
+                (Picked(plates)?summary.PlateCount:0)+(Picked(openings)?summary.OpeningCount:0)+(Picked(bolts)?summary.BoltCount:0);
+            count.Text="已选 "+n.ToString("N0")+" 个对象";
+            validation.Text=summary.TotalCount==0?"模型中没有可导出的对象。":n==0?"选择要导出的构件。":
+                string.IsNullOrWhiteSpace(outputPath.Text)?"请选择输出文件。":"";
+            export.IsEnabled=validation.Text.Length==0;
         }
-
-        private void Export_Click(object sender, RoutedEventArgs e)
+        private void Browse()
         {
-            if (summary.TotalCount == 0) { validation.Text = "当前模型没有可导出的结构构件。"; return; }
-            if (walls.IsChecked != true && slabs.IsChecked != true && plates.IsChecked != true && openings.IsChecked != true && bolts.IsChecked != true)
-            { validation.Text = "请至少选择一类构件。"; return; }
-            if (openings.IsChecked == true && walls.IsChecked != true)
-            { validation.Text = "洞口需要关联宿主墙，请同时勾选墙板。"; return; }
-            if (bolts.IsChecked == true && plates.IsChecked != true)
-            { validation.Text = "螺栓点需要保留所属连接钢板，请同时勾选连接钢板。"; return; }
-            string path = (outputPath.Text ?? "").Trim();
-            if (string.IsNullOrWhiteSpace(path)) { validation.Text = "请选择输出文件。"; return; }
-            if (!string.Equals(System.IO.Path.GetExtension(path), ".ifc", StringComparison.OrdinalIgnoreCase)) path += ".ifc";
-            string folder = System.IO.Path.GetDirectoryName(path);
-            if (string.IsNullOrWhiteSpace(folder) || !System.IO.Directory.Exists(folder)) { validation.Text = "输出目录不存在，请重新选择。"; return; }
-            Options = new AnalysisIfcExportOptions { ExportWalls = walls.IsChecked == true, ExportSlabs = slabs.IsChecked == true, ExportPlates = plates.IsChecked == true, ExportOpenings = openings.IsChecked == true, ExportBolts = bolts.IsChecked == true, ExportMaterials = materials.IsChecked == true };
-            FilePath = path; IsConfirmed = true; Close();
+            var dialog=new SaveFileDialog{Title="保存 IFC",Filter="IFC4 文件 (*.ifc)|*.ifc",AddExtension=true,
+                DefaultExt=".ifc",OverwritePrompt=false};
+            try
+            {
+                dialog.FileName=Files.GetFileName(outputPath.Text);
+                string directory=Files.GetDirectoryName(outputPath.Text);
+                if(Directory.Exists(directory))dialog.InitialDirectory=directory;
+            }
+            catch(ArgumentException){dialog.FileName="EasyBIM_StructuralAnalysis.ifc";}
+            if(dialog.ShowDialog(this)==true)outputPath.Text=dialog.FileName;
         }
-
-        private static Border Card(string title, UIElement child)
+        private void Export()
         {
-            var panel = new StackPanel();
-            panel.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.Bold, FontSize = 14, Foreground = new SolidColorBrush(Color.FromRgb(0, 51, 102)), Margin = new Thickness(0, 0, 0, 9) }); panel.Children.Add(child);
-            return new Border { Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(224, 224, 224)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(13), Margin = new Thickness(0, 0, 0, 9), Child = panel };
+            UpdateSelection();
+            if(!export.IsEnabled)return;
+            try
+            {
+                string path=outputPath.Text.Trim();
+                if(!Files.IsPathRooted(path) || string.IsNullOrWhiteSpace(Files.GetFileNameWithoutExtension(path)) ||
+                    Files.GetFileName(path).IndexOfAny(Files.GetInvalidFileNameChars())>=0)throw new IOException("请填写完整的输出路径和文件名。");
+                if(!path.EndsWith(".ifc",StringComparison.OrdinalIgnoreCase))path+=".ifc";
+                path=Files.GetFullPath(path);
+                if(!Directory.Exists(Files.GetDirectoryName(path)))throw new IOException("输出目录不存在。");
+                if(File.Exists(path) && MessageBox.Show(this,"替换已有文件 "+Files.GetFileName(path)+"？","导出 IFC",
+                    MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                Options=new AnalysisIfcExportOptions { ExportWalls=Picked(walls),ExportSlabs=Picked(slabs),ExportPlates=Picked(plates),
+            ExportOpenings=Picked(openings),ExportBolts=Picked(bolts),ExportMaterials=Picked(materials),
+            GroupByStorey=byLevel?.IsChecked==true };
+                FilePath=path;IsConfirmed=true;Close();
+            }
+            catch(Exception ex){validation.Text=ex.Message;}
         }
-        private static TextBlock Stat(string name, int value) { return new TextBlock { Text = name + "\n" + value, TextAlignment = TextAlignment.Center, FontSize = 13, Margin = new Thickness(5, 7, 5, 10), Foreground = new SolidColorBrush(Color.FromRgb(55, 71, 79)) }; }
-        private static CheckBox Check(string text, bool value) { return new CheckBox { Content = text, IsChecked = value, Margin = new Thickness(8), FontSize = 13 }; }
-        private static Button Button(string text, double width, Brush background, Brush foreground) { return new Button { Content = text, Width = width, Height = 34, Margin = new Thickness(8, 0, 0, 0), Background = background, Foreground = foreground, FontWeight = FontWeights.SemiBold }; }
     }
 }

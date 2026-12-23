@@ -43,9 +43,27 @@ static class ArrangementChecks
         p.Items.Last().Sill=null;ArchitecturalWorkflow.ConfirmArchitecture(p);s=Ready(p);Check(ArrangementEngine.Check(p,s).Any(e=>e.Message.Contains("洞口高度")),"unknown sill blocks build");
         p=Fixture();var upper=new DrawingSource{Id="f2",FloorName="2F",Path="test.dwg",FileHash="test",MillimetresPerUnit=1,BaseX=0,BaseY=0,Bottom=3000,Top=6000,MappingReviewed=true,InventoryReviewed=true,Evidence="fixture"};p.Sources.Add(upper);
         foreach(var a in p.Items.ToList())p.Items.Add(new ArchitecturalItem{Id="upper"+a.Id,SourceId="f2",SourceRevision=ArchitecturalWorkflow.SourceRevision(upper),Kind=a.Kind,Coordinates=a.Coordinates,Reviewed=true,Evidence="fixture"});ArchitecturalWorkflow.ConfirmArchitecture(p);s=Ready(p);
-        Check(ArrangementEngine.Check(p,s).Count==0,"aligned adjacent storeys validate");s.Members.First(m=>m.SourceIds.Contains("a0")).Included=false;
-        Check(ArrangementEngine.Check(p,s).Any(e=>!e.Blocking&&e.Message.Contains("支承路线未完整匹配")),"missing lower wall retained as load path advisory");
-        s=Ready(p);s.Floors[1].Bottom=3500;Check(!ArrangementEngine.Check(p,s).Any(e=>e.Message.Contains("支承路线未完整匹配")),"precast joint does not require continuous concrete elevations");
+        Check(ArrangementEngine.Check(p,s).Count==0,"aligned adjacent storeys validate");
+        p.Items.Add(new ArchitecturalItem{Id="upper-only",SourceId="f2",SourceRevision=ArchitecturalWorkflow.SourceRevision(upper),
+            Kind="墙体",Coordinates="2000,0;2000,6000",Reviewed=true,Evidence="fixture"});
+        ArchitecturalWorkflow.ConfirmArchitecture(p);
+        s=Ready(p);
+        s.AdjustmentsAccepted=true;
+        var upperWall=s.Members.Single(m=>m.SourceIds.Contains("upper-only"));
+        Check(upperWall.Included&&ArrangementEngine.Check(p,s,true).Count==0,"an upper-only wall is included and can pass model confirmation");
+        ArrangementEngine.Confirm(p,s);
+        Check(ArrangementEngine.VerticalPaths(p,s).Single(row=>row.MemberId==upperWall.Id).Supports=="",
+            "the optional report preserves the missing lower wall information");
+        var lowerSlab=s.Members.Single(m=>m.Kind=="slab"&&m.FloorId=="f1");
+        var upperSlab=s.Members.First(m=>m.Kind=="slab"&&m.FloorId=="f2");
+        upperSlab.BearingReviewed=true;upperSlab.LoadsReviewed=true;
+        Check(ArrangementEngine.SetSlabThickness(s,new[]{upperSlab},180)==1&&upperSlab.Thickness==180&&lowerSlab.Thickness==150&&
+            !upperSlab.BearingReviewed&&!upperSlab.LoadsReviewed&&s.ConfirmedStamp==null,"changing one slab keeps other thicknesses and invalidates dependent reviews");
+        upperSlab.Locked=true;
+        Throws(()=>ArrangementEngine.SetSlabThickness(s,new[]{lowerSlab,upperSlab},200),"locked slab rejects the whole thickness selection");
+        Check(lowerSlab.Thickness==150&&upperSlab.Thickness==180,"invalid batch cannot partially change slab thicknesses");
+        upperSlab.Locked=false;
+        Throws(()=>ArrangementEngine.SetSlabThickness(s,new[]{lowerSlab,upperSlab},3100),"local slab thickness cannot extend below the storey");
         s=Ready(p);p.Items[0].Coordinates="0,0;0,5900";Check(ArrangementEngine.Check(p,s).Any(e=>e.Message.Contains("建筑输入")),"source changes invalidate scheme");
         Check(!ArrangementEngine.SplitAlongFirstEdge(0,0,4000,0,"X",true),"confirmed X span overrides legacy long-edge decision");
         Check(ArrangementEngine.SplitAlongFirstEdge(0,0,4000,0,"Y",false),"Y span uses X slicing axis");
@@ -62,7 +80,7 @@ static class ArrangementChecks
         p=Fixture();ArchitecturalWorkflow.Generate(p);p.Choices[2].Role="非承重墙";p.Choices[2].ReviewNote="old choice";s=ArrangementEngine.Create(p,"migrated");Check(!s.Members[2].Included&&s.Members[2].Note=="old choice"&&!s.Members[2].Reviewed,"legacy choice imported without auto-confirmation");
         p.CandidateInputStamp="stale";s=ArrangementEngine.Create(p,"fresh");Check(s.Members.All(m=>m.Included),"stale legacy choices never imported");
         p=Fixture();p.Items.Last().Coordinates="0,0;4000,0;4000,6000";ArchitecturalWorkflow.ConfirmArchitecture(p);s=Ready(p);Slab(s).Included=false;Check(ArrangementEngine.Check(p,s,true).Count==0,"unsupported slab can be explicitly excluded with review");
-        p=Fixture();p.Items[0].Coordinates="0,0;0,2000";p.Items.Add(new ArchitecturalItem{Id="piece",SourceId="f1",SourceRevision=p.Items[0].SourceRevision,Kind="墙体",Coordinates="0,3000;0,6000",Reviewed=true,Evidence="fixture"});p.Items.Add(new ArchitecturalItem{Id="door",SourceId="f1",SourceRevision=p.Items[0].SourceRevision,Kind="门窗洞口",ParentId="a0",Coordinates="0,2000;0,3000",Height=2100,Sill=0,Reviewed=true,Evidence="fixture"});ArchitecturalWorkflow.ConfirmArchitecture(p);s=Ready(p);s.IntegralWallPanels=false;var fragments=s.Members.Where(m=>m.SourceIds.Contains("a0")||m.SourceIds.Contains("piece")).ToList();ArrangementEngine.MergeWalls(p,s,fragments);Check(fragments[0].SourceIds.Count==2&&ArrangementEngine.Openings(p,fragments[0]).Count==1,"logical wall preserves two fragments and opening association");Check(!ArrangementEngine.Supports(p,s,Slab(s),"X").Complete,"logical merge does not turn opening into solid support");
+        p=Fixture();p.Items[0].Coordinates="0,0;0,2000";p.Items.Add(new ArchitecturalItem{Id="piece",SourceId="f1",SourceRevision=p.Items[0].SourceRevision,Kind="墙体",Coordinates="0,3000;0,6000",Thickness=p.Items[0].Thickness,Reviewed=true,Evidence="fixture"});p.Items.Add(new ArchitecturalItem{Id="door",SourceId="f1",SourceRevision=p.Items[0].SourceRevision,Kind="门窗洞口",ParentId="a0",Coordinates="0,2000;0,3000",Height=2100,Sill=0,Reviewed=true,Evidence="fixture"});ArchitecturalWorkflow.ConfirmArchitecture(p);s=Ready(p);s.IntegralWallPanels=false;var fragments=s.Members.Where(m=>m.SourceIds.Contains("a0")||m.SourceIds.Contains("piece")).ToList();ArrangementEngine.MergeWalls(p,s,fragments);Check(fragments[0].SourceIds.Count==2&&ArrangementEngine.Openings(p,fragments[0]).Count==1,"logical wall preserves two fragments and opening association");Check(!ArrangementEngine.Supports(p,s,Slab(s),"X").Complete,"logical merge does not turn opening into solid support");
         var wallWithOpening=fragments[0];wallWithOpening.Included=false;
         Check(ArrangementEngine.VisibleOpenings(p,s,"f1").Count==0&&ArrangementEngine.Openings(p,wallWithOpening).Count==0,"excluded wall removes dependent openings from scheme");
         wallWithOpening.Included=true;Check(ArrangementEngine.VisibleOpenings(p,s,"f1").Count==1&&!p.Items.Single(a=>a.Id=="door").Excluded,"restoring wall restores opening without changing architecture");
@@ -73,6 +91,20 @@ static class ArrangementChecks
         Check(ArrangementEngine.Rectangle(ArrangementEngine.Geometry(s,Slab(s))),"closed collinear noisy boundary is normalized");
         Check(!ArrangementEngine.Check(p,s).Any(e=>e.Message.Contains("边界")||e.Message.Contains("支承缺口")),"normal CAD noise does not require redrawing");
         Check(ArrangementEngine.PrepareSlabs(p,s)==0,"boundary preparation is idempotent");
+        p=Fixture();s=Ready(p);
+        var sourceSlab=Slab(s);
+        var strip=new ArrangementMember{Kind="slab",Name="legacy strip",FloorId=sourceSlab.FloorId,
+            SourceIds=sourceSlab.SourceIds.ToList(),Coordinates="0,3000;4000,3000;4000,3000.000000001;0,3000.000000001"};
+        s.Members.Add(strip);
+        Check(!ArrangementEngine.LayoutMembers(p,s).Contains(strip)&&ArrangementEngine.Check(p,s,true).Count==0,
+            "zero-area legacy partitions do not appear in the layout or hold up model confirmation");
+        s.Members.Remove(strip);
+        s.Members.Add(new ArrangementMember{Kind="wall",FloorId=sourceSlab.FloorId,Coordinates="0,3000;2000,3000"});
+        s.Members.Add(new ArrangementMember{Kind="wall",FloorId=sourceSlab.FloorId,Coordinates="2000,3000.000000001;4000,3000.000000001"});
+        ArrangementEngine.PrepareSlabs(p,s);
+        var preparedSlabs=s.Members.Where(m=>m.Kind=="slab").ToList();
+        Check(preparedSlabs.Count==2&&preparedSlabs.All(m=>ArrangementEngine.Rectangle(ArrangementEngine.Geometry(s,m))),
+            "nearly coincident wall lines create one partition boundary and no narrow extra region");
         p=Fixture();p.Items.Last().Coordinates="0,0;4000,0;4000,2000;2000,2000;2000,6000;0,6000";ArchitecturalWorkflow.ConfirmArchitecture(p);s=Ready(p);
         Check(s.Members.Count(m=>m.Kind=="slab")==2&&Math.Abs(s.Members.Where(m=>m.Kind=="slab").Sum(m=>Area(ArrangementEngine.Geometry(s,m)))-16000000)<1,"L footprint decomposes without filling missing corner");
         Check(s.Members.Where(m=>m.Kind=="slab").All(m=>m.SourceIds.SequenceEqual(new[]{"a4"})),"decomposed slabs retain original architectural source");

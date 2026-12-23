@@ -53,6 +53,13 @@ namespace Axisnetextr
                 if (t.IsEnum || t.IsPrimitive || t == typeof(string) || t == typeof(decimal))
                 {
                     object value = p.GetValue(e, null);
+                    // v6 only appends review metadata. Preserve existing v5
+                    // physical input stamps when opening an unchanged model.
+                    if(e is EbWallPanel||e is EbSlab)
+                    {
+                        if((p.Name=="SlicingReviewStatus"||p.Name=="CantileverRootEdge")&&string.IsNullOrEmpty(value as string))continue;
+                        if(p.Name=="Version"&&value is int version&&(version==6||e is EbSlab&&version==7))value=5;
+                    }
                     if (value is double && !StructuralLayoutWorkflow.Finite((double)value))
                         throw new InvalidOperationException("构件参数非有限数值：" + e.UniqueId + " / " + p.Name);
                     fields[p.Name] = value;
@@ -79,11 +86,12 @@ namespace Axisnetextr
                     if (kind == null || !seen.Add(e.UniqueId)) continue;
                     var points = Points(e);
                     if (points.Length < (kind == "slab" ? 12 : 6))
-                        throw new InvalidOperationException("构件控制点不足，请先修复模型：" + e.UniqueId);
+                        throw new InvalidOperationException($"楼层 {v.ViewName} / 构件 {e.UniqueId}：Geometry 控制点不足。");
                     var w = e as EbWallPanel; var s = e as EbSlab; var h = e as EbWallHole;
-                    if ((w != null && (w.Thickness <= 0 || w.TopBaseElev <= w.BotBaseElev)) ||
-                        (s != null && s.Thickness <= 0) || (h != null && (h.OpeningWidth <= 0 || h.OpeningHeight <= 0)))
-                        throw new InvalidOperationException("构件尺寸无效，请先修复模型：" + e.UniqueId);
+                    string invalidField=w!=null&&w.TopBaseElev<=w.BotBaseElev?"TopBaseElev / BotBaseElev":
+                        (w!=null&&w.Thickness<=0||s!=null&&s.Thickness<=0)?"Thickness":
+                        h!=null&&h.OpeningWidth<=0?"OpeningWidth":h!=null&&h.OpeningHeight<=0?"OpeningHeight":null;
+                    if(invalidField!=null)throw new InvalidOperationException($"楼层 {v.ViewName} / 构件 {e.UniqueId}：{invalidField} 尺寸无效。");
                     result.Add(new LayoutInputElement {
                         Id = e.UniqueId, FloorId = v.UniqueId, FloorName = v.ViewName, Kind = kind,
                         Geometry = points,
@@ -130,15 +138,10 @@ namespace Axisnetextr
             }
             catch(Exception ex) { reason = "结构布置输入核对失败：" + ex.Message; return false; }
         }
+        internal static string ModelToken(string fingerprint) => "existing-model:" + fingerprint;
         public static bool TryGetSlicingInput(Document doc,bool directExistingModel,out HashSet<string> ids,out string token,out string reason)
         {
             token=null;ids=null;
-            // Persisted origin IDs are provenance, not an in-memory review package.
-            // Reopened .eb models may be checked as current geometry when the user
-            // explicitly selects existing-model mode. Loaded project records still
-            // require their original review and binding checks.
-            var architecture=ArchitecturalWorkflowHost.Current(doc);
-            if(architecture.Sources.Count>0||architecture.Structure?.Bindings?.Count>0)directExistingModel=false;
             if(!directExistingModel)
             {
                 if(!TryGetSelection(doc,out ids,out reason))return false;
@@ -150,15 +153,15 @@ namespace Axisnetextr
                 if(!input.Any(e=>e.Kind=="wall"||e.Kind=="slab"))
                 {reason="当前模型没有可划分的原生墙板或楼板。请先打开之前建立的模型。";return false;}
                 ids=new HashSet<string>(input.Select(e=>e.Id));
-                token="existing-model:"+StructuralLayoutWorkflow.InputFingerprint(input);
+                token=ModelToken(StructuralLayoutWorkflow.InputFingerprint(input));
                 reason=null;return true;
             }
             catch(Exception ex){reason="已有模型读取失败："+ex.Message;return false;}
         }
         public static void RequireSlicingInputUnchanged(Document doc,bool directExistingModel,string token)
         {
-            var architecture=ArchitecturalWorkflowHost.Current(doc);
-            if(architecture.Sources.Count>0||architecture.Structure?.Bindings?.Count>0)directExistingModel=false;
+            // Older saved candidates may still carry a layout token.
+            if(!string.IsNullOrEmpty(token))directExistingModel=token.StartsWith("existing-model:",StringComparison.Ordinal);
             if(!directExistingModel){RequireUnchanged(doc,token);return;}
             HashSet<string> ids;string current,reason;
             if(!TryGetSlicingInput(doc,true,out ids,out current,out reason)||string.IsNullOrEmpty(token)||token!=current)

@@ -21,7 +21,7 @@ namespace Axisnetextr
         {
             return JObject.FromObject(new {
                 schema="easybim-economic-application-v1", applied_at=DateTimeOffset.Now,
-                economic_evaluation=economic, scheme_id=candidate.SchemeId,
+                economic_evaluation=economic, scheme_id=candidate.SchemeId, transport_mode=candidate.TransportMode,
                 cost_basis="墙板和楼板估算差异成本，非项目总造价",
                 project_profile=profile, candidate=candidate
             });

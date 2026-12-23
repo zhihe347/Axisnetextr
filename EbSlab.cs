@@ -1,4 +1,4 @@
-﻿using EB3DDB;
+using EB3DDB;
 using EB3DMath;
 using EBAPI.Core;
 using EBAPI.Elements;
@@ -17,14 +17,14 @@ namespace Axisnetextr
     [DbElementAttribute("装配式楼板", MajorType.Str, "默认", true)]
     public class EbSlab : ApiElement
     {
-        private static System.Reflection.MethodInfo _cachedGetCutSolids3D;
         [Browsable(false)] public string ArrangementSchemeId { get; set; } = "";
         [Browsable(false)] public string ArrangementMemberId { get; set; } = "";
         [Browsable(false)] public string ArchitecturalSourceIds { get; set; } = "";
         [Browsable(false)] public string LayoutSpanDirection { get; set; } = "";
+        [Browsable(false)] public string CantileverRootEdge { get; set; } = "";
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 5; } }
+        public override int Version { get { return 7; } }
 
         // 提速补丁：临时缓存
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
@@ -76,6 +76,7 @@ namespace Axisnetextr
 
         #region 4. 划分追踪审计
         [Category("4. 划分追踪审计"), DisplayName("划分方案ID"), ReadOnly(true)] public string SlicingSchemeId { get; set; } = "";
+        [Category("4. 划分追踪审计"), DisplayName("校核状态"), ReadOnly(true)] public string SlicingReviewStatus { get; set; } = "";
         [Category("4. 划分追踪审计"), DisplayName("父构件UID"), ReadOnly(true)] public string ParentElementUid { get; set; } = "";
         [Category("4. 划分追踪审计"), DisplayName("分段ID"), ReadOnly(true)] public string SegmentId { get; set; } = "";
         [Category("4. 划分追踪审计"), DisplayName("内容SHA-256"), ReadOnly(true)] public string ContentFingerprint { get; set; } = "";
@@ -105,20 +106,30 @@ namespace Axisnetextr
             EleArea = new DbEleArea(this);
         }
 
-        public override void CalSolid()
+        // 批量布置时先算出整批实体，宿主接受连接后再替换，失败时恢复原引用。
+        internal Solid PlacementBody
         {
-            if (ConPts.Count < 4) return;
-            List<DbPt> profile = new List<DbPt>();
-            for (int i = 0; i < 4; i++) profile.Add(new DbPt(ConPts[i].X, ConPts[i].Y, Elevation));
-            _solid = new Solid(profile, Thickness, new DbPt(0, 0, -1));
-            if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
-            try { ApplySlabPlateCut(); } catch (Exception) { }
+            get => _solid;
+            set
+            {
+                _solid = value;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+            }
         }
 
+        public Solid BuildUncutSolid()
+        {
+            if (ConPts.Count < 4) return null;
+            List<DbPt> profile = new List<DbPt>();
+            for (int i = 0; i < 4; i++) profile.Add(new DbPt(ConPts[i].X, ConPts[i].Y, Elevation));
+            return new Solid(profile, Thickness, new DbPt(0, 0, -1));
+        }
+        public override void CalSolid() => ApplySlabPlateCut();
+
         #region 数据序列化与交互操作
-        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(Thickness); binaryWriter.Write(Elevation); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write(IsPrefab); binaryWriter.Write(TopRebarDiaX); binaryWriter.Write(TopRebarSpacingX); binaryWriter.Write(TopRebarDiaY); binaryWriter.Write(TopRebarSpacingY); binaryWriter.Write(BotRebarDiaX); binaryWriter.Write(BotRebarSpacingX); binaryWriter.Write(BotRebarDiaY); binaryWriter.Write(BotRebarSpacingY); binaryWriter.Write(SlicingSchemeId ?? ""); binaryWriter.Write(ParentElementUid ?? ""); binaryWriter.Write(SegmentId ?? ""); binaryWriter.Write(ContentFingerprint ?? ""); binaryWriter.Write(ArrangementSchemeId ?? ""); binaryWriter.Write(ArrangementMemberId ?? ""); binaryWriter.Write(ArchitecturalSourceIds ?? ""); binaryWriter.Write(LayoutSpanDirection ?? ""); }
-        public override void DataLoad(BinaryReader binaryReader) { IsInitializing = true; int ver = binaryReader.ReadInt32(); if (ver >= 1) { Thickness = binaryReader.ReadDouble(); Elevation = binaryReader.ReadDouble(); MaterialStrength = (ConcreteStrength)binaryReader.ReadInt32(); IsPrefab = binaryReader.ReadBoolean(); } if (ver >= 3) { _topRebarDiaX = binaryReader.ReadDouble(); _topRebarSpacingX = binaryReader.ReadDouble(); _topRebarDiaY = binaryReader.ReadDouble(); _topRebarSpacingY = binaryReader.ReadDouble(); _botRebarDiaX = binaryReader.ReadDouble(); _botRebarSpacingX = binaryReader.ReadDouble(); _botRebarDiaY = binaryReader.ReadDouble(); _botRebarSpacingY = binaryReader.ReadDouble(); } if (ver >= 4) { SlicingSchemeId = binaryReader.ReadString(); ParentElementUid = binaryReader.ReadString(); SegmentId = binaryReader.ReadString(); ContentFingerprint = binaryReader.ReadString(); } if (ver >= 5) { ArrangementSchemeId = binaryReader.ReadString(); ArrangementMemberId = binaryReader.ReadString(); ArchitecturalSourceIds = binaryReader.ReadString(); LayoutSpanDirection = binaryReader.ReadString(); } IsInitializing = false; }
-        public override DbElement EleCopy(bool changeUid = false) { EbSlab ele = new EbSlab(); ele.IsInitializing = true; PubCopy(ele); ele.Thickness = this.Thickness; ele.Elevation = this.Elevation; ele.MaterialStrength = this.MaterialStrength; ele.IsPrefab = this.IsPrefab; ele.TopRebarDiaX = this.TopRebarDiaX; ele.TopRebarSpacingX = this.TopRebarSpacingX; ele.TopRebarDiaY = this.TopRebarDiaY; ele.TopRebarSpacingY = this.TopRebarSpacingY; ele.BotRebarDiaX = this.BotRebarDiaX; ele.BotRebarSpacingX = this.BotRebarSpacingX; ele.BotRebarDiaY = this.BotRebarDiaY; ele.BotRebarSpacingY = this.BotRebarSpacingY; ele.SlicingSchemeId = this.SlicingSchemeId; ele.ParentElementUid = this.ParentElementUid; ele.SegmentId = this.SegmentId; ele.ContentFingerprint = this.ContentFingerprint; ele.ArrangementSchemeId = this.ArrangementSchemeId; ele.ArrangementMemberId = this.ArrangementMemberId; ele.ArchitecturalSourceIds = this.ArchitecturalSourceIds; ele.LayoutSpanDirection = this.LayoutSpanDirection;  if (changeUid) { ele.UniqueId = Guid.NewGuid().ToString(); } ele.IsInitializing = false; return ele; }
+        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(Thickness); binaryWriter.Write(Elevation); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write(IsPrefab); binaryWriter.Write(TopRebarDiaX); binaryWriter.Write(TopRebarSpacingX); binaryWriter.Write(TopRebarDiaY); binaryWriter.Write(TopRebarSpacingY); binaryWriter.Write(BotRebarDiaX); binaryWriter.Write(BotRebarSpacingX); binaryWriter.Write(BotRebarDiaY); binaryWriter.Write(BotRebarSpacingY); binaryWriter.Write(SlicingSchemeId ?? ""); binaryWriter.Write(ParentElementUid ?? ""); binaryWriter.Write(SegmentId ?? ""); binaryWriter.Write(ContentFingerprint ?? ""); binaryWriter.Write(ArrangementSchemeId ?? ""); binaryWriter.Write(ArrangementMemberId ?? ""); binaryWriter.Write(ArchitecturalSourceIds ?? ""); binaryWriter.Write(LayoutSpanDirection ?? ""); binaryWriter.Write(SlicingReviewStatus ?? ""); binaryWriter.Write(CantileverRootEdge ?? ""); }
+        public override void DataLoad(BinaryReader binaryReader) { IsInitializing = true; int ver = binaryReader.ReadInt32(); if (ver >= 1) { Thickness = binaryReader.ReadDouble(); Elevation = binaryReader.ReadDouble(); MaterialStrength = (ConcreteStrength)binaryReader.ReadInt32(); IsPrefab = binaryReader.ReadBoolean(); } if (ver >= 3) { _topRebarDiaX = binaryReader.ReadDouble(); _topRebarSpacingX = binaryReader.ReadDouble(); _topRebarDiaY = binaryReader.ReadDouble(); _topRebarSpacingY = binaryReader.ReadDouble(); _botRebarDiaX = binaryReader.ReadDouble(); _botRebarSpacingX = binaryReader.ReadDouble(); _botRebarDiaY = binaryReader.ReadDouble(); _botRebarSpacingY = binaryReader.ReadDouble(); } if (ver >= 4) { SlicingSchemeId = binaryReader.ReadString(); ParentElementUid = binaryReader.ReadString(); SegmentId = binaryReader.ReadString(); ContentFingerprint = binaryReader.ReadString(); } if (ver >= 5) { ArrangementSchemeId = binaryReader.ReadString(); ArrangementMemberId = binaryReader.ReadString(); ArchitecturalSourceIds = binaryReader.ReadString(); LayoutSpanDirection = binaryReader.ReadString(); } SlicingReviewStatus = ver >= 6 ? binaryReader.ReadString() : ""; CantileverRootEdge = ver >= 7 ? binaryReader.ReadString() : ""; IsInitializing = false; }
+        public override DbElement EleCopy(bool changeUid = false) { EbSlab ele = new EbSlab(); ele.IsInitializing = true; PubCopy(ele); ele.Thickness = this.Thickness; ele.Elevation = this.Elevation; ele.MaterialStrength = this.MaterialStrength; ele.IsPrefab = this.IsPrefab; ele.TopRebarDiaX = this.TopRebarDiaX; ele.TopRebarSpacingX = this.TopRebarSpacingX; ele.TopRebarDiaY = this.TopRebarDiaY; ele.TopRebarSpacingY = this.TopRebarSpacingY; ele.BotRebarDiaX = this.BotRebarDiaX; ele.BotRebarSpacingX = this.BotRebarSpacingX; ele.BotRebarDiaY = this.BotRebarDiaY; ele.BotRebarSpacingY = this.BotRebarSpacingY; ele.SlicingSchemeId = this.SlicingSchemeId; ele.SlicingReviewStatus = this.SlicingReviewStatus; ele.ParentElementUid = this.ParentElementUid; ele.SegmentId = this.SegmentId; ele.ContentFingerprint = this.ContentFingerprint; ele.ArrangementSchemeId = this.ArrangementSchemeId; ele.ArrangementMemberId = this.ArrangementMemberId; ele.ArchitecturalSourceIds = this.ArchitecturalSourceIds; ele.LayoutSpanDirection = this.LayoutSpanDirection; ele.CantileverRootEdge = this.CantileverRootEdge;  if (changeUid) { ele.UniqueId = Guid.NewGuid().ToString(); } ele.IsInitializing = false; return ele; }
         public override void EleTips(out string str1, out string str2) { str1 = IsPrefab ? "预制楼板" : "现浇楼板"; str2 = $"厚度:{Thickness}mm 顶标高:{Elevation}mm"; }
         public override void EleMove_s(double X, double Y) { foreach (var pt in ConPts) { pt.MoveSelf(X, Y); } NotifyRefresh(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { foreach (var pt in ConPts) { pt.MoveSelf(X, Y, Z); } NotifyRefresh(); }
@@ -128,14 +139,23 @@ namespace Axisnetextr
 
         public void ApplySlabPlateCut()
         {
-            if (this._solid == null || this._solid.IsEmpty()) return;
+            // A property edit, reload or repeated repair must always start from
+            // the uncut slab. Re-cutting coincident faces can erase bore walls.
+            Solid stock = BuildUncutSolid();
+            if (stock == null) { _solid = null; return; }
             Document doc = this.GetDocument();
-            if (doc == null || this._view == null) return;
+            if (doc == null || this._view == null)
+            {
+                _solid = stock;
+                _solid.id = UniqueId;
+                _solid.ele = this;
+                return;
+            }
 
             // 补充全局查找队列，不影响原版直接寻找本楼层逻辑
             List<DbElement> globalCutters = new List<DbElement>();
-            globalCutters.AddRange(doc.GetElements(this._view));
             globalCutters.AddRange(CommandTempCutters);
+            globalCutters.AddRange(doc.GetElements(this._view));
 
             double maxSlabDim = GMath.Distance2D(this.ConPts[0], this.ConPts[2]);
             double safeDist = maxSlabDim + 2000.0;
@@ -168,77 +188,8 @@ namespace Axisnetextr
                 }
             }
 
-            foreach (DbElement ele in globalCutters)
-            {
-                if (ele.ConPts == null || ele.ConPts.Count == 0) continue;
-                if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) > safeDist) continue;
-
-                if (ele.EleArea == null) ele.Activate();
-
-                bool isCross = false;
-                if (this.EleArea != null && ele.EleArea != null)
-                {
-                    isCross = this.EleArea.IfCross(ele.EleArea);
-                    if (!isCross && (ele is EbVerticalLPlate || ele.GetType().Name == "EbSlabPlate" || ele is EbStraightPlate || ele is EbCoverPlate))
-                    {
-                        if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist) isCross = true;
-                    }
-                }
-
-                if (isCross)
-                {
-                    List<Solid> cutSolids = new List<Solid>();
-
-                    // 完全保留您原版的 EbSlabPlate 解析逻辑，绝不简写
-                    if (ele.GetType().Name == "EbSlabPlate")
-                    {
-                        var sp = ele; // 反射前保留引用
-                        if (_cachedGetCutSolids3D == null) _cachedGetCutSolids3D = typeof(EbSlabPlate).GetMethod("GetCutSolids3D");
-                        var m = _cachedGetCutSolids3D;
-                        if (m != null)
-                        {
-                            var spSolids = m.Invoke(ele, null) as List<Solid>;
-                            if (spSolids != null) cutSolids.AddRange(spSolids);
-                        }
-                    }
-                    else if (ele is EbVerticalLPlate vlp)
-                    {
-                        List<Solid> vlpSolids = vlp.GetCutSolids3D();
-                        if (vlpSolids != null) cutSolids.AddRange(vlpSolids);
-                    }
-                    else if (ele is EbStraightPlate sp)
-                    {
-                        List<Solid> spSolids = sp.GetCutSolids3D();
-                        if (spSolids != null) cutSolids.AddRange(spSolids);
-                    }
-                    else if (ele is EbCoverPlate cp)
-                    {
-                        List<Solid> cpSolids = cp.GetCutSolids3D();
-                        if (cpSolids != null) cutSolids.AddRange(cpSolids);
-                    }
-
-                    if (cutSolids.Count > 0)
-                    {
-                        foreach (Solid cutSolid in cutSolids)
-                        {
-                            if (cutSolid != null && !cutSolid.IsEmpty())
-                            {
-                                try
-                                {
-                                    Solid res = TDMath.GetSubSolid(this._solid, cutSolid);
-                                    if (res != null && !res.IsEmpty())
-                                    {
-                                        this._solid = res;
-                                        this._solid.id = this.UniqueId;
-                                        this._solid.ele = this;
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                    }
-                }
-            }
+            _solid = CompleteNativeQuantityEvaluator.CutModelPanel(this, stock, globalCutters);
+            if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
     }
 }

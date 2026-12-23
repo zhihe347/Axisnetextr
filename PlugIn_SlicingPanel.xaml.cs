@@ -17,9 +17,22 @@ namespace Axisnetextr
         public static PlugIn_SlicingPanel _inst = null;
         private UserInterface ui;
         private Document doc;
+        internal bool IsDocument(Document other)=>ReferenceEquals(doc,other);
+        private bool _closeAfterWork;
+        internal bool IsWorking=>_isGenerating || LoadingOverlay.Visibility==Visibility.Visible;
+        private void CloseWhenIdle()
+        {
+            if(!_closeAfterWork || IsWorking || !IsLoaded)return;
+            Dispatcher.BeginInvoke(new Action(()=>{
+                if(_closeAfterWork && !IsWorking && IsLoaded)Close();
+            }),System.Windows.Threading.DispatcherPriority.Background);
+        }
         private Cmd_06_ModularSlicing.ModularSlicingPipeline _lastPipeline;
         private bool _isGenerating;
+        private System.Threading.CancellationTokenSource _generationCancellation;
+        private P5C3OnlineAgentAlgorithm _activeAgent;
         private string _generationStatus;
+        private volatile bool _stopAfterCurrent;
 
         // Python API 地址
         private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -28,83 +41,148 @@ namespace Axisnetextr
         public PlugIn_SlicingPanel(ExternalCommandData commandData)
         {
             InitializeComponent();
+            WorkflowUi.Apply(this);
             ui = commandData?.UI;
             doc = commandData?.Document;
+            InitIntegerMode();
             cmbAlgorithmMode.SelectionChanged += (s,e)=>UpdateMode();
             cmbTransportMode.SelectionChanged += (s,e)=>UpdateMode();
             UpdateMode();
             InitEconomics();
+            InitLayoutFeedback(commandData);
+            WorkflowUi.Icon(btnViewHost,"cube");
 
             if (Application.Current != null) this.Owner = Application.Current.MainWindow;
             _inst = this;
+            Closed+=(s,e)=>_generationCancellation?.Cancel();
 
-            this.Loaded += (s, e) =>
-            {
-                if (this.Owner != null)
-                {
-                    this.Left = this.Owner.Left + 200;
-                    this.Top = this.Owner.Top + (this.Owner.Height - this.Height) / 2;
-                }
-            };
+        }
+
+        public void OpenExperimentReplay1()
+        {
+            if (_isGenerating) { txtState.Text = "请等待当前划分完成后再打开实验复现1。"; return; }
+            var replay=cmbAlgorithmMode.Items.OfType<System.Windows.Controls.ComboBoxItem>().FirstOrDefault(i=>(string)i.Content==ExperimentReplay1.Label);
+            if(replay==null){replay=new System.Windows.Controls.ComboBoxItem{Content=ExperimentReplay1.Label};cmbAlgorithmMode.Items.Add(replay);}
+            cmbAlgorithmMode.SelectedItem=replay;
+            chkDirectExistingModel.IsChecked = true;
+            btnGenerate_Click(this, new RoutedEventArgs());
+        }
+
+        private string _ruleWallGap="20", _ruleSlabGap="10";
+        private bool _editingRuleGaps;
+
+        private bool TryRuleGaps(out double wall,out double slab)
+        {
+            var style=System.Globalization.NumberStyles.Float;
+            var culture=System.Globalization.CultureInfo.CurrentCulture;
+            bool validWall=double.TryParse(txtVerticalGap.Text,style,culture,out wall);
+            bool validSlab=double.TryParse(txtSlabGap.Text,style,culture,out slab);
+            return validWall && validSlab && wall>0 && slab>0 && StructuralLayoutWorkflow.Finite(wall+slab);
         }
 
         private void UpdateMode()
         {
-            txtVerticalGap.IsEnabled=false;txtSlabGap.IsEnabled=false;
-            txtVerticalGap.Text="20";txtSlabGap.Text="10";
+            if(_editingRuleGaps)
+            {
+                _ruleWallGap=txtVerticalGap.Text;
+                _ruleSlabGap=txtSlabGap.Text;
+            }
+            _editingRuleGaps=cmbAlgorithmMode.SelectedIndex==0;
+            SetIntegerColumnLabels(IsIntegerMode);
+            _integerOptions.Visibility=IsIntegerMode?Visibility.Visible:Visibility.Collapsed;
+            foreach(var control in _legacySlicingOptions)
+                control.Key.Visibility=IsIntegerMode?Visibility.Collapsed:control.Value;
+            if(IsIntegerMode)
+            {
+                cmbTransportMode.IsEnabled=false;chkEconomic.IsEnabled=false;txtCandidateCount.IsEnabled=false;
+                txtVerticalGap.IsEnabled=false;txtSlabGap.IsEnabled=false;
+                txtModeHint.Text="整数规划（墙板与楼板联合划分）";
+                txtRuleSummary.Text="主问题选分缝与节点模式，子问题按尺寸、区间和投影校核连接空间，并估算项目费用。";
+                return;
+            }
+            if (IsExperimentReplay)
+            {
+                txtVerticalGap.Text = "10"; txtSlabGap.Text = "10";
+                txtVerticalGap.IsEnabled = false; txtSlabGap.IsEnabled = false;
+                cmbTransportMode.SelectedIndex = 1; cmbTransportMode.IsEnabled = false;
+                chkEconomic.IsChecked = false; chkEconomic.IsEnabled = false;
+                txtCandidateCount.IsEnabled = false;
+                txtModeHint.Text = "实验复现 1（固定尺寸，单一方案）";
+                txtRuleSummary.Text = "A—B两侧墙：1490、1490、1490；1—2上下墙：3590、3590。\n上下两侧楼板：2390、2190、2390。均为净板宽，内部拼缝10 mm，墙板交接与拐角拼缝5 mm；边界不符时停止。";
+                return;
+            }
+            txtVerticalGap.IsEnabled=txtSlabGap.IsEnabled=_editingRuleGaps;
+            txtVerticalGap.Text=_editingRuleGaps?_ruleWallGap:"20";
+            txtSlabGap.Text=_editingRuleGaps?_ruleSlabGap:"10";
             cmbTransportMode.IsEnabled=cmbAlgorithmMode.SelectedIndex!=2;
-            if(!cmbTransportMode.IsEnabled)cmbTransportMode.SelectedIndex=0;
+            if(!cmbTransportMode.IsEnabled || (cmbAlgorithmMode.SelectedIndex!=3&&cmbAlgorithmMode.SelectedIndex!=4&&cmbTransportMode.SelectedIndex==2))cmbTransportMode.SelectedIndex=0;
+            bool automatic=cmbTransportMode.SelectedIndex==2;
+            bool milp=cmbAlgorithmMode.SelectedIndex==4;
+            if(automatic||milp)chkEconomic.IsChecked=true;
+            chkEconomic.IsEnabled=!automatic&&!milp;
+            txtCandidateCount.IsEnabled=!milp&&chkEconomic.IsChecked==true;
             txtModeHint.Text="";
-            txtRuleSummary.Text="墙板运输限宽 "+(cmbTransportMode.SelectedIndex==1?"4200":"2700")+" mm。T/L 节点断开、洞口禁切区与最终可行性检查保留。\n"+
-                (cmbAlgorithmMode.SelectedIndex==3?"整栋协同：楼板硬下限 900 mm、优选 1200 mm、上限 2500 mm；跨层对缝及协调豁免逐项报告。":"当前模式的板宽、洞口及跨层校验结果以实际划分报告为准。");
+            txtRuleSummary.Text="墙板运输限宽 "+(cmbTransportMode.SelectedIndex==2?"2700 / 4200（分别计算）":cmbTransportMode.SelectedIndex==1?"4200":"2700")+" mm。T/L 节点断开、洞口禁切区与最终可行性检查保留。\n"+
+                (milp?"MILP：整墙统一对应一侧，接缝中心线严格重合。优化基本作业、类型、拼缝及运输吊装估算；钢板螺栓连接另行复算。":cmbAlgorithmMode.SelectedIndex==3?"整栋协同：楼板硬下限 900 mm、优选 1200 mm、上限 2500 mm；跨层对缝及协调豁免逐项报告。":"当前模式的板宽、洞口及跨层校验结果以实际划分报告为准。");
         }
-        private void btnCheck_Click(object sender,RoutedEventArgs e)
+        private void ExportPhaseTwoSource_Click(object sender,RoutedEventArgs e)
         {
-            if(doc==null){txtState.Text="离线界面预览，未连接模型。";return;}
-            HashSet<string> ids;string token,reason;
-            bool ready=StructuralLayoutHost.TryGetSlicingInput(doc,chkDirectExistingModel.IsChecked==true,out ids,out token,out reason);
-            txtState.Text=ready?"模型输入检查通过 · "+ids.Count+" 个对象，构造与节点将在划分时校验。":reason;
+            if(_isGenerating){txtState.Text="请等待当前计算结束后再导出。";return;}
+            if(doc==null){txtState.Text="未连接工程，无法读取源模型。";return;}
+            try
+            {
+                var snapshot=PhaseTwoSourceCapture.Capture(doc,chkDirectExistingModel.IsChecked==true,_costProfile);
+                var dialog=new SaveFileDialog{Filter="新算法源模型快照 (*.json)|*.json",FileName="新算法源模型快照.json"};
+                if(dialog.ShowDialog(this)!=true)return;
+                File.WriteAllText(dialog.FileName,snapshot.ToString(),new UTF8Encoding(false));
+                txtState.Text="已导出源模型核对数据，工程未修改。此文件用于新算法接入验证，尚未完成连接与工程校核。";
+            }
+            catch(Exception ex){txtState.Text="源模型快照导出失败："+ex.Message;}
         }
 
         private void btnGenerate_Click(object sender, RoutedEventArgs e)
         {
             if(_isGenerating)return;
             if(doc==null||ui==null){txtState.Text="未连接模型。";return;}
+            if(IsIntegerMode){RunIntegerWorkflow();return;}
             bool directExistingModel = chkDirectExistingModel.IsChecked == true;
             string inputToken;
             HashSet<string> layoutIds;
             string layoutReason;
             if (!StructuralLayoutHost.TryGetSlicingInput(doc, directExistingModel, out layoutIds, out inputToken, out layoutReason))
             {
-                MessageBox.Show(layoutReason, "划分输入检查", MessageBoxButton.OK, MessageBoxImage.Information);
+                txtState.Text=layoutReason;
                 return;
             }
 
+            bool replay1 = IsExperimentReplay;
             bool isSpecialTransport = cmbTransportMode.SelectedIndex == 1;
             string transportLabel = isSpecialTransport ? "特种超宽运输" : "常规标准运输";
             bool useP4B = cmbAlgorithmMode.SelectedIndex == 1;
             bool useP5C2 = cmbAlgorithmMode.SelectedIndex == 2;
+            bool useMilp = cmbAlgorithmMode.SelectedIndex == 4;
+            if(useMilp){
+                var missing=_costProfile.ValidateMilpInputs(cmbTransportMode.SelectedIndex!=1,cmbTransportMode.SelectedIndex!=0);
+                if(missing.Count>0){
+                    txtState.Text="项目成本与施工条件缺少 "+string.Join("、",missing)+"。";
+                    return;
+                }
+            }
             bool useP5C3 = cmbAlgorithmMode.SelectedIndex == 3;
-            string algorithmLabel = useP5C3
+            string algorithmLabel = useMilp ? P5C3OnlineAgentAlgorithm.MilpModeLabel : useP5C3
                 ? P5C3OnlineAgentAlgorithm.ModeLabel
                 : useP5C2
                 ? P5C2PrescribedAlgorithm.ModeLabel
                 : useP4B
                 ? "P4-B实验模式（seed 101，确定性，无规则回退）"
                 : "生产模式（旧PPO/规则自动择优）";
-            double vertGap=20.0,slabGap=10.0;
-            if (useP5C2)
+            double vertGap=replay1?10.0:20.0,slabGap=10.0;
+            if(cmbAlgorithmMode.SelectedIndex==0 && !TryRuleGaps(out vertGap,out slabGap))
             {
-                isSpecialTransport = false;
-                vertGap = 20.0;
-                slabGap = 10.0;
+                txtState.Text="墙板竖缝和楼板拼缝均须大于 0 mm。";
+                return;
             }
-            else if (useP5C3)
-            {
-                // Latest P5-C3 supports both 2700 mm standard and 4200 mm special transport.
-                vertGap = 20.0;
-                slabGap = 10.0;
-            }
+            if(useP5C2) isSpecialTransport=false;
 
             double lapWidth,lapDepth,parapetHeight;
             if(!double.TryParse(txtLapWidth.Text,out lapWidth)||!double.TryParse(txtLapDepth.Text,out lapDepth)||!double.TryParse(txtParapetHeight.Text,out parapetHeight)||
@@ -131,56 +209,73 @@ namespace Axisnetextr
             if (cmbRegion.SelectedItem is System.Windows.Controls.ComboBoxItem item && item.Tag != null)
                 region = item.Tag.ToString();
 
-            bool economic=chkEconomic.IsChecked==true;
+            bool autoTransport=cmbTransportMode.SelectedIndex==2;
+            bool economic=chkEconomic.IsChecked==true||autoTransport;
             var constructionSettings=_floorConstruction.Select(f=>f.Copy()).ToList();
-            if(economic&&!useP5C3){txtState.Text="经济优选目前接入整栋协同划分模式，请选择 P5-C3；其他模式可关闭经济优选后使用。";return;}
-            int attempts;
-            if(!int.TryParse(txtCandidateCount.Text,out attempts)||attempts<2||attempts>8){txtState.Text="候选尝试次数请填 2～8。";return;}
-            if(!economic)attempts=1;
+            if(economic&&!useP5C3&&!useMilp){txtState.Text="经济优选目前接入“整栋协同优化划分”，请选择该模式；其他模式可关闭经济优选后使用。";return;}
+            int attempts=1;
+            if(economic&&!useMilp&&(!int.TryParse(txtCandidateCount.Text,out attempts)||attempts<2||attempts>8)){txtState.Text="候选尝试次数请填 2～8。";return;}
             try{_costProfile.Nodes.Validate();}catch(Exception ex){txtState.Text=ex.Message;return;}
+            if(autoTransport)attempts*=2; // Equal attempts per mode, interleaved so both modes get a baseline first.
+            _autoTransportForRun=autoTransport;_transportRunComplete=false;
             string batchInputToken=inputToken;
-            _economicModeForRun=economic;_applied=false;_applicationRecord=null;_pendingSchemes.Clear();_lastPipeline=null;
+            btnClear.Visibility=Visibility.Collapsed;
+            _reviewOnly=false;_importedComparison=null;_economicModeForRun=economic;_applied=false;_applicationRecord=null;_pendingSchemes.Clear();_lastPipeline=null;
             gridCostSchemes.ItemsSource=null;btnApplyScheme.IsEnabled=false;btnExport.IsEnabled=false;
-            _isGenerating=true;panelSlicingInputs.IsEnabled=false;tabConstruction.IsEnabled=false;btnClear.IsEnabled=false;btnClose.IsEnabled=false;
+            _generationCancellation=new System.Threading.CancellationTokenSource();
+            _stopAfterCurrent=false;_isGenerating=true;btnStopCandidates.IsEnabled=true;panelSlicingInputs.IsEnabled=false;tabConstruction.IsEnabled=false;btnClear.IsEnabled=false;
             LoadingOverlay.Visibility=Visibility.Visible;btnGenerate.IsEnabled=false;txtState.Text="正在生成并校验候选…";
             _generationStatus=txtState.Text;
             var runClock=System.Diagnostics.Stopwatch.StartNew();
             var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
-            timer.Tick+=(s,args)=>{txtState.Text=_generationStatus+" · 已用 "+runClock.Elapsed.ToString(@"mm\:ss");txtLoadingProgress.Text=txtState.Text;};timer.Start();
+            timer.Tick+=(s,args)=>{txtState.Text=(_stopAfterCurrent?"停止后续请求，等待当前完成；":"")+_generationStatus+"，已用 "+runClock.Elapsed.ToString(@"mm\:ss");txtLoadingProgress.Text=(_stopAfterCurrent?"正在停止":"服务运行中")+"，已用 "+(int)runClock.Elapsed.TotalSeconds+" 秒";};timer.Start();
             ui.RunInChildThread(async (obj)=>
             {
                 var candidates=new List<SlicingCandidatePreview>();var log=new StringBuilder();
-                var batch=new Cmd_06_ModularSlicing.SlicingBatchPreparation();
+                int attemptsFinished=0;
+                var batches=new[]{new Cmd_06_ModularSlicing.SlicingBatchPreparation(),new Cmd_06_ModularSlicing.SlicingBatchPreparation()};
                 try
                 {
-                    batch.RequireToken(batchInputToken);
+                    foreach(var prepared in batches)prepared.RequireToken(batchInputToken);
                     for(int attempt=0;attempt<attempts;attempt++)
                     {
+                        if(_stopAfterCurrent){log.AppendLine("用户已停止后续候选；本次已完成的结果保留。");break;}
                         // Every candidate in this comparison must refer to the same source model.
                         // Pipeline verifies the current token before accessing shared preparation.
                         int current=attempt;
-                        var timing=new SlicingPerformance{Progress=stage=>Dispatcher.Invoke(()=>{_generationStatus="候选 "+(current+1)+" / "+attempts+"："+stage;txtState.Text=_generationStatus;txtLoadingProgress.Text=_generationStatus;})};
+                        bool special=autoTransport?attempt%2==1:isSpecialTransport;
+                        int modeAttempt=autoTransport?attempt/2:attempt;
+                        string modeName=special?"超宽运输":"常规运输";
+                        var batch=batches[special?1:0];
+                        var timing=new SlicingPerformance{Progress=stage=>Dispatcher.Invoke(()=>{_generationStatus=modeName+"候选 "+(current+1)+" / "+attempts+"："+stage;txtState.Text=_generationStatus;})};
                         var validations=new SlicingValidationQueue();
                         SlicingCandidatePreview completedRow=null;
                         try
                         {
                             Cmd_06_ModularSlicing.ISlicingAlgorithm algorithm;
-                            if(useP5C3)algorithm=new P5C3OnlineAgentAlgorithm(attempt==0?(int?)null:100+attempt);
+                            if(replay1)algorithm=new ExperimentReplay1();
+                            else if(useMilp){_activeAgent=new P5C3OnlineAgentAlgorithm{IsMilp=true,MilpProfile=Newtonsoft.Json.JsonConvert.DeserializeObject<SlicingCostProfile>(Newtonsoft.Json.JsonConvert.SerializeObject(_costProfile),new Newtonsoft.Json.JsonSerializerSettings{ObjectCreationHandling=Newtonsoft.Json.ObjectCreationHandling.Replace}),Cancellation=_generationCancellation.Token};algorithm=_activeAgent;}
+                            else if(useP5C3){_activeAgent=new P5C3OnlineAgentAlgorithm(modeAttempt==0?(int?)null:100+modeAttempt){Cancellation=_generationCancellation.Token};algorithm=_activeAgent;}
                             else if(useP5C2)algorithm=new P5C2PrescribedAlgorithm();
                             else if(useP4B)algorithm=new Cmd_06_ModularSlicing.DrlSlicingAlgorithm(Cmd_06_ModularSlicing.SlicingConfig.P5AApiEndpoint,"p4b_agent_no_fallback",Cmd_06_ModularSlicing.SlicingConfig.P5AModelSha256,true,algorithmLabel);
                             else algorithm=new Cmd_06_ModularSlicing.DrlSlicingAlgorithm();
                             var pipeline=new Cmd_06_ModularSlicing.ModularSlicingPipeline(doc,ui,algorithm,new Cmd_06_ModularSlicing.DefaultScoringStrategy());
-                            pipeline.BatchPreparation=batch;pipeline.Performance=timing;pipeline.ValidationQueue=validations;
-                            pipeline.PreferWholePanels=useP5C3&&economic&&attempt%2==1;
+                            pipeline.Cancellation=_generationCancellation.Token;pipeline.BatchPreparation=batch;pipeline.Performance=timing;pipeline.ValidationQueue=validations;
+                            pipeline.PreferWholePanels=useP5C3&&economic&&modeAttempt%2==1;
                             pipeline.ConstructionLapWidthMm=lapWidth;pipeline.ConstructionLapDepthMm=lapDepth;pipeline.ConstructionParapetHeightMm=parapetHeight;
                             pipeline.FloorConstruction=constructionSettings.Select(f=>f.Copy()).ToList();
-                            var result=await pipeline.ExecuteRankedSchemesAsync(isSpecialTransport,vertGap,slabGap,steelGrade,steelPricePerKg,distanceKm,region,directExistingModel);
+                            var result=await pipeline.ExecuteRankedSchemesAsync(special,vertGap,slabGap,steelGrade,steelPricePerKg,distanceKm,region,directExistingModel);
                             StructuralLayoutHost.RequireSlicingInputUnchanged(doc,directExistingModel,batchInputToken);
                             if(result.ApplyModifications==null)throw new InvalidOperationException(result.Report);
+                            _generationCancellation.Token.ThrowIfCancellationRequested();
                             var data=pipeline.LastSchemeData;
-                            if(candidates.Any(c=>c.SchemeId==data.SchemeId)){log.AppendLine("候选 "+(attempt+1)+" 与已有划分相同，已去重。");continue;}
-                            var row=new SlicingCandidatePreview{Name=attempt==0?"原 Agent 基准方案":"Agent 候选 "+(attempt+1),SchemeId=data.SchemeId,Walls=data.WallCount,Slabs=data.SlabCount,Pipeline=pipeline,Apply=result.ApplyModifications,Report=result.Report};
-                            if(pipeline.PreferWholePanels)row.Name="整板优先候选 "+(attempt+1);
+                            if(candidates.Any(c=>c.TransportMode==modeName&&c.SchemeId==data.SchemeId)){log.AppendLine("候选 "+(attempt+1)+" 与已有划分相同，已去重。");continue;}
+                            var row=new SlicingCandidatePreview{Name=SchemeName(candidates.Count),TransportMode=modeName,SchemeId=data.SchemeId,Walls=data.WallCount,Slabs=data.SlabCount,Pipeline=pipeline,Apply=result.ApplyModifications,Report=result.Report};
+                            if(replay1) row.Name=ExperimentReplay1.Label;
+                            row.Geometry=CaptureCandidateGeometry(data);
+                            if(candidates.Any(c=>c.TransportMode==modeName&&GeometrySignature(c.Geometry)==GeometrySignature(row.Geometry))){log.AppendLine("第 "+(attempt+1)+" 次尝试的构件几何与已有方案相同，未重复展示。");continue;}
+                            row.MilpReceipt=useMilp?_activeAgent.MilpReceipt:null;
+                            row.ReviewSummary=useMilp?_activeAgent.MilpSummary:"上下层配对墙："+data.FinalVerticalPairCount+" 对，最大缝偏差 "+data.FinalMaximumVerticalSeamOffsetMm.ToString("0.###")+" mm；墙板投影协调 "+data.CoordinatedWallSlabProjectionCount+" / "+data.WallSlabProjectionCount+"；边界豁免 "+data.EdgeExemptProjectionCount+"；板宽冲突豁免 "+data.ConflictExemptProjectionCount+"；低于优选板宽 "+data.BelowPreferredSlabPanelCount+" 块。结构承载力未在此验算。";
                             row.OpeningCrossingSeamCount=data.OpeningCrossingSeamCount;
                             if(economic)
                             {
@@ -188,9 +283,11 @@ namespace Axisnetextr
                                 try{row.Quantities=SlicingQuantityCollector.Collect(doc,data,_costProfile,vertGap,slabGap,timing.Begin);}
                                 catch(Exception ex){row.QuantityError="工程量预计算未完成："+ex.Message;row.NodePreviewInput=SlicingQuantityCollector.CaptureDiagnostic(data);}
                             }
+                            _generationCancellation.Token.ThrowIfCancellationRequested();
                             candidates.Add(row);
                             completedRow=row;
                         }
+                        catch(OperationCanceledException){log.AppendLine("本批已停止，未完成方案未加入比较。");break;}
                         catch(SlicingServiceUnavailableException ex)
                         {
                             log.AppendLine("候选 "+(attempt+1)+" 服务异常："+ex.Message);
@@ -200,7 +297,8 @@ namespace Axisnetextr
                         catch(Exception ex){log.AppendLine("候选 "+(attempt+1)+" 未通过："+ex.Message);}
                         finally
                         {
-                            try{await validations.CompleteAsync();}catch(Exception ex){log.AppendLine(ex.Message);if(completedRow!=null)candidates.Remove(completedRow);completedRow=null;}
+                            attemptsFinished++;
+                            try{await validations.CompleteAsync(_generationCancellation.Token);}catch(Exception ex){log.AppendLine(ex.Message);if(completedRow!=null)candidates.Remove(completedRow);completedRow=null;}
                             if(completedRow!=null)
                             {
                                 Dispatcher.Invoke(()=>{
@@ -219,13 +317,16 @@ namespace Axisnetextr
                     {
                         StructuralLayoutHost.RequireSlicingInputUnchanged(doc,directExistingModel,batchInputToken);
                         _candidateLog=log.ToString();RefreshCostComparison();tabEconomics.IsSelected=true;
-                        txtState.Text=candidates.Count>0?"已生成 "+candidates.Count+" 个不同方案，尚未写入模型。":"没有生成可用候选，请查看结果。";
+                        txtState.Text=(_stopAfterCurrent?"已停止，已完成结果保留。":"")+(candidates.Count>0?"已生成 "+candidates.Count+" 个不同方案，尚未写入模型。":"没有生成可用候选，请查看结果。");
                         txtDetails.Text=_candidateLog;
                     });
                 }
                 catch(Exception ex){log.AppendLine("候选生成失败："+ex.Message);Dispatcher.Invoke(()=>{_pendingSchemes.Clear();gridCostSchemes.ItemsSource=null;txtState.Text="候选生成失败："+ex.Message;});}
-                finally{Dispatcher.Invoke(()=>{timer.Stop();_isGenerating=false;panelSlicingInputs.IsEnabled=true;tabConstruction.IsEnabled=true;btnClear.IsEnabled=true;btnClose.IsEnabled=true;
-                    LoadingOverlay.Visibility=Visibility.Collapsed;btnGenerate.IsEnabled=true;ShowSelectedCost();
+                finally{Dispatcher.Invoke(()=>{timer.Stop();_isGenerating=false;_activeAgent=null;btnStopCandidates.IsEnabled=false;panelSlicingInputs.IsEnabled=true;tabConstruction.IsEnabled=true;btnClear.IsEnabled=true;btnClose.IsEnabled=true;
+                    LoadingOverlay.Visibility=Visibility.Collapsed;btnGenerate.IsEnabled=true;CloseWhenIdle();
+                    _transportRunComplete=!_stopAfterCurrent&&attemptsFinished==attempts;
+                    RefreshCostComparison();
+                    if(autoTransport&&_transportRunComplete){var recommended=_pendingSchemes.Where(c=>c.Rank>0).OrderBy(c=>c.Rank).FirstOrDefault();if(recommended!=null)gridCostSchemes.SelectedItem=recommended;}
                     try{var folder=Path.Combine(Path.GetTempPath(),"EasyBIM","slicing-performance");Directory.CreateDirectory(folder);
                         var path=Path.Combine(folder,DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt");File.WriteAllText(path,log.ToString()+"\n整批耗时："+runClock.Elapsed.TotalSeconds.ToString("0.00")+" 秒",Encoding.UTF8);
                         txtDetails.Text=log+"\n耗时记录："+path;}catch(Exception ex){txtDetails.Text=log+"\n耗时记录未保存："+ex.Message;}
@@ -236,8 +337,8 @@ namespace Axisnetextr
         {
             var dialog = new OpenFileDialog
             {
-                Title = "Select an audited P5-C3 whole-building problem",
-                Filter = "P5-C3 building problem (*.json)|*.json",
+                Title = "选择已核验的整栋协同优化划分方案文件",
+                Filter = "整栋协同优化划分文件 (*.json)|*.json",
                 Multiselect = false
             };
             if (dialog.ShowDialog() != true) return;
@@ -248,7 +349,7 @@ namespace Axisnetextr
                 var problem = JObject.Parse(File.ReadAllText(dialog.FileName, Encoding.UTF8));
                 var result = await new P5C3AgentClient().PredictBuildingAsync(problem);
                 var lines = new StringBuilder();
-                lines.AppendLine("P5-C3 whole-building coordinated scheme preview");
+                lines.AppendLine("整栋协同优化划分方案预览");
                 lines.AppendLine("Frozen model: seed757 / step75021");
                 lines.AppendLine("Selected entities: " + result.CandidateByEntityUid.Count);
                 lines.AppendLine("Ten-tier objective: [" + string.Join(", ", result.Objective) + "]");
@@ -260,44 +361,28 @@ namespace Axisnetextr
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Whole-building inference failed: " + ex.Message, "P5-C3", MessageBoxButton.OK, MessageBoxImage.Error);
+                txtState.Text="离线方案未加载。"+ex.Message;
             }
             finally
             {
                 LoadingOverlay.Visibility = Visibility.Collapsed;
-                btnWholeBuildingAgent.IsEnabled = true;
+                btnWholeBuildingAgent.IsEnabled = true;CloseWhenIdle();
             }
         }
         private void btnExport_Click(object sender, RoutedEventArgs e) { ExportCostComparison(); }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)
         {
-            if(_isGenerating)return;
-            if(doc==null||ui==null)return;
-            InvalidateCandidates();
-            ui.RunInMainThread(() =>
-            {
-                using (new Transaction("清理拆分模型"))
-                {
-                    TransManager.TransClose = true;
-                    List<DbElement> toRemove = new List<DbElement>();
-                    foreach (DbElement ele in doc.GetElements(doc.ActiveView2D))
-                    {
-                        if (ele is EbWallPanel || ele is EbSlab || ele is EbWallHole || ele.GetType().Name.Contains("Axis")) toRemove.Add(ele);
-                    }
-                    foreach (var ele in toRemove) doc.RemoveElement(ele);
-                    txtDetails.Text = "清理完成。请重新生成宏观骨架后进行拆分。";
-                    TransManager.TransClose = false;
-                    ui.RedrawAllViews();
-                }
-            });
+            ClearAppliedComponents();
         }
+
+        private void ViewHost_Click(object sender,RoutedEventArgs e) => WorkflowWindows.ViewModel(this);
 
         private void btnClose_Click(object sender, RoutedEventArgs e)
         {
             this.Close();
         }
 
-        protected override void OnClosed(EventArgs e) { _inst = null; base.OnClosed(e); }
+        protected override void OnClosed(EventArgs e) { if(ReferenceEquals(this,_inst))_inst = null; base.OnClosed(e); }
     }
 }

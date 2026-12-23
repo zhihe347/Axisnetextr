@@ -23,13 +23,13 @@ namespace Axisnetextr
                 bool allowZero = Array.IndexOf(allowZeroIndices, i) >= 0;
                 if (ConnectionWorkflowRules.TryPositiveDimension(fields[i].Text, out values[i])
                     || (allowZero && values[i] == 0 && double.TryParse(fields[i].Text, out values[i]) && values[i] == 0)) continue;
-                feedback.Text = labels[i] + (allowZero ? "：请输入不小于 0" : "：请输入大于 0") + " 的有限数值（单位 mm）。模型尚未修改。";
+                feedback.Text = labels[i] + (allowZero ? "不能小于 0 mm。" : "应大于 0 mm。");
                 fields[i].BringIntoView();
                 fields[i].Focus();
                 fields[i].SelectAll();
                 return false;
             }
-            feedback.Text = "参数格式检查通过，正在准备节点布置。";
+            feedback.Text = "正在识别连接位置…";
             return true;
         }
     }

@@ -17,7 +17,7 @@ function Reject($action,$message){$rejected=$false; try{& $action | Out-Null}cat
 $p=[Axisnetextr.RebarProject]::new()
 $p.Model.Fingerprint='model-v1'
 foreach($kind in @('wall','slab')){
- $m=[Axisnetextr.RebarMember]::new(); $m.Uid=$kind; $m.Name=$kind+'-TEST'; $m.Kind=$kind; $m.Floor='1F'; $m.FloorId='floor-1'; $m.Material='C30'; $m.Width=3000; $m.Height=2800; $m.Thickness=200; $m.Geometry=@(0.0,0.0,0.0,3000.0,0.0,0.0)
+ $m=[Axisnetextr.RebarMember]::new(); $m.Uid=$kind; $m.Name=$kind+'-TEST'; $m.Kind=$kind; $m.Floor='1F'; $m.FloorId='floor-1'; $m.Material='C30'; $m.Width=3000; $m.Height=2800; $m.Thickness=200; $m.Geometry=@(0.0,0.0,0.0,3000.0,0.0,0.0);if($kind -eq "slab"){$m.Geometry=@(0,0,3000,3000,0,3000,3000,2800,3000,0,2800,3000)}
  foreach($face in @('A','B')){foreach($direction in @('X','Y')){
   $g=[Axisnetextr.RebarGroup]::new(); $g.Face=$face; $g.Direction=$direction; $g.Diameter=10; $g.Spacing=200; $m.ExistingGroups.Add($g)
  }}
@@ -118,3 +118,18 @@ $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new(700,450,96,96,[Windows.M
 $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
 $stream=[IO.File]::Create((Join-Path $out 'location.png'));try{$encoder.Save($stream)}finally{$stream.Dispose()}
 Write-Output "FINAL TOTAL PASS: $script:count"
+[Axisnetextr.RebarWorkflow]::ApplyGlobalSettings($loaded,'HRB400',25,15)
+Assert (@($loaded.Drafts | Where-Object {$_.SteelGrade -ne 'HRB400'}).Count -eq 0) 'global grade applied'
+foreach($d in $loaded.Drafts){$m=$loaded.Model.Members|Where-Object Uid -eq $d.MemberUid;$expected=if($m.Kind -eq 'wall'){25}else{15};Assert ($d.Cover -eq $expected) 'cover uses member kind'}
+$firstDraft=$loaded.Drafts[0];$firstDraft.ModelFingerprint=$loaded.Model.Fingerprint
+$secondDraft=$loaded.Drafts[1];$secondDraft.ModelFingerprint='old-model'
+$report=[Axisnetextr.RebarWorkflow]::ConfirmFiltered($loaded,[string[]]@($firstDraft.MemberUid,$secondDraft.MemberUid))
+Assert (@(($loaded.Drafts | Where-Object MemberUid -eq $firstDraft.MemberUid).Groups | Where-Object {-not $_.Locked}).Count -eq 0) 'batch confirms current valid draft'
+Assert (($loaded.Drafts | Where-Object MemberUid -eq $secondDraft.MemberUid).ModelFingerprint -eq 'old-model') 'batch does not renew stale draft'
+$vp=$window.GetType().GetField('location3D',$flags).GetValue($window)
+Assert ($vp.Camera -is [Windows.Media.Media3D.OrthographicCamera]) 'embedded 3D has camera'
+Assert ($vp.Children[0].Content.Children.Count -eq 3) 'embedded 3D includes both members and light'
+[Axisnetextr.RebarWorkflow]::Save((Join-Path $out 'global-settings.json'),$loaded)
+$settings=[Axisnetextr.RebarWorkflow]::Load((Join-Path $out 'global-settings.json'))
+Assert ($settings.GlobalSteelGrade -eq 'HRB400' -and $settings.WallCover -eq 25 -and $settings.SlabCover -eq 15) 'global settings persist'
+'PASS global settings, per-kind covers, batch lock, stale exclusion and embedded 3D'

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Threading;
@@ -17,6 +17,7 @@ namespace Axisnetextr
         public StructuralAnalysisProgressWindow()
         {
             InitializeComponent();
+            WorkflowUi.Apply(this);
             // 330px 在 Windows 125%/150% 缩放时会压缩中部内容，导致运行状态栏被裁切。
             // 在代码中设置尺寸，确保旧版 WPF 资源构建方式也能立即生效。
             Width = 560;

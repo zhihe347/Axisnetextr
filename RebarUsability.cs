@@ -10,6 +10,46 @@ namespace Axisnetextr
 {
     public static partial class RebarWorkflow
     {
+        public static void ClassifyMemberSides(RebarModelSnapshot model)
+        {
+            foreach(var floor in model.Members.Where(m=>m.Kind=="wall"&&m.Geometry.Length>=6).GroupBy(m=>m.FloorId))
+            {
+                var walls=floor.ToList();
+                Func<double,double,bool> exposed=(x,y)=>
+                {
+                    for(int ray=0;ray<8;ray++)
+                    {
+                        double rx=Math.Cos(ray*Math.PI/4),ry=Math.Sin(ray*Math.PI/4);bool hit=false;
+                        foreach(var wall in walls)
+                        {
+                            var g=wall.Geometry;double dx=g[3]-g[0],dy=g[4]-g[1],len=Math.Sqrt(dx*dx+dy*dy),det=rx*dy-ry*dx;
+                            if(len<1||Math.Abs(det)<0.0001)continue;
+                            double ax=g[0]-x,ay=g[1]-y,t=(ax*dy-ay*dx)/det,u=(ax*ry-ay*rx)/det;
+                            // Close normal assembly gaps for classification only.
+                            double tolerance=(wall.Thickness/2+20)/len;
+                            if(t>1&&u>=-tolerance&&u<=1+tolerance){hit=true;break;}
+                        }
+                        if(!hit)return true;
+                    }
+                    return false;
+                };
+                foreach(var wall in walls)
+                {
+                    var g=wall.Geometry;double dx=g[3]-g[0],dy=g[4]-g[1],len=Math.Sqrt(dx*dx+dy*dy);
+                    if(len<1){wall.IsExterior=null;continue;}
+                    double x=(g[0]+g[3])/2,y=(g[1]+g[4])/2,offset=wall.Thickness/2+100;
+                    wall.IsExterior=exposed(x-dy/len*offset,y+dx/len*offset)||exposed(x+dy/len*offset,y-dx/len*offset);
+                }
+            }
+        }
+        public static string MemberPrefix(RebarMember m)
+        {
+            if(m.Kind!="wall")return "LB";
+            string side=m.IsExterior.HasValue?(m.IsExterior.Value?"W":"N"):"";
+            bool door=(m.Openings??new List<double[]>()).Any(h=>h.Length==4&&h[1]<=1);
+            bool window=(m.Openings??new List<double[]>()).Any(h=>h.Length==4&&h[1]>1);
+            return side+(door?"M":"")+(window?"C":"")+"Q";
+        }
         public static void EnsureDisplayNumbers(RebarProject p)
         {
             if(p.DisplayNumbers==null)p.DisplayNumbers=new Dictionary<string,string>();
@@ -18,13 +58,20 @@ namespace Axisnetextr
                 .ThenBy(x=>x.Geometry.Length>1?x.Geometry[1]:0).ThenBy(x=>x.Geometry.Length>0?x.Geometry[0]:0).ThenBy(x=>x.Uid,StringComparer.Ordinal))
             {
                 string code;
-                if(!p.DisplayNumbers.TryGetValue(m.Uid,out code))
+                string prefix=MemberPrefix(m)+"-";
+                if(!p.DisplayNumbers.TryGetValue(m.Uid,out code)||!code.StartsWith(prefix,StringComparison.Ordinal))
                 {
-                    string prefix=m.Kind=="wall"?"Q-":"B-";int number=1;
+                    int number=1;
                     while(used.Contains(prefix+number.ToString("D3")))number++;
-                    code=prefix+number.ToString("D3");used.Add(code);p.DisplayNumbers.Add(m.Uid,code);
+                    code=prefix+number.ToString("D3");used.Add(code);p.DisplayNumbers[m.Uid]=code;
                 }
                 m.Name=m.Floor+" · "+code;
+            }
+            foreach(var c in p.Model.Connections.OrderBy(c=>c.FloorId).ThenBy(c=>c.Uid))
+            {
+                string code=RebarNativeDrawings.TypeCode(p,RebarNativeDrawings.PlateTypeKey(c),"GB");
+                p.DisplayNumbers[c.Uid]=code;
+                c.Number=code;
             }
         }
         public static string CreateMissingDrafts(RebarProject p,IEnumerable<string> ids)
@@ -47,16 +94,28 @@ namespace Axisnetextr
     }
     public sealed partial class RebarWorkbenchWindow
     {
-        private void GenerateNativeDrawings()
+        private async void GenerateNativeDrawings()
         {
-            if(busy||generateDrawings==null)return;
-            Run(()=>{
+            if(busy||(generateDrawings==null&&generateDrawingsAsync==null))return;
+            busy=true;shell.IsEnabled=false;
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();string phase="读取模型";
+            string log=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"EasyBIM-drawing-generation.log");
+            Action<string> record=message=>{try{System.IO.File.AppendAllText(log,DateTime.Now.ToString("s")+" "+elapsed.ElapsedMilliseconds+"ms "+message+Environment.NewLine);}catch{}};
+            record("开始出图；插件 "+typeof(RebarWorkbenchWindow).Assembly.Location);
+            var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+            timer.Tick+=(s,e)=>ShowProgress(phase+" · 已用 "+elapsed.Elapsed.ToString(@"mm\:ss"));timer.Start();
+            try{
+                ShowProgress(phase);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
                 CommitDraftIfNeeded();RefreshSnapshot();
                 string floor=floors.SelectedItem as string;
-                busy=true;shell.IsEnabled=false;
-                try{string result=generateDrawings(Project,floor=="全部楼层"?null:floor);dirty=true;SetStatus(result);}
-                finally{busy=false;shell.IsEnabled=true;}
-            });
+                int revision=Project.Revision;
+                string result=generateDrawingsAsync!=null?await generateDrawingsAsync(Project,floor=="全部楼层"?null:floor,v=>{phase=v;ShowProgress(v);record(v);}):generateDrawings(Project,floor=="全部楼层"?null:floor);
+                dirty|=revision!=Project.Revision;SetStatus(result+" 用时 "+elapsed.Elapsed.ToString(@"mm\:ss"));
+                record("完成："+result);
+            }
+            catch(Exception ex){record("失败："+ex);SetStatus("出图失败（"+phase+"）："+ex.Message+"\n诊断日志："+log);}
+            finally{timer.Stop();busy=false;shell.IsEnabled=true;}
         }
         private void SuggestMappings()
         {
@@ -77,15 +136,9 @@ namespace Axisnetextr
         }
         private readonly Canvas location=new Canvas{Background=Brushes.White,ClipToBounds=true};
         private readonly TextBlock locationInfo=Text("选择构件查看位置",11);
-        private Window locationWindow;
         private void OpenLocation()
         {
-            if(locationWindow!=null){locationWindow.Activate();DrawLocation();return;}
-            var panel=new DockPanel{Margin=new Thickness(16)};
-            DockPanel.SetDock(locationInfo,Dock.Top);panel.Children.Add(locationInfo);panel.Children.Add(location);
-            locationWindow=new Window{Title="构件在项目中的位置",Width=800,Height=620,MinWidth=400,MinHeight=350,Owner=this,Content=panel,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-            locationWindow.Closed+=(s,e)=>{panel.Children.Clear();locationWindow=null;};
-            locationWindow.Show();DrawLocation();
+            DrawLocation3D();location3D.Focus();
         }
         private void CreateMissingDrafts()
         {
@@ -98,6 +151,7 @@ namespace Axisnetextr
         }
         private void DrawLocation()
         {
+            DrawLocation3D();
             location.Children.Clear();locationInfo.Text="请选择构件。";
             if(selected==null||location.ActualWidth<10||location.ActualHeight<10)return;
             var rows=Project.Model.Members.Where(m=>m.FloorId==selected.FloorId&&m.Geometry.Length>=6).ToList();

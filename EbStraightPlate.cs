@@ -20,7 +20,16 @@ namespace Axisnetextr
     {
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 9; } }
+        public override int Version { get { return 11; } }
+        // Legacy templates retain their extra boolean-cut allowance. The new
+        // constraint workflow explicitly sets zero so physical groove extents
+        // equal the checked plate height plus the two 20 mm groove margins.
+        private double grooveAxialOvercutMm=10;
+        [Browsable(false)] public double GrooveAxialOvercutMm
+        {
+            get{return grooveAxialOvercutMm;}
+            set{if(double.IsNaN(value)||double.IsInfinity(value)||value<0)throw new ArgumentOutOfRangeException(nameof(value));grooveAxialOvercutMm=value;NotifyRefresh();}
+        }
 
         [Browsable(false)]
         public bool Suppress2D { get; set; } = false;
@@ -97,6 +106,18 @@ namespace Axisnetextr
         [Category("3. 隐藏属性"), Browsable(false)] public double GapStart { get { return _gapStart; } set { _gapStart = value; NotifyRefresh(); } }
         [Category("3. 隐藏属性"), Browsable(false)] public double GapEnd { get { return _gapEnd; } set { _gapEnd = value; NotifyRefresh(); } }
         [Category("3. 隐藏属性"), Browsable(false)] public List<double> CustomZOffsets { get; set; } = new List<double>();
+        [Browsable(false)] public List<double> CustomRightZOffsets { get; set; } = new List<double>();
+        [Browsable(false)] public double SecondGapStart { get; set; }
+        [Browsable(false)] public double SecondGapEnd { get; set; }
+        [Browsable(false)] public double ThroughWallThickness { get; set; }
+        [Browsable(false)] public bool IsContinuousWallBackingPlate { get; set; }
+
+        internal IReadOnlyList<double> GetBoltZOffsets(bool right)
+        {
+            if (right && CustomRightZOffsets?.Count > 0) return CustomRightZOffsets;
+            if (CustomZOffsets?.Count > 0) return CustomZOffsets;
+            return new[] { -PlateHeight / 4, PlateHeight / 4 };
+        }
         #endregion
 
         public EbStraightPlate() { _if3D = true; this.ColorIndex = 4; }
@@ -134,10 +155,12 @@ namespace Axisnetextr
         }
 
         // 核心修改：生成包含凹槽与穿透螺栓孔的集合
-        public List<Solid> GetCutSolids3D()
+        public List<Solid> GetCutSolids3D() { return BuildCutSolids3D(false); }
+        public List<Solid> GetDrawingCutSolids3D() { return BuildCutSolids3D(true); }
+        private List<Solid> BuildCutSolids3D(bool includeLightweight)
         {
             List<Solid> solids = new List<Solid>();
-            if (LightweightMode) return solids;
+            if (LightweightMode && !includeLightweight) return solids;
             if (ConPts.Count < 3) return solids;
 
             DbPt center = ConPts[0];
@@ -146,20 +169,21 @@ namespace Axisnetextr
 
             // 1. 生成原本的浅凹槽
             double E = GrooveExtension; double gHeight = PlateHeight + 2 * E;
-            double botZ = ConPts[0].Z - gHeight / 2.0 - 10.0;
+            double botZ = ConPts[0].Z - gHeight / 2.0 - GrooveAxialOvercutMm;
             List<DbPt> profilePts = GetCutPts2D(botZ);
             if (profilePts.Count > 0)
             {
-                solids.Add(new Solid(profilePts, gHeight + 20.0, new DbPt(0, 0, 1)));
+                solids.Add(new Solid(profilePts, gHeight + 2*GrooveAxialOvercutMm, new DbPt(0, 0, 1)));
             }
 
-            // 2. 生成向墙体内部穿透的螺栓孔 (深度固定为 400.0，确保穿透任何常规墙板)
+            // 对穿配板按墙板厚度开孔。既有连接保留原有切孔深度。
             double G = GrooveDepth;
+            double depth = ThroughWallThickness > G ? ThroughWallThickness - G + 1 : 400.0;
             double[] x_offs = { -LeftBolt, RightBolt };
-            foreach (double x in x_offs)
+            for (int column = 0; column < x_offs.Length; column++)
             {
-                double[] finalZOffs = (CustomZOffsets != null && CustomZOffsets.Count > 0) ? CustomZOffsets.ToArray() : new[] { -PlateHeight * 0.25, PlateHeight * 0.25 };
-                foreach (double zOff in finalZOffs)
+                double x = x_offs[column];
+                foreach (double zOff in GetBoltZOffsets(column == 1))
                 {
                     DbPt hc = new DbPt(center.X + dir.X * x + norm.X * G, center.Y + dir.Y * x + norm.Y * G, center.Z + zOff);
                     List<DbPt> hProf = new List<DbPt>(16);
@@ -169,8 +193,7 @@ namespace Axisnetextr
                         double a = 2 * Math.PI * i / 16.0;
                         hProf.Add(new DbPt(hc.X + tDir.X * (BoltDiameter / 2) * Math.Cos(a), hc.Y + tDir.Y * (BoltDiameter / 2) * Math.Cos(a), hc.Z + (BoltDiameter / 2) * Math.Sin(a)));
                     }
-                    // 以500深度沿法线切入墙体
-                    solids.Add(new Solid(hProf, 400.0, norm));
+                    solids.Add(new Solid(hProf, depth, norm));
                 }
             }
             return solids;
@@ -207,7 +230,7 @@ namespace Axisnetextr
             Lines.Add(new DbLine(e1, e2) { ColorIndex = 3 });
             Lines.Add(new DbLine(e2, p2) { ColorIndex = 3 });
 
-            Action<DbPt, DbPt, double, double> DrawSegmentedInnerEdge = (st, ed, gStartProj, gEndProj) => {
+            Action<DbPt, DbPt> DrawSegmentedInnerEdge = (st, ed) => {
                 double proj_st = (st.X - center.X) * dir.X + (st.Y - center.Y) * dir.Y;
                 double proj_ed = (ed.X - center.X) * dir.X + (ed.Y - center.Y) * dir.Y;
 
@@ -217,24 +240,26 @@ namespace Axisnetextr
                     DbPt ptTemp = st; st = ed; ed = ptTemp;
                 }
 
-                double clampedGapStart = Math.Max(proj_st, Math.Min(proj_ed, gStartProj));
-                double clampedGapEnd = Math.Max(proj_st, Math.Min(proj_ed, gEndProj));
-
                 Func<double, DbPt> GetPtAtProj = (p) => {
                     if (Math.Abs(proj_ed - proj_st) < 0.001) return st;
                     double t = (p - proj_st) / (proj_ed - proj_st);
                     return new DbPt(st.X + (ed.X - st.X) * t, st.Y + (ed.Y - st.Y) * t, z);
                 };
 
-                DbPt pA = GetPtAtProj(clampedGapStart);
-                DbPt pB = GetPtAtProj(clampedGapEnd);
-
-                if (clampedGapStart > proj_st + 0.1) Lines.Add(new DbLine(st, pA) { ColorIndex = 2 });
-                if (clampedGapEnd > clampedGapStart + 0.1) Lines.Add(new DbLine(pA, pB) { ColorIndex = 4 });
-                if (proj_ed > clampedGapEnd + 0.1) Lines.Add(new DbLine(pB, ed) { ColorIndex = 2 });
+                double cursor = proj_st;
+                foreach (var gap in new[] { (Start: GapStart, End: GapEnd), (Start: SecondGapStart, End: SecondGapEnd) })
+                {
+                    double start = Math.Max(cursor, Math.Min(proj_ed, gap.Start));
+                    double end = Math.Min(proj_ed, gap.End);
+                    if (end <= start + 0.1) continue;
+                    if (start > cursor + 0.1) Lines.Add(new DbLine(GetPtAtProj(cursor), GetPtAtProj(start)) { ColorIndex = 2 });
+                    Lines.Add(new DbLine(GetPtAtProj(start), GetPtAtProj(end)) { ColorIndex = 4 });
+                    cursor = end;
+                }
+                if (proj_ed > cursor + 0.1) Lines.Add(new DbLine(GetPtAtProj(cursor), ed) { ColorIndex = 2 });
             };
 
-            DrawSegmentedInnerEdge(p3, p2, GapStart, GapEnd);
+            DrawSegmentedInnerEdge(p3, p2);
 
             double bRad = BoltDiameter / 2.0;
 
@@ -265,6 +290,7 @@ namespace Axisnetextr
             profilePts.Add(p0); profilePts.Add(p1); profilePts.Add(p2); profilePts.Add(p3);
 
             Solid plateSolid = new Solid(profilePts, PlateHeight, new DbPt(0, 0, 1));
+            var drillTools = new List<Solid>();
 
             if (LightweightMode)
             {
@@ -275,10 +301,10 @@ namespace Axisnetextr
 
             double[] x_offs = { -LeftBolt, RightBolt };
 
-            foreach (double x in x_offs)
+            for (int column = 0; column < x_offs.Length; column++)
             {
-                double[] finalZOffs = (CustomZOffsets != null && CustomZOffsets.Count > 0) ? CustomZOffsets.ToArray() : new[] { -PlateHeight * 0.25, PlateHeight * 0.25 };
-                foreach (double zOff in finalZOffs)
+                double x = x_offs[column];
+                foreach (double zOff in GetBoltZOffsets(column == 1))
                 {
                     DbPt hc = new DbPt(center.X + dir.X * x + norm.X * (G - T / 2.0), center.Y + dir.Y * x + norm.Y * (G - T / 2.0), center.Z + zOff);
                     List<DbPt> hProf = new List<DbPt>(16);
@@ -289,13 +315,10 @@ namespace Axisnetextr
                         hProf.Add(new DbPt(hc.X + tDir.X * (BoltDiameter / 2) * Math.Cos(a) - norm.X * 10, hc.Y + tDir.Y * (BoltDiameter / 2) * Math.Cos(a) - norm.Y * 10, hc.Z + (BoltDiameter / 2) * Math.Sin(a)));
                     }
                     Solid holeSolid = new Solid(hProf, T + 20, norm);
-                    if (plateSolid != null && holeSolid != null)
-                    {
-                        try { Solid res = TDMath.GetSubSolid(plateSolid, holeSolid); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
-                    }
+                    drillTools.Add(holeSolid);
                 }
             }
-            _solid = plateSolid;
+            _solid = CompleteNativeQuantityEvaluator.DrillPlate(plateSolid, drillTools, UniqueId);
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
@@ -314,6 +337,12 @@ namespace Axisnetextr
             bw.Write(LayoutUpperWallUid ?? "");
             bw.Write(LayoutSignature ?? "");
             bw.Write(LayoutAssemblyId ?? "");
+            bw.Write(GrooveAxialOvercutMm);
+            bw.Write(CustomRightZOffsets?.Count ?? 0);
+            if (CustomRightZOffsets != null) foreach (double value in CustomRightZOffsets) bw.Write(value);
+            bw.Write(SecondGapStart); bw.Write(SecondGapEnd);
+            bw.Write(ThroughWallThickness);
+            bw.Write(IsContinuousWallBackingPlate);
         }
 
         public override void DataLoad(BinaryReader br)
@@ -345,6 +374,17 @@ namespace Axisnetextr
                 LeftW = 120.0; RightW = 120.0; LeftBolt = 72.0; RightBolt = 72.0;
             }
 
+            grooveAxialOvercutMm=ver>=10?br.ReadDouble():10;
+            if(double.IsNaN(grooveAxialOvercutMm)||double.IsInfinity(grooveAxialOvercutMm)||grooveAxialOvercutMm<0)throw new InvalidDataException("Invalid groove axial overcut");
+            if (ver >= 11)
+            {
+                int count = br.ReadInt32();
+                CustomRightZOffsets = new List<double>();
+                for (int i = 0; i < count; i++) CustomRightZOffsets.Add(br.ReadDouble());
+                SecondGapStart = br.ReadDouble(); SecondGapEnd = br.ReadDouble();
+                ThroughWallThickness = br.ReadDouble();
+                IsContinuousWallBackingPlate = br.ReadBoolean();
+            }
             _if3D = true;
             if (ConPts != null && ConPts.Count >= 3)
             {
@@ -383,11 +423,16 @@ namespace Axisnetextr
             ele.GapStart = GapStart; ele.GapEnd = GapEnd;
             ele.Suppress2D = this.Suppress2D;
             ele.CustomZOffsets = CustomZOffsets == null ? new List<double>() : new List<double>(CustomZOffsets);
+            ele.CustomRightZOffsets = CustomRightZOffsets == null ? new List<double>() : new List<double>(CustomRightZOffsets);
+            ele.SecondGapStart = SecondGapStart; ele.SecondGapEnd = SecondGapEnd;
+            ele.ThroughWallThickness = ThroughWallThickness;
+            ele.IsContinuousWallBackingPlate = IsContinuousWallBackingPlate;
             ele.LightweightMode = LightweightMode;
             ele.LayoutSourceWallUid = LayoutSourceWallUid;
             ele.LayoutUpperWallUid = LayoutUpperWallUid;
             ele.LayoutSignature = LayoutSignature;
             ele.LayoutAssemblyId = LayoutAssemblyId;
+            ele.grooveAxialOvercutMm=grooveAxialOvercutMm;
             if (changeUid) ele.UniqueId = Guid.NewGuid().ToString();
             return ele;
         }
@@ -398,6 +443,7 @@ namespace Axisnetextr
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
@@ -423,6 +469,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;

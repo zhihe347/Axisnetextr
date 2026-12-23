@@ -499,6 +499,7 @@ namespace Axisnetextr
                 string[] candidates = new[]
                 {
                     string.IsNullOrWhiteSpace(configuredRoot) ? null : Path.Combine(configuredRoot, RulesetFileName),
+                    Path.Combine(Path.GetDirectoryName(typeof(P1ContractBridge).Assembly.Location), "Contracts", "P1", RulesetFileName),
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Contracts", "P1", RulesetFileName),
                     @"F:\PrecastSplitting\research_artifacts\01_problem_definition\contracts\panelization-v1\ruleset-wall-p1-cn-v1.json",
                 };
@@ -580,7 +581,7 @@ namespace Axisnetextr
         {
             string root = Environment.GetEnvironmentVariable("PRECAST_P1_AUDIT_ROOT");
             if (string.IsNullOrWhiteSpace(root))
-                root = @"F:\PrecastSplitting\results\p1_runtime";
+                root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EasyBIM-WallPanel","logs","p1_runtime");
             string directory = Path.Combine(root, DateTime.UtcNow.ToString("yyyy-MM-dd"));
             Directory.CreateDirectory(directory);
             string fileName = auditId + "." + outputKind + "." + suffix + ".json";

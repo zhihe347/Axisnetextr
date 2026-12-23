@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using Axisnetextr;
 class Program {
@@ -14,7 +14,8 @@ class Program {
  return p;
  }
  static void Ready(ArchitecturalProject p){ArchitecturalWorkflow.ConfirmArchitecture(p);ArchitecturalWorkflow.Generate(p);foreach(var c in p.Choices){c.Accepted=true;c.ReviewNote="仅测试夹具";}p.EngineeringReview="仅测试确认，不是工程结果";}
- static void Main(){
+ static void Main(){try{RunAll();}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}}
+ static void RunAll(){
  var p=Sample();
  Check(!ArchitecturalWorkflow.ArchitectureCurrent(p),"draft cannot generate");
  Check(ArchitecturalWorkflow.Validate(p).Count==0,"reviewed architectural fixture valid with unknown design parameters");
@@ -94,5 +95,10 @@ class Program {
  TopologyChecks.Run();
  FloorSyncChecks.Run();
  CornerPanelChecks.Run();
+ WorkflowEditingChecks.Run();
+ DrawingInteractionChecks.Run();
+ ElevationRecognitionChecks.Run();
+ EngineeringChecks.Run();
+ RegionChecks.Run();
  }
 }

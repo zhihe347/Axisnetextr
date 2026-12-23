@@ -64,7 +64,7 @@ namespace Axisnetextr
             LoadingOverlay.Visibility = Visibility.Visible;
             SetActionButtonsEnabled(false);
             string originalTitle = Title;
-            PumpLayoutUi(1, incremental ? "正在比较模型指纹并定位修改区域" : "正在准备快速墙—楼板—墙连接布置");
+            PumpLayoutUi(1, incremental ? "检查变更的墙板和楼板" : "计算复合节点位置");
 
             string res = "";
             try
@@ -74,7 +74,8 @@ namespace Axisnetextr
                     TransManager.TransClose = true;
                     Cmd_10_WallSlabJoint.WallSlabEngine engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui, PumpLayoutUi);
                     var savedNodes=SlicingEconomicApplication.NodesFor(doc);
-                    res = engine.ExecuteLayout(strW, strH, lw, leg, thick, dia, edge, savedNodes?.GrooveExtension ?? 20.0, savedNodes?.GrooveDepth ?? 20.0, hDepth, true, incremental);
+                    res = engine.ExecuteLayout(strW, strH, lw, leg, thick, dia, edge,
+                        savedNodes?.GrooveExtension ?? 20.0, savedNodes?.GrooveDepth ?? 20.0, hDepth, false, incremental);
                     ui.RedrawAllViews();
                 }
             }
@@ -106,7 +107,7 @@ namespace Axisnetextr
                 {
                     TransManager.TransClose = true;
                     var engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui, PumpLayoutUi);
-                    result = engine.GenerateDetailedSolids();
+                    result = engine.RepairConnectionSolids();
                 }
             }
             catch (Exception ex) { result = "精细实体生成失败：" + ex.Message; }
@@ -132,18 +133,10 @@ namespace Axisnetextr
 
         private void PumpLayoutUi(int percent, string message)
         {
-            Title = $"墙-板-墙连接：正在布置 {percent}%";
+            Title = $"墙板与楼板连接  {percent}%";
             txtProgress.Text = message;
             layoutProgress.Value = percent;
-            txtDetails.Text = $"运行状态：{message}\n进度：{percent}%\n\n请保持 EasyBIM 与本窗口打开。";
-            LoadingOverlay.UpdateLayout();
-            var frame = new DispatcherFrame();
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new DispatcherOperationCallback(state =>
-            {
-                ((DispatcherFrame)state).Continue = false;
-                return null;
-            }), frame);
-            Dispatcher.PushFrame(frame);
+            ConnectionPlacementUi.Render();
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)
@@ -194,12 +187,6 @@ namespace Axisnetextr
                             if (ele is EbSlab s)
                             {
                                 s.Activate(); s.CalSolid();
-                                try
-                                {
-                                    var method = s.GetType().GetMethod("ApplySlabPlateCut");
-                                    if (method != null) method.Invoke(s, null);
-                                }
-                                catch { }
                             }
                         }
                     }

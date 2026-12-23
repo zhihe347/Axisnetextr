@@ -1,0 +1,636 @@
+{
+  "GlobalSteelGrade": "HRB400",
+  "DrawingTypeNumbers": {
+    "GB430a19121cd7ccb1ac2880e955f170ea6297bcd6753addd7689bc292ba72ecc0": "GB-001"
+  },
+  "WallCover": 25.0,
+  "SlabCover": 15.0,
+  "WallOuterDirection": "",
+  "SlabTopOuterDirection": "",
+  "SlabBottomOuterDirection": "",
+  "RebarLayerGap": 0.0,
+  "DrawingRuns": [],
+  "DisplayNumbers": {
+    "slab": "LB-001",
+    "wall": "Q-001",
+    "plate-1": "GB-001"
+  },
+  "SchemaVersion": "easybim-rebar-workspace/1.0",
+  "Id": "18af2aedb06c475d817f5e31702547f5",
+  "Name": "墙板、楼板配筋方案",
+  "DesignNotes": "",
+  "Revision": 10,
+  "Model": {
+    "Fingerprint": "model-v1",
+    "Members": [
+      {
+        "SurfaceTriangles": [],
+        "IsExterior": null,
+        "DetailParameters": null,
+        "Openings": [],
+        "Uid": "slab",
+        "Name": "1F · LB-001",
+        "Floor": "1F",
+        "FloorId": "floor-1",
+        "Kind": "slab",
+        "Material": "C30",
+        "Width": 3000.0,
+        "Height": 2800.0,
+        "Thickness": 200.0,
+        "Geometry": [
+          0.0,
+          0.0,
+          3000.0,
+          3000.0,
+          0.0,
+          3000.0,
+          3000.0,
+          2800.0,
+          3000.0,
+          0.0,
+          2800.0,
+          3000.0
+        ],
+        "ExistingGroups": [
+          {
+            "Face": "A",
+            "Direction": "X",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          },
+          {
+            "Face": "A",
+            "Direction": "Y",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          },
+          {
+            "Face": "B",
+            "Direction": "X",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          },
+          {
+            "Face": "B",
+            "Direction": "Y",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          }
+        ]
+      },
+      {
+        "SurfaceTriangles": [],
+        "IsExterior": null,
+        "DetailParameters": null,
+        "Openings": [],
+        "Uid": "wall",
+        "Name": "1F · Q-001",
+        "Floor": "1F",
+        "FloorId": "floor-1",
+        "Kind": "wall",
+        "Material": "C30",
+        "Width": 3000.0,
+        "Height": 2800.0,
+        "Thickness": 200.0,
+        "Geometry": [
+          0.0,
+          0.0,
+          0.0,
+          3000.0,
+          0.0,
+          0.0
+        ],
+        "ExistingGroups": [
+          {
+            "Face": "A",
+            "Direction": "X",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          },
+          {
+            "Face": "A",
+            "Direction": "Y",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          },
+          {
+            "Face": "B",
+            "Direction": "X",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          },
+          {
+            "Face": "B",
+            "Direction": "Y",
+            "Diameter": 10.0,
+            "Spacing": 200.0,
+            "CentreDepth": null,
+            "Locked": false
+          }
+        ]
+      }
+    ],
+    "Connections": [
+      {
+        "SurfaceTriangles": [],
+        "Number": "GB-001",
+        "GrooveTriangles": [],
+        "FloorId": null,
+        "Geometry": [],
+        "Uid": "plate-1",
+        "Floor": "1F",
+        "Type": "TEST plate",
+        "Parameters": "{\"Width\":200,\"Height\":300,\"Thickness\":10}"
+      }
+    ]
+  },
+  "Batches": [
+    {
+      "Id": "6890898643a04bac9cdb6778cd0929bb",
+      "FileName": "test.json",
+      "FileSha256": "0f904d82af5ac13e6f2eb58e928a127c8f820a06f4328b2f38cf5f12acc3dd62",
+      "ImportedUtc": "2026-10-14T17:13:11.2214705Z",
+      "ObservedModelFingerprint": "model-v1",
+      "SourceSchema": "easybim-external-forces/1.0",
+      "SourceSoftware": "TEST ONLY",
+      "SourceModelId": "test",
+      "SourceRevision": "r1",
+      "SignConvention": "TEST convention",
+      "MappingFingerprint": "model-v1",
+      "Mappings": [
+        {
+          "ExternalId": "ext-wall",
+          "ModelUid": "wall"
+        },
+        {
+          "ExternalId": "ext-slab",
+          "ModelUid": "slab"
+        }
+      ],
+      "Members": [
+        {
+          "EasyBimUidReference": "wall",
+          "Uid": "ext-wall",
+          "Kind": "wall",
+          "FaceDefinition": "TEST A=+Z",
+          "LocalX": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "LocalY": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "LocalZ": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Values": [
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Nx",
+              "Value": -100.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Ny",
+              "Value": 20.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Nxy",
+              "Value": -5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Mx",
+              "Value": -2000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "My",
+              "Value": 3000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Mxy",
+              "Value": -1000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Qx",
+              "Value": 5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Qy",
+              "Value": 6.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Nx",
+              "Value": -100.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Ny",
+              "Value": 20.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Nxy",
+              "Value": -5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Mx",
+              "Value": -2000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "My",
+              "Value": 3000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Mxy",
+              "Value": -1000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Qx",
+              "Value": 5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Qy",
+              "Value": 6.0,
+              "Unit": "N/mm"
+            }
+          ]
+        },
+        {
+          "EasyBimUidReference": "slab",
+          "Uid": "ext-slab",
+          "Kind": "slab",
+          "FaceDefinition": "TEST A=+Z",
+          "LocalX": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "LocalY": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "LocalZ": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Values": [
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Nx",
+              "Value": -100.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Ny",
+              "Value": 20.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Nxy",
+              "Value": -5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Mx",
+              "Value": -2000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "My",
+              "Value": 3000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Mxy",
+              "Value": -1000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Qx",
+              "Value": 5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "ULS-01",
+              "LimitState": "ULS",
+              "Section": "section-01",
+              "Component": "Qy",
+              "Value": 6.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Nx",
+              "Value": -100.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Ny",
+              "Value": 20.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Nxy",
+              "Value": -5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Mx",
+              "Value": -2000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "My",
+              "Value": 3000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Mxy",
+              "Value": -1000.0,
+              "Unit": "N"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Qx",
+              "Value": 5.0,
+              "Unit": "N/mm"
+            },
+            {
+              "Combination": "SLS-characteristic-01",
+              "LimitState": "SLS-characteristic",
+              "Section": "section-01",
+              "Component": "Qy",
+              "Value": 6.0,
+              "Unit": "N/mm"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "SelectedBatchId": "6890898643a04bac9cdb6778cd0929bb",
+  "Drafts": [
+    {
+      "MemberUid": "slab",
+      "ModelFingerprint": "old-model",
+      "Note": "来源：模型已有配筋参数；未按内力设计，未完成规范验算。",
+      "Cover": 15.0,
+      "SteelGrade": "HRB400",
+      "Groups": [
+        {
+          "Face": "A",
+          "Direction": "X",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": false
+        },
+        {
+          "Face": "A",
+          "Direction": "Y",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": false
+        },
+        {
+          "Face": "B",
+          "Direction": "X",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": false
+        },
+        {
+          "Face": "B",
+          "Direction": "Y",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": false
+        }
+      ],
+      "UpdatedUtc": "2026-10-14T17:13:13.5472760Z"
+    },
+    {
+      "MemberUid": "wall",
+      "ModelFingerprint": "model-v1",
+      "Note": "",
+      "Cover": 25.0,
+      "SteelGrade": "HRB400",
+      "Groups": [
+        {
+          "Face": "A",
+          "Direction": "X",
+          "Diameter": 12.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": true
+        },
+        {
+          "Face": "A",
+          "Direction": "Y",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": true
+        },
+        {
+          "Face": "B",
+          "Direction": "X",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": true
+        },
+        {
+          "Face": "B",
+          "Direction": "Y",
+          "Diameter": 10.0,
+          "Spacing": 200.0,
+          "CentreDepth": null,
+          "Locked": true
+        }
+      ],
+      "UpdatedUtc": "2026-10-14T17:13:13.7898634Z"
+    }
+  ],
+  "Sheets": [
+    {
+      "Number": "R-0001",
+      "Kind": "结构布置图",
+      "TargetUid": "floor-1",
+      "Title": "1F · 结构布置",
+      "ModelFingerprint": "model-v1",
+      "DraftFingerprint": "",
+      "Note": ""
+    },
+    {
+      "Number": "R-0002",
+      "Kind": "构件配筋三视图",
+      "TargetUid": "wall",
+      "Title": "1F · Q-001 · 配筋三视图",
+      "ModelFingerprint": "model-v1",
+      "DraftFingerprint": "bd0ae08c9e16134456ebc10f7c76dce7da7a30f0c71f88ac85c462e35697630e",
+      "Note": ""
+    },
+    {
+      "Number": "R-0003",
+      "Kind": "构件配筋三视图",
+      "TargetUid": "slab",
+      "Title": "1F · LB-001 · 配筋三视图",
+      "ModelFingerprint": "model-v1",
+      "DraftFingerprint": "",
+      "Note": ""
+    },
+    {
+      "Number": "R-0004",
+      "Kind": "节点大样图",
+      "TargetUid": "plate-1",
+      "Title": "GB-001 · TEST plate · 节点大样",
+      "ModelFingerprint": "model-v1",
+      "DraftFingerprint": "",
+      "Note": ""
+    },
+    {
+      "Number": "R-0005",
+      "Kind": "钢板尺寸图",
+      "TargetUid": "plate-1",
+      "Title": "GB-001 · TEST plate · 钢板尺寸",
+      "ModelFingerprint": "model-v1",
+      "DraftFingerprint": "",
+      "Note": ""
+    }
+  ],
+  "NextSheetNumber": 6,
+  "History": [
+    "2026-10-14T17:13:11.3616263Z 接入外部内力批次：test.json；构件对应待确认，未执行配筋设计。",
+    "2026-10-14T17:13:11.4794310Z 保存外部构件与模型对应：2 项（不代表结构校核通过）。",
+    "2026-10-14T17:13:11.5300741Z 保存构件配筋草案：wall-TEST（未完成规范验算，未写入承力模型）。",
+    "2026-10-14T17:13:11.5335949Z 保存构件配筋草案：wall-TEST（未完成规范验算，未写入承力模型）。",
+    "2026-10-14T17:13:11.5511638Z 更新四类图纸目录；保留既有图号，未生成 DWG。",
+    "2026-10-14T17:13:11.5580481Z 更新四类图纸目录；保留既有图号，未生成 DWG。",
+    "2026-10-14T17:13:13.5472760Z 保存构件配筋草案：1F · LB-001（未完成规范验算，未写入承力模型）。",
+    "2026-10-14T17:13:13.7700971Z 统一更新钢筋等级及墙板/楼板保护层；保留直径间距锁定及旧草案版本。",
+    "2026-10-14T17:13:13.7898634Z 保存构件配筋草案：1F · Q-001（未完成规范验算，未写入承力模型）。"
+  ]
+}

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -38,7 +38,7 @@ namespace Axisnetextr
                 {
                     if (instance != null && !ReferenceEquals(instance.document, data.Document))
                     {
-                        if (instance.IsBusy) return;
+                        if (instance.IsBusy) { instance.Activate(); return; }
                         instance.Close();
                     }
                     if (instance == null)
@@ -49,14 +49,15 @@ namespace Axisnetextr
                     if (!instance.IsBusy) instance.navigation.SelectedIndex = page;
                     instance.Activate();
                 }
-                catch (Exception ex) { MessageBox.Show("节点面板打开失败：" + ex.Message, "连接节点"); }
+                catch (Exception ex) { MessageBox.Show("连接布置未打开。" + ex.Message, "连接节点"); }
             });
         }
 
         private ConnectionLayoutWindow(ExternalCommandData data)
         {
+            WorkflowUi.Apply(this);
             document = data.Document;
-            Title = "连接节点 · 布置工作台";
+            Title = "连接布置";
             Width = 1140; Height = 800; MinWidth = 900; MinHeight = 540;
             FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 13;
             Background = Brushes.White;
@@ -64,18 +65,19 @@ namespace Axisnetextr
             if (Application.Current != null) Owner = Application.Current.MainWindow;
             panes = new ConnectionLayoutPane[] { new PlugIn_LBoltLayout(data), new PlugIn_BoltLayout(data), new PlugIn_SlabBoltLayout(data), new PlugIn_WallSlabJoint(data) };
             var root = new DockPanel { Background = Brushes.White }; Content = root;
-            var header = new StackPanel { Margin = new Thickness(24, 18, 24, 18) };
-            header.Children.Add(new TextBlock { Text = "连接节点布置", FontSize = 25, FontWeight = FontWeights.SemiBold });
-            header.Children.Add(new TextBlock { Text = "选择节点类型 → 调整构造参数 → 自动布置与检查", Margin = new Thickness(0, 8, 0, 0), Foreground = Brushes.SlateGray });
-            DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
-            var side = new DockPanel { Width = 216, Margin = new Thickness(12, 0, 0, 0) };
+            var side = new DockPanel { Width = 184, Margin = new Thickness(10, 12, 8, 10) };
             DockPanel.SetDock(side, Dock.Left); root.Children.Add(side);
-            var help = new TextBlock { Text = "切换类型保留本次参数。\n布置范围随节点类型显示。\n生成后请在模型中检查位置。", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SlateGray, Margin = new Thickness(12, 16, 12, 24), LineHeight = 23 };
-            DockPanel.SetDock(help, Dock.Bottom); side.Children.Add(help);
+            var heading = new TextBlock { Text="连接布置", FontSize=20, FontWeight=FontWeights.SemiBold, Margin=new Thickness(10,0,6,14) };
+            DockPanel.SetDock(heading,Dock.Top);
+            side.Children.Add(heading);
+            var next = new StackPanel {Margin=new Thickness(3,8,3,0)};
+            DockPanel.SetDock(next,Dock.Bottom);side.Children.Add(next);
+            WorkflowUi.Command(next,"构件配筋","next",()=>RebarWorkbenchHost.Open(data,1));
+            WorkflowUi.Command(next,"结构出图","sheet",()=>RebarWorkbenchHost.Open(data,3));
             navigation.BorderThickness = new Thickness(0);
             navigation.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            string[] titles = { "竖缝 · L 型钢板", "竖缝 · 直钢板", "横缝 · 平钢板", "墙—楼板 · 复合节点" };
-            string[] subtitles = { "墙板转角 / 当前视图", "墙板拼接 / 当前视图", "楼板拼缝 / 全部楼层", "层间与顶层 / 全部楼层" };
+            string[] titles = { "墙板转角", "墙板拼缝", "楼板拼缝", "墙与楼板" };
+            string[] subtitles = { "L 型钢板 · 全部楼层", "直钢板 · 全部楼层", "平钢板 · 全部楼层", "复合节点 · 全部楼层" };
             for (int i = 0; i < titles.Length; i++)
             {
                 var item = new StackPanel { Margin = new Thickness(10, 14, 8, 14) };
@@ -85,9 +87,17 @@ namespace Axisnetextr
             }
             side.Children.Add(navigation); root.Children.Add(editor);
             navigation.SelectionChanged += (s, e) => { if (navigation.SelectedIndex >= 0) editor.Content = panes[navigation.SelectedIndex]; };
-            foreach (var pane in panes) pane.BusyChanged += () => navigation.IsEnabled = !IsBusy;
+            foreach (var pane in panes)
+            {
+                foreach (string key in new[]{"btnRun","btnGenerate","btnDetailed","btnIncremental"})
+                {
+                    if (!(pane.FindName(key) is Button button)) continue;
+                    WorkflowUi.Icon(button,key=="btnDetailed"?"cube":key=="btnIncremental"?"refresh":"joint");
+                    if(key=="btnRun" || key=="btnGenerate") WorkflowUi.Primary(button);
+                }
+                pane.BusyChanged+=()=>navigation.IsEnabled=next.IsEnabled=!IsBusy;
+            }
             navigation.SelectedIndex = 0;
-            Loaded += (s, e) => ConnectionWindowSupport.FitToWorkArea(this);
             Closing += (s, e) => { if (IsBusy) e.Cancel = true; };
             Closed += (s, e) => { if (ReferenceEquals(instance, this)) instance = null; };
         }
@@ -100,7 +110,7 @@ namespace Axisnetextr
         public bool IsBusy { get { return overlay != null && overlay.Visibility == Visibility.Visible; } }
         protected string Title
         {
-            get { return Window.GetWindow(this)?.Title ?? "连接节点 · 布置工作台"; }
+            get { return Window.GetWindow(this)?.Title ?? "连接布置"; }
             set { var window = Window.GetWindow(this); if (window != null) window.Title = value; }
         }
 
@@ -116,7 +126,6 @@ namespace Axisnetextr
             previewRegion.SizeChanged += (s, e) =>
             {
                 var visibility = previewRegion.ActualHeight < 340 ? Visibility.Collapsed : Visibility.Visible;
-                ((FrameworkElement)previewRegion.Children[2]).Visibility = visibility;
                 ((FrameworkElement)previewRegion.Children[3]).Visibility = visibility;
             };
             Action validate = () =>
@@ -152,8 +161,12 @@ namespace Axisnetextr
                     }
                     if (fitError != null) errors.Add(fitError);
                 }
-                feedback.Text = errors.Count == 0 ? "尺寸格式已检查，共 " + fields.Length + " 项。\n布置时将按当前参数识别节点位置。" : string.Join("\n", errors);
-                feedback.Foreground = errors.Count == 0 ? Brushes.DarkSlateBlue : Brushes.Firebrick;
+                feedback.Text=errors.Count==0?"共 "+fields.Length+" 项参数":string.Join("\n",errors);
+                preview.ToolTip=feedback.Text;
+                feedback.Foreground=Brushes.Firebrick;
+                feedback.Visibility=errors.Count==0?Visibility.Collapsed:Visibility.Visible;
+                foreach(string key in new[]{"btnRun","btnGenerate","btnIncremental"})
+                    if(FindName(key) is Button operation) operation.IsEnabled=!IsBusy && errors.Count==0;
                 int kind = this is PlugIn_LBoltLayout ? 0 : this is PlugIn_BoltLayout ? 1 : this is PlugIn_SlabBoltLayout ? 2 : 3;
                 var countBox = FindName("cmbBoltNum") as ComboBox;
                 preview.UpdateParameters(kind, errors.Count == 0 ? fields.ToDictionary(f => f.Name, f => double.Parse(f.Text)) : null,

@@ -17,10 +17,17 @@ public static class ArrangementResolver {
 [ArrangementResolver]::Install()
 $taskSdk='D:\EasyBIM\CSWADI EasyBIM'
 [Reflection.Assembly]::LoadFrom((Join-Path $taskSdk 'Newtonsoft.Json.dll')) | Out-Null
-$taskDll='F:\EasyBIM\Axisnetextr\bin\repair0923b\Axisnetextr.dll'
+$taskDll=if($env:EASYBIM_TEST_PLUGIN_DLL){$env:EASYBIM_TEST_PLUGIN_DLL}else{'F:\EasyBIM\Axisnetextr\bin\repair0923b\Axisnetextr.dll'}
 [Reflection.Assembly]::LoadFrom($taskDll) | Out-Null
 
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+$original=[Axisnetextr.EbWallHole]::new([GuiDB.DbPt]::new(120,40,0),[GuiDB.DbPt]::new(1560,40,0),0)
+$original.IsInitializing=$true
+$original.IsDoor=$false;$original.OpeningWidth=1440;$original.OpeningHeight=1520;$original.SillHeight=810;$original.WallThickness=180
+$original.IsInitializing=$false
+$copy=[Axisnetextr.Cmd_06_ModularSlicing+BimElementFactory]::SafeCloneHole($original)
+if($copy.IsInitializing -or $copy.IsDoor -or $copy.OpeningWidth -ne 1440 -or $copy.OpeningHeight -ne 1520 -or $copy.SillHeight -ne 810 -or $copy.WallThickness -ne 180 -or [object]::ReferenceEquals($copy.ConPts[0],$original.ConPts[0])){throw 'Opening properties or geometry not copied'}
+'PASS detached opening keeps dimensions and independent control points' 
 $pipeline=[Axisnetextr.Cmd_06_ModularSlicing+ModularSlicingPipeline]::new($null,$null,$null,$null)
 function MakeWall($x1,$y1,$x2,$y2,$z=0) {
  $w=[Axisnetextr.EbWallPanel]::new([GuiDB.DbPt]::new($x1,$y1,$z),[GuiDB.DbPt]::new($x2,$y2,$z),$z,($z+3000),$false)
@@ -82,7 +89,21 @@ $window=[Axisnetextr.PlugIn_SlicingPanel]::new($null)
 $window.FindName('cmbAlgorithmMode').SelectedIndex=3
 if($window.FindName('txtVerticalGap').IsEnabled){throw 'Fixed joint width is still editable'}
 $window.FindName('cmbAlgorithmMode').SelectedIndex=0
-if(-not $window.FindName('txtVerticalGap').IsEnabled){throw 'Custom joint width is disabled'}
+if(-not $window.FindName('txtVerticalGap').IsEnabled -or -not $window.FindName('txtSlabGap').IsEnabled){throw 'Custom joint width is disabled'}
+$parseGaps=$window.GetType().GetMethod('TryRuleGaps',$flags)
+$window.FindName('txtVerticalGap').Text='18.5'
+$window.FindName('txtSlabGap').Text='12'
+$window.FindName('cmbTransportMode').SelectedIndex=1
+$window.FindName('cmbAlgorithmMode').SelectedIndex=3
+if($window.FindName('txtVerticalGap').Text -ne '20' -or $window.FindName('txtSlabGap').Text -ne '10'){throw 'Custom draft changed fixed gaps'}
+$window.FindName('cmbAlgorithmMode').SelectedIndex=0
+$values=[object[]]@([double]0,[double]0)
+if(-not $parseGaps.Invoke($window,$values) -or $values[0] -ne 18.5 -or $values[1] -ne 12){throw 'Custom draft lost during mode change'}
+foreach($bad in @('','0','-2','NaN','1,000','1e500')){
+ $window.FindName('txtSlabGap').Text=$bad
+ if($parseGaps.Invoke($window,$values)){throw "Bad joint width accepted: $bad"}
+}
+'PASS editable joint widths, transport switch, fixed mode isolation and invalid numbers' 
 $window.FindName('cmbAlgorithmMode').SelectedIndex=3
 $out='F:\EasyBIM\Axisnetextr\tests\repair0923b-artifacts';[IO.Directory]::CreateDirectory($out)|Out-Null
 foreach($size in @(@(1080,800),@(900,650))) {

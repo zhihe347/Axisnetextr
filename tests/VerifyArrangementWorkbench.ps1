@@ -16,7 +16,7 @@ public static class ArrangementResolver {
 [ArrangementResolver]::Install()
 $taskSdk='D:\EasyBIM\CSWADI EasyBIM'
 [Reflection.Assembly]::LoadFrom((Join-Path $taskSdk 'Newtonsoft.Json.dll')) | Out-Null
-$taskDll='F:\EasyBIM\Axisnetextr\bin\建筑拓扑验证\Axisnetextr.dll'
+$taskDll=if($env:EASYBIM_TEST_PLUGIN_DLL){$env:EASYBIM_TEST_PLUGIN_DLL}else{'F:\EasyBIM\Axisnetextr\bin\建筑拓扑验证\Axisnetextr.dll'}
 [Reflection.Assembly]::LoadFrom($taskDll) | Out-Null
 $taskProject=[Axisnetextr.ArchitecturalProject]::new()
 foreach($taskFloorNo in @(1,2)) {
@@ -38,7 +38,7 @@ $taskScheme.EngineeringNote='仅测试';$taskScheme.FoundationNote='仅测试';$
 $taskScheme.TransportWidthLimit=2500;$taskScheme.TransportMassLimitKg=5000;$taskScheme.DensityKgM3=2500
 $taskProject.Structure.Schemes.Add($taskScheme);$taskProject.Structure.SelectedId=$taskScheme.Id
 [Axisnetextr.ArrangementEngine]::Confirm($taskProject,$taskScheme)
-$taskOut='F:\EasyBIM\Axisnetextr\tests\arrangement-artifacts'
+$taskOut=if($env:EASYBIM_TEST_ARTIFACTS){$env:EASYBIM_TEST_ARTIFACTS}else{'F:\EasyBIM\Axisnetextr\tests\arrangement-artifacts'}
 [IO.Directory]::CreateDirectory($taskOut) | Out-Null
 $taskJson=[Newtonsoft.Json.JsonConvert]::SerializeObject($taskProject,[Newtonsoft.Json.Formatting]::Indented)
 [IO.File]::WriteAllText((Join-Path $taskOut 'fixture.json'),$taskJson,[Text.UTF8Encoding]::new($false))
@@ -124,11 +124,14 @@ foreach($taskKind in @('wall','slab')) {
  if($taskLoaded.ArrangementSchemeId -ne 'scheme' -or $taskLoaded.ArrangementMemberId -ne 'member' -or $taskLoaded.ArchitecturalSourceIds -ne 'a;b'){throw 'Native identity roundtrip failed'}
  if($taskKind -eq 'slab' -and $taskLoaded.LayoutSpanDirection -ne 'Y'){throw 'Native span direction roundtrip failed'}
  $taskStream.Dispose()
- Write-Output ('PASS '+$taskKind+' v5 binary roundtrip')
+ Write-Output ('PASS '+$taskKind+' v'+$taskObject.Version+' binary roundtrip')
  $taskObject.ArrangementSchemeId='';$taskObject.ArrangementMemberId='';$taskObject.ArchitecturalSourceIds='';if($taskKind -eq 'slab'){$taskObject.LayoutSpanDirection=''}
  $taskStream=[IO.MemoryStream]::new();$taskWriter=[IO.BinaryWriter]::new($taskStream);$taskObject.DataSave($taskWriter);$taskWriter.Flush()
  # Empty strings use one byte each. Strip the new tail to produce an actual v4 record.
- $taskTail=if($taskKind -eq 'wall'){3}else{4};$taskStream.SetLength($taskStream.Length-$taskTail);$taskStream.Position=0;$taskWriter.Write([int]4);$taskWriter.Flush();$taskStream.Position=0
+ $taskTail=if($taskKind -eq 'wall'){3}else{4}
+ if($taskObject.Version -ge 6){$taskTail++}
+ if($taskKind -eq 'slab' -and $taskObject.Version -ge 7){$taskTail++} # CantileverRootEdge
+ $taskStream.SetLength($taskStream.Length-$taskTail);$taskStream.Position=0;$taskWriter.Write([int]4);$taskWriter.Flush();$taskStream.Position=0
  $taskOld=if($taskKind -eq 'wall'){[Axisnetextr.EbWallPanel]::new()}else{[Axisnetextr.EbSlab]::new()}
  $taskOld.DataLoad([IO.BinaryReader]::new($taskStream));if($taskOld.ArrangementSchemeId -ne ''){throw 'Legacy record incorrectly gained arrangement identity'}
  if($taskStream.Position -ne $taskStream.Length){throw 'Legacy record did not consume correct field count'}

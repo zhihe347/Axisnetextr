@@ -10,7 +10,7 @@ using System.Text;
 namespace Axisnetextr
 {
     [CommandType("Complex", "10. 墙-楼板-墙连接节点")]
-    public class Cmd_10_WallSlabJoint : IExternalCommand
+    public partial class Cmd_10_WallSlabJoint : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData)
         {
@@ -18,7 +18,7 @@ namespace Axisnetextr
             return Result.Succeeded;
         }
 
-        public class WallSlabEngine
+        public partial class WallSlabEngine
         {
             private ConnectionModelAccess doc;
             public WallSlabEngine(ConnectionModelAccess model) { doc = model; }
@@ -32,9 +32,97 @@ namespace Axisnetextr
             private string currentLayoutSignature = "";
             private string currentUpperWallUid = "";
             private string currentAssemblyId = "";
+            private readonly List<DbElement> assemblyParts = new List<DbElement>();
+            private double layoutGroove, layoutExtension;
+            private IReadOnlyDictionary<string,EbWallPanel> wallGeometry;
+            private static void CheckWallFaces(IEnumerable<DbElement> parts,IReadOnlyDictionary<string,EbWallPanel> walls)
+            {
+                foreach(var part in parts)
+                {
+                    if(!(part is EbVerticalLPlate) && !(part is EbCoverPlate))continue;
+                    string owner=GetLayoutSourceWallUid(part);
+                    if(part is EbVerticalLPlate leg)
+                    {
+                        if(leg.IsFlatPad)continue;
+                        if(leg.ConPts.Count<4) throw new InvalidOperationException("角钢缺少墙面或楼板方向。");
+                        if(leg.ConPts[3].Z<leg.ConPts[0].Z && !string.IsNullOrWhiteSpace(GetLayoutUpperWallUid(leg)))
+                            owner=GetLayoutUpperWallUid(leg);
+                    }
+                    if(part is EbCoverPlate cover && cover.ConPts.Count>=3 &&
+                        Math.Abs(cover.ConPts[2].Z-cover.ConPts[0].Z)>.001)continue;
+                    if(string.IsNullOrWhiteSpace(owner))continue;
+                    walls.TryGetValue(owner,out var wall);
+                    AnalysisIfcExporter.CheckWallSeat(part,wall);
+                }
+            }
+            private void StagePlate(DbElement plate, View view)
+            {
+                if (currentAssemblyId.Length > 0) assemblyParts.Add(plate);
+                else if (plate is EbStraightPlate)
+                {
+                    // 无楼板洞边的两块长直板也必须整组成对校核。
+                    assemblyParts.Add(plate);
+                    if(assemblyParts.Count==2)InstallAssembly(view);
+                }
+                else
+                {
+                    doc.AddElement(plate, view);
+                    RegisterTempCutter(plate);
+                }
+            }
+
+            private void InstallAssembly(View view)
+            {
+                // Validate the whole set before adding its first part to the document.
+                AnalysisIfcExporter.RequirePairs(assemblyParts);
+                CheckWallFaces(assemblyParts,wallGeometry);
+                foreach (var part in assemblyParts)
+                {
+                    doc.AddElement(part, view);
+                    RegisterTempCutter(part);
+                }
+                assemblyParts.Clear();
+                currentAssemblyId = "";
+            }
             private string[] currentSlabOwners = new string[0];
+            private EbSlab[] participatingSlabs = new EbSlab[0];
+
+            // 最后按整组复核，覆盖门洞、补布、屋面和旧版回退分支。有效跨距取全部参与构件的交集。
+            private void RequireJointSeat(DbPt center, double width, EbWallPanel upper = null)
+            {
+                if (participatingSlabs.Length == 0) return;
+                var wall = wallGeometry[currentSourceWallUid];
+                var a = wall.ConPts[0]; var b = wall.ConPts[wall.ConPts.Count - 2];
+                var axis = GetDir(a, b);
+                double station = Along(center, a, axis), lo = 0, hi = GMath.Distance2D(a, b);
+                double margin = CompositeJointClearance.Margin(width, layoutExtension);
+                if (upper != null)
+                {
+                    double p = Along(upper.ConPts[0], a, axis), q = Along(upper.ConPts[upper.ConPts.Count - 2], a, axis);
+                    lo = Math.Max(lo, Math.Min(p, q));
+                    hi = Math.Min(hi, Math.Max(p, q));
+                }
+                foreach (var slab in participatingSlabs)
+                {
+                    var ends = slab.ConPts.Take(4).Select(p => Along(p, a, axis)).ToArray();
+                    lo = Math.Max(lo, ends.Min());
+                    hi = Math.Min(hi, ends.Max());
+                }
+                var cuts = InterfaceCuts(wall, participatingSlabs[0], wallGeometry.Values, a, axis);
+                if (!CompositeJointClearance.Seats(lo, hi, margin, cuts).Any(r =>
+                    station >= r.Item1 - CompositeJointClearance.Epsilon && station <= r.Item2 + CompositeJointClearance.Epsilon))
+                    throw new InvalidOperationException($"复合节点 ({center.X:0.#}, {center.Y:0.#}) 距楼板拼缝或墙板竖缝过近。"
+                        + $"节点中心距板边至少 {margin:0.#} mm，连续支承段须大于 {2 * margin:0.#} mm。");
+            }
             private void SetSlabOwners(params EbSlab[] slabs)
-            { currentSlabOwners = slabs.Where(s => s != null).Select(s => s.UniqueId).ToArray(); }
+            {
+                var owners=slabs.Where(s=>s!=null).ToArray();
+                if(owners.Length>1 && owners.Any(s=>Math.Abs(s.Elevation-owners[0].Elevation)>.01 ||
+                    Math.Abs(s.Thickness-owners[0].Thickness)>.01))
+                    throw new InvalidOperationException("两侧楼板顶面或底面不齐，不能共用对穿连接。");
+                participatingSlabs = owners;
+                currentSlabOwners = owners.Select(s => s.UniqueId).ToArray();
+            }
             public WallSlabEngine(Document document, UserInterface userInterface, Action<int, string> progress = null)
             { doc = new ConnectionModelAccess(document); ui = userInterface; progressReporter = progress; }
 
@@ -78,15 +166,27 @@ namespace Axisnetextr
                 bool quickMode = true, bool incremental = false)
             {
                 doc.RequireNodeParameters("composite",strW,strH,lW,leg,thick,boltD,edge,gE,gD,holeD);
+                AnalysisIfcExporter.CheckSection(thick,gD,boltD,gE);
                 try
                 {
-                    lightweightLayout = quickMode || doc.IsPreview;
+                    if (!(holeD>=gD && boltD<=edge*2 && Math.Min(leg,lW)-2*edge>=boltD) || double.IsInfinity(holeD))
+                        throw new InvalidOperationException("请核对孔深、端距和孔距，孔不能出板或相交。");
+                    if (strW < lW - 2 * edge + boltD || strH + 10 < leg - edge + boltD / 2)
+                        throw new InvalidOperationException("外侧直板容纳不下角钢的孔列，请增加直板宽度或高度。");
+                    doc.BeginPlacement();
+                    currentAssemblyId="";
+                    assemblyParts.Clear();
+                    layoutGroove = gD;
+                    layoutExtension = gE;
+                    // 新连接先在内存中组对、校核，提交前统一生成带孔钢板。
+                    lightweightLayout = true;
                     if (!doc.IsPreview) EbWallPanel.CommandTempCutters.Clear();
                     if (!doc.IsPreview) EbSlab.CommandTempCutters.Clear();
                     generatedInterfacePoints.Clear();
                     completedThroughUpperWalls.Clear();
 
                     Dictionary<string, EbWallPanel> walls = new Dictionary<string, EbWallPanel>();
+                    wallGeometry=walls;
                     Dictionary<string, EbSlab> slabs = new Dictionary<string, EbSlab>();
                     List<EbWallHole> allHoles = new List<EbWallHole>();
                     List<EbSlabPlate> allPlatesGlobal = new List<EbSlabPlate>();
@@ -141,6 +241,12 @@ namespace Axisnetextr
                         foreach (DbElement element in existingStep10) doc.RemoveElement(element);
                         existingStep10.Clear();
                     }
+                    // 墙底补布依赖两侧楼板、下墙和其他节点。先移除旧的补布，再用本次界面重算。
+                    foreach (var element in existingStep10.Where(e => IsUpperWallSlabAssembly(GetLayoutAssemblyId(e))).ToList())
+                    {
+                        doc.RemoveElement(element);
+                        existingStep10.Remove(element);
+                    }
 
                     // 楼板按标高预分组
                     var slabsByElev = new Dictionary<double, List<EbSlab>>();
@@ -169,13 +275,17 @@ namespace Axisnetextr
                         holesByWall[wall.UniqueId] = hosted;
                     }
 
+                    var supportPlan = PlanSlabSupports(walls.Values, slabs.Values, holesByWall,
+                        Math.Max(lW, strW), leg, gE, gD);
                     int count = 0, openingAvoided = 0, doorOpeningBridges = 0, shortWallFallback = 0, constrainedSingleStations = 0,
-                        incompleteWallLimbs = 0, incrementalSkipped = 0, wideTransportWalls = 0,
-                        wideTransportStations = 0;
+                        incompleteWallLimbs = 0, incrementalSkipped = 0;
                     HashSet<string> done = new HashSet<string>();
                     HashSet<string> affectedWalls = new HashSet<string>();
                     HashSet<string> affectedSlabs = new HashSet<string>();
                     var insufficientLimbDetails = new List<string>();
+                    // A planned slab station may serve only the slab. Keep the
+                    // door dimensions until the upper wall has a confirmed joint.
+                    var plannedLimbDetails = new Dictionary<string,List<string>>();
 
                     int processedWalls = 0;
                     foreach (var lowWall in walls.Values)
@@ -220,7 +330,7 @@ namespace Axisnetextr
                                 {
                                     if (upWall == null) upWall = w;
                                     if (!upperWalls.Any(x => x.UniqueId == w.UniqueId)) upperWalls.Add(w);
-                                    double seamMargin = Math.Max(lW, strW) / 2.0 + 100.0;
+                                    double seamMargin = CompositeJointClearance.Margin(Math.Max(lW, strW), gE);
                                     if (uMin > 10)
                                     {
                                         upperSeamZones.Add(new Tuple<double, double>(uMin - seamMargin, uMin + seamMargin));
@@ -237,7 +347,7 @@ namespace Axisnetextr
 
                         // 补充同层墙板的内部拼缝。某些智能划分结果会让相邻墙板边界投影到
                         // 当前墙板内部，仅检查当前墙板自身端点会漏掉这类错缝。
-                        double peerSeamMargin = Math.Max(lW, strW) / 2.0 + 100.0;
+                        double peerSeamMargin = CompositeJointClearance.Margin(Math.Max(lW, strW), gE);
                         foreach (EbWallPanel peer in walls.Values)
                         {
                             if (peer.UniqueId == lowWall.UniqueId || peer.ConPts.Count < 2) continue;
@@ -264,6 +374,11 @@ namespace Axisnetextr
                         currentSourceWallUid = lowWall.UniqueId;
                         currentLayoutSignature = BuildLayoutSignature(lowWall, upperWalls,
                             holesByWall, nearSlabs, strW, strH, lW, leg, thick, boltD, edge, gE, gD, holeD);
+                        supportPlan.ByWall.TryGetValue(lowWall.UniqueId, out var plannedSupports);
+                        if (plannedSupports != null)
+                            currentLayoutSignature += SupportSignature(plannedSupports);
+                    currentLayoutSignature += "|" + string.Join("/", new[] { strW,strH,lW,leg,thick,boltD,edge,gE,gD,holeD }
+                        .Select(value => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
                         currentUpperWallUid = "";
                         currentAssemblyId = "";
 
@@ -273,11 +388,13 @@ namespace Axisnetextr
                                 .Where(e => string.Equals(GetLayoutSourceWallUid(e), lowWall.UniqueId, StringComparison.Ordinal))
                                 .ToList();
                             bool unchanged = previous.Count > 0
-                                && previous.All(e => string.Equals(GetLayoutSignature(e), currentLayoutSignature, StringComparison.Ordinal))
-                                && HasCompleteThroughAssembly(previous);
+                                && previous.All(e => string.Equals(CompleteConnectionOwnership.LayoutOnly(GetLayoutSignature(e)), currentLayoutSignature, StringComparison.Ordinal))
+                                && HasCompleteThroughAssembly(previous)
+                                && (doc.IsPreview || quickMode || !previous.Any(IsLightweightElement));
                             if (unchanged)
                             {
-                                foreach (string upperUid in previous.Select(GetLayoutUpperWallUid).Where(x => !string.IsNullOrWhiteSpace(x)))
+                                foreach (string upperUid in previous.Where(e => !GetLayoutAssemblyId(e).StartsWith(AssemblyDoorOpeningBridge + ":", StringComparison.Ordinal))
+                                    .Select(GetLayoutUpperWallUid).Where(x => !string.IsNullOrWhiteSpace(x)))
                                     completedThroughUpperWalls.Add(upperUid);
                                 incrementalSkipped++;
                                 continue;
@@ -302,7 +419,8 @@ namespace Axisnetextr
 
                             List<double> stairOffs = new List<double>();
                             if (wLen < strW + 100.0) continue;
-                            if (wLen <= 2 * stairMinEnd || wLen < 1500.0) { stairOffs.Add(wLen / 2.0); }
+                            if (MinimumWallJointGroups(wLen) == 1) { stairOffs.Add(wLen / 2.0); }
+                            else if (wLen <= 2 * stairMinEnd) { continue; }
                             else
                             {
                                 double stairAvail = wLen - 2 * stairMinEnd;
@@ -341,12 +459,12 @@ namespace Axisnetextr
                         double minEndSlab = Math.Ceiling((150.0 + boltStep / 2.0) / 10.0) * 10.0;
                         double minEnd = Math.Max(minEndWall, minEndSlab);
 
-                        List<Tuple<double, double>> validSegs = new List<Tuple<double, double>> { new Tuple<double, double>(0, wLen) };
+                        double connectionPlateWidth = Math.Max(lW, strW);
+                        double slabSeamHalfWidth = CompositeJointClearance.Margin(connectionPlateWidth, gE);
+                        var validSegs = CompositeJointClearance.Seats(0, wLen, slabSeamHalfWidth).ToList();
                         List<Tuple<double, double>> exclusionZones = new List<Tuple<double, double>>();
                         List<Tuple<double, double>> slabSeamCollisionZones = new List<Tuple<double, double>>();
                         List<double> slabSeamOffsets = new List<double>();
-                        double connectionPlateWidth = Math.Max(lW, strW);
-                        double slabSeamHalfWidth = connectionPlateWidth / 2.0;
 
                         foreach (var slab in nearSlabs)
                         {
@@ -358,9 +476,9 @@ namespace Axisnetextr
                                 if (crossDist < lowWall.Thickness + 200.0)
                                 {
                                     double proj = (pSlabCorner.X - L1.X) * dirW.X + (pSlabCorner.Y - L1.Y) * dirW.Y;
-                                    if (proj > 10 && proj < wLen - 10)
+                                    if (proj > 0 && proj < wLen)
                                     {
-                                        // 墙底节点只需保证钢板实体不压住楼板拼缝，不附加100mm净距。
+                                        // 从楼板实体边退让整组宽度的一半、凹槽和净距。
                                         slabSeamCollisionZones.Add(new Tuple<double, double>(
                                             proj - slabSeamHalfWidth, proj + slabSeamHalfWidth));
                                         slabSeamOffsets.Add(proj);
@@ -368,12 +486,13 @@ namespace Axisnetextr
                                 }
                             }
                         }
-                        // 门洞墙肢候选区同样不能让钢板实体压住楼板拼缝，但不附加100mm。
+                        // 门洞墙肢和普通站位共用一套板缝约束。
                         exclusionZones.AddRange(slabSeamCollisionZones);
 
                         // 收集所有上层墙洞口范围：完整切出墙肢。普通墙肢连接不得落入洞口；
                         // 门洞投影满足双侧楼板时，在后续独立生成跨洞节点。
                         List<Tuple<double, double>> doorZones = new List<Tuple<double, double>>();
+                        var doorHosts=new HashSet<string>();
                         foreach (EbWallPanel candidateUpperWall in upperWalls)
                         {
                             List<EbWallHole> nearHoles = null;
@@ -396,6 +515,7 @@ namespace Axisnetextr
                                         criticalEdgeOffsets.Add(hMin);
                                         criticalEdgeOffsets.Add(hMax);
                                         doorZones.Add(new Tuple<double, double>(hMin, hMax));
+                                        doorHosts.Add(candidateUpperWall.UniqueId);
                                         openingAvoided++;
                                     }
                                 }
@@ -404,22 +524,46 @@ namespace Axisnetextr
                         // 上层墙板拼缝排除区
                         exclusionZones.AddRange(upperSeamZones);
 
-                        foreach (var ex in exclusionZones)
+                        if (plannedSupports != null)
                         {
-                            double exSt = ex.Item1;
-                            double exEd = ex.Item2;
-                            List<Tuple<double, double>> nextSegs = new List<Tuple<double, double>>();
-                            foreach (var seg in validSegs)
+                            foreach (var station in plannedSupports)
                             {
-                                if (exEd <= seg.Item1 || exSt >= seg.Item2) nextSegs.Add(seg);
+                                var point = new DbPt(L1.X + dirW.X * station.Offset, L1.Y + dirW.Y * station.Offset, 0);
+                                var inside = lowWall.NotchSide == NotchSideType.左侧 ? station.Left : station.Right;
+                                var outside = lowWall.NotchSide == NotchSideType.左侧 ? station.Right : station.Left;
+                                var slab = inside ?? outside;
+                                SetSlabOwners(inside, outside);
+                                affectedWalls.Add(lowWall.UniqueId);
+                                foreach (var owner in station.Slabs) affectedSlabs.Add(owner.UniqueId);
+                                if (station.Upper != null)
+                                {
+                                    affectedWalls.Add(station.Upper.UniqueId);
+                                    AddThroughAssembly(vMap[lowWall.UniqueId], point, dirW, nInner, nOuter, lowWall.Thickness,
+                                        inside != null, outside != null, slab.Elevation, slab.Thickness,
+                                        strW, strH, lW, leg, thick, boltD, edge, gE, gD, holeD, station.Upper);
+                                }
+                                else if (inside != null && outside != null && FindDoorBridgeHost(upperWalls, holesByWall,
+                                    point, Math.Max(lW, strW) / 2 + gE) is EbWallPanel doorWall)
+                                {
+                                    AddDoorOpeningBridgeAssembly(vMap[lowWall.UniqueId], point, dirW, nInner, nOuter,
+                                        lowWall.Thickness, slab.Elevation, slab.Thickness, lW, leg, thick, boltD, edge, gE, gD, holeD, doorWall);
+                                    doorOpeningBridges++;
+                                }
                                 else
                                 {
-                                    if (exSt > seg.Item1) nextSegs.Add(new Tuple<double, double>(seg.Item1, exSt));
-                                    if (exEd < seg.Item2) nextSegs.Add(new Tuple<double, double>(exEd, seg.Item2));
+                                    AddRoofAssembly(vMap[lowWall.UniqueId], point, dirW, nInner, nOuter, lowWall.Thickness,
+                                        inside != null, outside != null, slab.Elevation, slab.Thickness,
+                                        lW, leg, thick, boltD, edge, gE, gD, holeD);
                                 }
+                                count++;
                             }
-                            validSegs = nextSegs;
                         }
+
+                        var jointCuts = slabSeamOffsets.Concat(upperSeamZones.Select(t => (t.Item1 + t.Item2) / 2)).ToArray();
+
+                        validSegs = SubtractStationExclusions(
+
+                            CompositeJointClearance.Seats(0, wLen, slabSeamHalfWidth, jointCuts), exclusionZones);
 
                         // 短墙回退只能落在真实剩余墙肢中点，绝不再使用可能位于洞口中的整墙中点。
                         double minimumFootprint = Math.Max(Math.Max(lW, strW), 2.0 * edge + boltD) + 200.0;
@@ -431,14 +575,31 @@ namespace Axisnetextr
                                 && doorZones.All(d=>Math.Abs(off-d.Item1)>=minEnd && Math.Abs(off-d.Item2)>=minEnd)).ToList();
                         var eligibleSegs = doorZones.Count == 0 ? validSegs : validSegs
                             .Where(seg=>safeDoorOffsets.Any(off=>off>=seg.Item1 && off<=seg.Item2)).ToList();
-                        if (doorZones.Count > 0 && eligibleSegs.Count == 0)
+                        if (doorZones.Count>0 && eligibleSegs.Count==0)
                         {
-                            incompleteWallLimbs++;
-                            insufficientLimbDetails.Add(DescribeWall(lowWall) + "；避让后最大剩余区间 "
-                                + (validSegs.Count == 0 ? 0 : validSegs.Max(seg => seg.Item2 - seg.Item1)).ToString("0.#")
-                                + " mm（钢板中心可用区间）；钢板及两侧净距合计 " + minimumFootprint.ToString("0.#") + " mm；另检查螺栓距洞口要求");
-                            // 门洞两侧墙肢即使都过短，门洞投影处仍可能有足够宽度生成双侧
-                            // 楼板跨洞节点，因此不能在这里提前结束整片墙板的处理。
+                            var lengths=new List<double>();
+                            double endOfOpening=0;
+                            foreach(var zone in doorZones.OrderBy(z=>z.Item1))
+                            {
+                                if(zone.Item1>endOfOpening+0.001)lengths.Add(zone.Item1-endOfOpening);
+                                endOfOpening=Math.Max(endOfOpening,zone.Item2);
+                            }
+                            if(wLen>endOfOpening+0.001)lengths.Add(wLen-endOfOpening);
+                            string detail=DescribeWall(lowWall)+"。沿下墙轴线扣除门洞后，剩余墙段 "+
+                                (lengths.Count==0?"0":string.Join("、",lengths.Select(n=>n.ToString("0.##"))))+
+                                " mm。按当前钢板和边距参数，所需宽度 "+minimumFootprint.ToString("0.##")+
+                                " mm。核对洞口位置、板缝及螺栓端距。";
+                            if(plannedSupports==null)
+                            {
+                                incompleteWallLimbs++;
+                                insufficientLimbDetails.Add(detail);
+                            }
+                            else foreach(var id in doorHosts)
+                            {
+                                if(!plannedLimbDetails.TryGetValue(id,out var details))
+                                    plannedLimbDetails[id]=details=new List<string>();
+                                details.Add(detail);
+                            }
                         }
                         bool geometricallyShort = doorZones.Count > 0 && safeDoorOffsets.Count == 1;
                         List<double> shortOffsets = geometricallyShort
@@ -446,7 +607,7 @@ namespace Axisnetextr
                             : null;
                         // 旧逻辑在进入“短墙”分支后固定只读取 shortOffsets[0]，即使算法已经
                         // 找到两个安全站位也会丢掉第二个。只有确实不足两个站位时才允许单组回退。
-                        if (geometricallyShort && shortOffsets.Count < 2)
+                        if (plannedSupports == null && geometricallyShort && shortOffsets.Count < 2)
                         {
                             if (shortOffsets.Count > 0)
                             {
@@ -492,27 +653,11 @@ namespace Axisnetextr
                                     }
                                 }
                             }
-                            continue;
                         }
 
-                        // 普通墙底节点不再受上层墙缝、窗洞或额外100mm净距影响；只剔除
-                        // 钢板实体会直接压住楼板拼缝的范围。带门洞墙肢仍沿用墙肢安全区。
-                        validSegs = doorZones.Count > 0
-                            ? eligibleSegs
-                            : SubtractStationExclusions(
-                                new[] { new Tuple<double, double>(0.0, wLen) }, slabSeamCollisionZones);
+                        validSegs = eligibleSegs;
 
-                        // 三点探测判断是否为内墙（25%/50%/75%位置），取多数
-                        int innerHits = 0, outerHits = 0;
-                        foreach (double ratio in new[] { 0.25, 0.5, 0.75 })
-                        {
-                            DbPt probePt = new DbPt(L1.X + dirW.X * wLen * ratio, L1.Y + dirW.Y * wLen * ratio, 0);
-                            if (GetSlabAt(nearSlabs, probePt, nInner, lowWall.Thickness) != null) innerHits++;
-                            if (GetSlabAt(nearSlabs, probePt, nOuter, lowWall.Thickness) != null) outerHits++;
-                        }
-                        bool isDoubleSided = innerHits >= 2 && outerHits >= 2;
-
-                        if (doorZones.Count == 0)
+                        if (plannedSupports == null && doorZones.Count == 0)
                         {
                             // ====================================================
                             // 无门洞 或 非双面楼板：保持原有间距算法
@@ -524,7 +669,7 @@ namespace Axisnetextr
                             bool wideTransportWall = wLen > 2700.0 + 1.0;
                             List<double> offsets = wideTransportWall
                                 ? BuildWideTransportSlabQuarterOffsets(lowWall, nearSlabs, nInner, nOuter,
-                                    slabSeamOffsets, Math.Max(lW, strW))
+                                    jointCuts, Math.Max(lW, strW))
                                 : BuildConnectionStationOffsets(
                                     validSegs, wLen, Math.Max(lW, strW), upperWalls.Count > 0,
                                     upperWalls.Count == 0);
@@ -534,15 +679,13 @@ namespace Axisnetextr
                                 if (offsets.Count == 0)
                                     offsets = BuildConnectionStationOffsets(
                                         validSegs, wLen, Math.Max(lW, strW), true, false);
-                                wideTransportWalls++;
-                                wideTransportStations += offsets.Count;
                             }
                             if (offsets.Count == 1) constrainedSingleStations++;
 
                             foreach (double off in offsets)
                             {
                                 if (off < 50 || off > wLen - 50) continue;
-                                if (!HasPlateCollisionClearance(off, slabSeamOffsets, Math.Max(lW, strW))) continue;
+                                if (!validSegs.Any(s => off >= s.Item1 && off <= s.Item2)) continue;
                                 DbPt pWallC = new DbPt(L1.X + dirW.X * off, L1.Y + dirW.Y * off, 0);
 
                                 EbSlab slabInner = GetSlabAt(nearSlabs, pWallC, nInner, lowWall.Thickness);
@@ -603,14 +746,15 @@ namespace Axisnetextr
                                 }
                             }
                         }
-                        else
+                        else if (plannedSupports == null && doorZones.Count > 0)
                         {
                             // ====================================================
                             // 带门洞墙板：每个有效短墙肢只设一个居中连接；
                             // 若墙肢中心与板缝禁区冲突，则在该墙肢内移到最近安全位置。
                             // ====================================================
-                            foreach (double midOff in BuildDoorLimbCenteredOffsets(
-                                doorZones, validSegs, wLen, Math.Max(lW, strW)))
+                            foreach (double midOff in geometricallyShort
+                                ? Enumerable.Empty<double>()
+                                : BuildDoorLimbCenteredOffsets(doorZones, validSegs, wLen, Math.Max(lW, strW)))
                             {
                                 if (midOff < 50 || midOff > wLen - 50) continue;
                                 if (!HasRequiredEdgeClearance(midOff, criticalEdgeOffsets, Math.Max(lW, strW))) continue;
@@ -674,7 +818,7 @@ namespace Axisnetextr
                                     // 但该站位仍必须在本次下层墙板遍历中生成，不允许遗漏。
                                     AddThroughAssembly(targetV, pWallC, dirW, nInner, nOuter, lowWall.Thickness,
                                         slabInner != null, slabOuter != null, elev, sT,
-                                        strW, strH, lW, leg, thick, boltD, edge, gE, gD, holeD, actualUpper);
+                                        strW, strH, lW, leg, thick, boltD, edge, gE, gD, holeD, actualUpper, doorLimb: true);
                                     count++;
                                 }
                             }
@@ -683,16 +827,18 @@ namespace Axisnetextr
                             // 都有楼板，则按“双侧顶层节点”等价构造补齐：板下左右L板，板面
                             // 一块连续直钢板。该构造跨越下层墙厚，同时承担两块楼板的连接。
                             foreach (double openingOff in BuildDoorOpeningBridgeOffsets(
-                                doorZones, slabSeamOffsets, wLen, Math.Max(lW, strW)))
+                                doorZones, jointCuts, wLen, Math.Max(lW, strW)))
                             {
                                 if (openingOff < 50.0 || openingOff > wLen - 50.0) continue;
-                                if (!HasPlateCollisionClearance(openingOff, slabSeamOffsets, Math.Max(lW, strW))) continue;
+                                if (!CompositeJointClearance.Seats(0, wLen, slabSeamHalfWidth, jointCuts)
+                                    .Any(s => openingOff >= s.Item1 && openingOff <= s.Item2)) continue;
                                 DbPt openingCenter = new DbPt(
                                     L1.X + dirW.X * openingOff,
                                     L1.Y + dirW.Y * openingOff, 0);
                                 EbSlab openingInner = GetSlabAt(nearSlabs, openingCenter, nInner, lowWall.Thickness);
                                 EbSlab openingOuter = GetSlabAt(nearSlabs, openingCenter, nOuter, lowWall.Thickness);
                                 if (openingInner == null || openingOuter == null) continue;
+                                if (openingInner.UniqueId == openingOuter.UniqueId || Math.Abs(openingInner.Elevation - openingOuter.Elevation) > 1.0) continue;
                                 EbWallPanel openingUpper = FindUpperWallAtPoint(upperWalls, openingCenter);
                                 if (openingUpper == null) continue;
 
@@ -730,6 +876,7 @@ namespace Axisnetextr
                         DbPt uDir = GetDir(u0, u1);
                         var lowerCandidates = walls.Values
                             .Where(w => w.UniqueId != upper.UniqueId && Math.Abs(w.TopBaseElev - upper.BotBaseElev) <= 500.0)
+                            .Where(w => !supportPlan.ByWall.ContainsKey(w.UniqueId))
                             .Where(w => w.ConPts.Count >= 2)
                             .Select(w => new
                             {
@@ -783,7 +930,8 @@ namespace Axisnetextr
                                 .Where(x => !assignedUpperOffsets.Contains(x.Index))
                                 .Select(x => new { x.Index, x.Point,
                                     LowerOffset = (x.Point.X - l0.X) * dW.X + (x.Point.Y - l0.Y) * dW.Y })
-                                .Where(x => x.LowerOffset >= overlapStart - 0.1 && x.LowerOffset <= overlapEnd + 0.1
+                                .Where(x => x.LowerOffset >= overlapStart + CompositeJointClearance.Margin(Math.Max(lW, strW), gE) - 1e-6
+                                    && x.LowerOffset <= overlapEnd - CompositeJointClearance.Margin(Math.Max(lW, strW), gE) + 1e-6
                                     && IsPointOnWallBand(x.Point, low))
                                 .ToList();
                             int existingInterfaceAssemblies = existingStep10
@@ -834,66 +982,113 @@ namespace Axisnetextr
                         }
                     }
 
-                    if (!lightweightLayout)
+                    var wallBaseNodes = new SlicingNodeDimensions
                     {
-                        if (!doc.IsPreview) EbWallPanel.FastRefreshMode = true;
-                        if (!doc.IsPreview) EbSlab.FastRefreshMode = true;
-                        ReportProgress(70, "候选点检查完成，正在批量刷新受影响构件");
-                        int refreshed = 0, refreshTotal = affectedWalls.Count + affectedSlabs.Count;
-                        foreach (var id in affectedWalls)
+                        CompositeLWidth = lW, CompositeLeg = leg, PlateThickness = thick, BoltDiameter = boltD,
+                        EdgeDistance = edge, GrooveExtension = gE, GrooveDepth = gD, HoleDepth = holeD
+                    };
+                    var wallBaseCounts = PlaceUpperWallSlabConnections(walls.Values.ToList(), slabs.Values.ToList(),
+                        holesByWall, vMap, wallBaseNodes, affectedWalls, affectedSlabs);
+                    int wallBaseCount = wallBaseCounts.Values.Sum();
+                    count += wallBaseCount;
+                    int omittedDoorLimbs = 0;
+                    var omittedUpperWalls = new HashSet<string>();
+                    if (lightweightLayout)
+                    {
+                        var assemblies = new[] { doc.ActiveView2D }.Concat(views ?? Enumerable.Empty<View>())
+                            .Where(view => view != null).SelectMany(view => doc.GetElements(view))
+                            .Where(e => !string.IsNullOrWhiteSpace(GetLayoutAssemblyId(e)))
+                            .GroupBy(e => e.UniqueId).Select(group => group.First()).ToList();
+                        if (assemblies.Count>0)
                         {
-                            if (walls.TryGetValue(id, out var w))
+                            var installed = new HashSet<string>(assemblies.Where(e => !IsLightweightElement(e)).Select(GetLayoutAssemblyId));
+                            var skipped = FindUnplaceableDoorLimbAssemblies(assemblies.OfType<EbVerticalLPlate>(), installed, rejectOtherConflicts: !doc.IsPreview);
+                            foreach (var element in assemblies.Where(e => skipped.Contains(GetLayoutAssemblyId(e))))
                             {
-                                if (!doc.IsPreview) w.Activate(); if (!doc.IsPreview) w.CalSolid(); if (!doc.IsPreview) w.EleCut();
-                                TryModifyElement(w);
+                                omittedUpperWalls.Add(GetLayoutUpperWallUid(element));
+                                doc.RemoveElement(element);
                             }
-                            refreshed++;
-                            if (refreshed % 4 == 0) ReportProgress(70 + (int)(25.0 * refreshed / Math.Max(1, refreshTotal)), $"正在更新实体 {refreshed}/{refreshTotal}");
+                            omittedDoorLimbs = skipped.Count;
                         }
-                        foreach (var id in affectedSlabs)
-                        {
-                            if (slabs.TryGetValue(id, out var s))
-                            {
-                                if (!doc.IsPreview) s.Activate(); if (!doc.IsPreview) s.CalSolid();
-                                TryModifyElement(s);
-                            }
-                            refreshed++;
-                            if (refreshed % 2 == 0) ReportProgress(70 + (int)(25.0 * refreshed / Math.Max(1, refreshTotal)), $"正在更新实体 {refreshed}/{refreshTotal}");
-                        }
-                        if (!doc.IsPreview) EbSlab.FastRefreshMode = false;
-                        if (!doc.IsPreview) EbWallPanel.FastRefreshMode = false;
-                        ReportProgress(100, "精细连接布置和实体更新完成");
                     }
-                    else ReportProgress(100, "快速逻辑布置完成；主体构件未执行耗时布尔切割");
+                    if (assemblyParts.Count!=0) throw new InvalidOperationException("连接组缺少配对钢板。");
+                    lightweightLayout = quickMode || doc.IsPreview;
 
                     double globalBase = walls.Values.Min(w => w.BotBaseElev);
                     var missingUpperWalls = walls.Values
                         .Where(w => w.BotBaseElev > globalBase + 10.0)
                         .Where(w => !completedThroughUpperWalls.Contains(w.UniqueId))
+                        .Where(w => !wallBaseCounts.ContainsKey(w.UniqueId))
+                        .Where(w => !omittedUpperWalls.Contains(w.UniqueId))
                         .Select(w => w.UniqueId).Distinct().ToList();
 
-                    if (doc.IsPreview && (incompleteWallLimbs > 0 || missingUpperWalls.Count > 0))
+                    foreach(var detail in missingUpperWalls.Where(plannedLimbDetails.ContainsKey)
+                        .SelectMany(id=>plannedLimbDetails[id]).Distinct())
+                    {
+                        incompleteWallLimbs++;
+                        insufficientLimbDetails.Add(detail);
+                    }
+                    string supportWarning = supportPlan.Shortages.Count > 0
+                        ? "\n下列板边的完整支承节点不足两处\n" + string.Join("\n", supportPlan.Shortages) : "";
+                    var wallParts = vMap.Values.Distinct().SelectMany(doc.GetElements)
+                        .OfType<EbVerticalLPlate>().GroupBy(p => p.UniqueId).Select(g => g.First());
+                    var upperCounts = wallParts.Where(p => p.LayoutAssemblyId.StartsWith(AssemblySingleInterstory + ":", StringComparison.Ordinal) ||
+                        p.LayoutAssemblyId.StartsWith(AssemblyDoubleInterstory + ":", StringComparison.Ordinal))
+                        .GroupBy(p => p.LayoutUpperWallUid).Where(g => !string.IsNullOrWhiteSpace(g.Key))
+                        .ToDictionary(g => g.Key, g => g.Select(p => p.LayoutAssemblyId).Distinct().Count());
+                    foreach (var baseCount in wallBaseCounts)
+                        upperCounts[baseCount.Key] = (upperCounts.TryGetValue(baseCount.Key, out int existingBase) ? existingBase : 0) + baseCount.Value;
+                    var deficient = upperCounts.Where(p => walls.TryGetValue(p.Key, out var w) && p.Value < MinimumWallJointGroups(w.WallLength))
+                        .Select(p => DescribeWall(walls[p.Key]) + $"，已布 {p.Value}/{MinimumWallJointGroups(walls[p.Key].WallLength)} 组墙底连接。").ToList();
+                    var wallShortages = supportPlan.WallTopShortages.Concat(deficient).ToList();
+                    string upperWarning = wallShortages.Count == 0 ? "" :
+                        "\n下列墙板的连接数量不足\n" + string.Join("\n", wallShortages);
+                    if (doc.IsPreview && (incompleteWallLimbs > 0 || missingUpperWalls.Count > 0 || supportPlan.Shortages.Count > 0 || wallShortages.Count > 0))
                         throw new InvalidOperationException("节点预计算不完整：空间不足墙肢 " + incompleteWallLimbs + "，缺少墙底连接 " + missingUpperWalls.Count
                             + "\n" + string.Join("\n", insufficientLimbDetails.Select(x => "墙肢空间不足：" + x))
                             + "\n" + string.Join("\n", missingUpperWalls.Select(id => "未形成墙底连接：" + DescribeWall(walls[id])))
-                            + "\n请核对这些墙板的洞口、上下层重叠和邻接楼板；填写报价不能消除此问题。");
-                    string warn = allPlatesGlobal.Count == 0 ? "\n⚠ 未检测到Step9平钢板，门洞/顶层位置将使用段中点对齐，请先运行Step9。" : "";
-                    string incomplete = incompleteWallLimbs > 0
-                        ? $"\n⚠ {incompleteWallLimbs} 处墙肢扣除洞口和安全边距后空间不足，未强行错误布置；请在完整性审计中处理。"
-                        : "";
-                    string separatedStationWarning = constrainedSingleStations > 0
-                        ? $"\n⚠ {constrainedSingleStations} 片墙板的某个 1/4 或 3/4 目标半区无法满足洞口/拼缝净距，已退化为一组；未将两组钢板强行挤在一起。"
-                        : "";
-                    string missing = missingUpperWalls.Count > 0
-                        ? $"\n⚠ 仍有 {missingUpperWalls.Count} 片上层墙未检测到墙底连接：{string.Join(", ", missingUpperWalls.Take(8))}{(missingUpperWalls.Count > 8 ? " …" : "")}"
-                        : "\n✓ 所有上层墙均检测到至少一处墙底连接。";
-                    string modeText = lightweightLayout ? "快速逻辑模式" : "精细实体模式";
-                    string incrementalText = incremental ? $"；未变化墙板复用 {incrementalSkipped} 片" : "";
-                    return $"✅ {modeText}布置完成：生成 {count} 处节点；超宽墙 {wideTransportWalls} 片按楼板1/4、3/4生成 {wideTransportStations} 个候选站位；清理跨系统重叠平钢板 {prunedSlabCollisions} 个；识别 {openingAvoided} 个洞口投影并生成 {doorOpeningBridges} 处跨洞双侧楼板节点；短墙安全回退 {shortWallFallback} 处；上下层错缝补齐 {alignmentRepairs} 处{incrementalText}。{incomplete}{separatedStationWarning}{missing}{warn}";
+                            + supportWarning + upperWarning
+                            + "\n核对门洞边距、上下墙重叠范围和相邻楼板。");
+                    var lines=new List<string>{
+                        (lightweightLayout?"连接预布置":"实体连接")+"  "+count+" 组，板边支承 "+supportPlan.EdgeCount+" 条。"
+                    };
+                    void Note(int n,string title,string unit="处"){if(n>0)lines.Add(title+" "+n+" "+unit+"。");}
+                    Note(supportPlan.SharedCount,"两侧楼板共用支点");
+                    Note(supportPlan.SupportOnlyCount,"仅支承楼板");
+                    Note(wallBaseCount,"无下墙的墙底对穿连接","组");
+                    Note(openingAvoided,"识别门洞");
+                    Note(doorOpeningBridges,"跨门洞双侧楼板连接");
+                    Note(prunedSlabCollisions,"清除重叠平钢板","块");
+                    Note(shortWallFallback,"短墙采用单组连接");
+                    Note(alignmentRepairs,"补齐上下层错缝处连接");
+                    Note(incrementalSkipped,"沿用原墙板连接","片");
+                    Note(omittedDoorLimbs,"门洞墙肢因凹槽冲突未布置");
+                    Note(constrainedSingleStations,"因洞口或拼缝净距限制仅布置一组","片墙板");
+                    lines.AddRange(insufficientLimbDetails.Select(detail=>"墙肢空间不足。"+detail));
+                    lines.AddRange(missingUpperWalls.Select(id=>"缺少墙底连接。"+DescribeWall(walls[id])));
+                    if(supportWarning.Length>0)lines.Add(supportWarning.Trim());
+                    if(upperWarning.Length>0)lines.Add(upperWarning.Trim());
+                    if(allPlatesGlobal.Count==0)lines.Add("未找到楼板拼缝钢板，门洞和顶层连接按墙段中点定位。");
+                    if (!lightweightLayout)
+                    {
+                        var pending = doc.PendingNodes.ToList();
+                        for (int i = 0; i < pending.Count; i++)
+                        {
+                            var element = pending[i];
+                            SetLightweightElement(element, false);
+                            element.Activate();
+                            element.CalSolid();
+                            if (i % 8 == 0) ReportProgress(65 + 5*(i+1)/pending.Count, $"生成带孔钢板  {i+1}/{pending.Count}");
+                        }
+                    }
+                    doc.CommitPlacement(!lightweightLayout, ReportProgress);
+                    ReportProgress(100, lightweightLayout ? "连接预布置完成" : "墙板、楼板及钢板已更新");
+                    return string.Join("\n",lines);
                 }
-                catch (Exception ex) { if (doc.IsPreview) throw; return $"❌ 排布引擎崩溃:\n{ex.Message}\n堆栈:\n{ex.StackTrace}"; }
+                catch (Exception ex) { if (doc.IsPreview) throw; return "墙板连接布置失败。"+ex.Message; }
                 finally
                 {
+                    doc.DiscardPlacement();
                     if (!doc.IsPreview) EbWallPanel.FastRefreshMode = false;
                     if (!doc.IsPreview) EbSlab.FastRefreshMode = false;
                     if (!doc.IsPreview) EbWallPanel.CommandTempCutters.Clear();
@@ -1089,17 +1284,12 @@ namespace Axisnetextr
                         intervals.Add(new Tuple<double, double>(left, right));
                 }
 
-                double half = plateWidth / 2.0;
+                double margin = CompositeJointClearance.Margin(plateWidth, layoutExtension);
                 foreach (Tuple<double, double> interval in intervals.OrderBy(x => x.Item1))
                 {
                     double intervalLength = interval.Item2 - interval.Item1;
-                    var localSeamZones = (slabSeams ?? Enumerable.Empty<double>())
-                        .Where(seam => seam > interval.Item1 && seam < interval.Item2)
-                        .Select(seam => new Tuple<double, double>(
-                            seam - interval.Item1 - half,
-                            seam - interval.Item1 + half));
-                    List<Tuple<double, double>> localFeasible = SubtractStationExclusions(
-                        new[] { new Tuple<double, double>(0.0, intervalLength) }, localSeamZones);
+                    var localFeasible = CompositeJointClearance.Seats(0, intervalLength, margin,
+                        (slabSeams ?? Enumerable.Empty<double>()).Select(s => s - interval.Item1));
                     List<double> localOffsets = BuildConnectionStationOffsets(
                         localFeasible, intervalLength, plateWidth, true, false);
                     foreach (double local in localOffsets)
@@ -1147,8 +1337,8 @@ namespace Axisnetextr
             }
 
             // 门洞投影处不是墙肢连接，但下层墙连续且楼板位于墙轴两侧时仍需要一处
-            // 跨洞连接。优先布置在门洞中点；仅当压住楼板拼缝时移动到最近可行位置。
-            private static List<double> BuildDoorOpeningBridgeOffsets(
+            // 跨洞连接优先取门洞中心，遇到拼缝则投影到最近可用位置。
+            private List<double> BuildDoorOpeningBridgeOffsets(
                 IEnumerable<Tuple<double, double>> doorZones, IEnumerable<double> slabSeams,
                 double wallLength, double plateWidth)
             {
@@ -1169,10 +1359,9 @@ namespace Axisnetextr
                     double left = doorStart + half;
                     double right = doorEnd - half;
                     if (right < left) continue;
-                    var seamZones = (slabSeams ?? Enumerable.Empty<double>())
-                        .Select(seam => new Tuple<double, double>(seam - half, seam + half));
-                    List<Tuple<double, double>> feasible = SubtractStationExclusions(
-                        new[] { new Tuple<double, double>(left, right) }, seamZones);
+                    double margin = CompositeJointClearance.Margin(plateWidth, layoutExtension);
+                    var feasible = IntersectSupportIntervals(CompositeJointClearance.Seats(0, wallLength, margin, slabSeams),
+                        new[] { Tuple.Create(left, right) }).ToList();
                     if (feasible.Count == 0) continue;
                     double target = 0.5 * (doorStart + doorEnd);
                     double best = double.NaN;
@@ -1200,7 +1389,9 @@ namespace Axisnetextr
                 DbPt direction = GetDir(u0, u1);
                 DbPt normal = new DbPt(-direction.Y, direction.X, 0);
                 double length = GMath.Distance2D(u0, u1);
-                double margin = plateWidth / 2.0;
+                double margin = CompositeJointClearance.Margin(plateWidth, layoutExtension);
+                var cuts = (lowerWalls ?? Enumerable.Empty<EbWallPanel>()).SelectMany(w =>
+                    new[] { Along(w.ConPts[0], u0, direction), Along(w.ConPts[w.ConPts.Count - 2], u0, direction) }).ToList();
                 var exclusions = new List<Tuple<double, double>>();
                 var doors = new List<Tuple<double, double>>();
 
@@ -1211,8 +1402,8 @@ namespace Axisnetextr
                         DbPt corner = slab.ConPts[i];
                         double transverse = Math.Abs((corner.X - u0.X) * normal.X + (corner.Y - u0.Y) * normal.Y);
                         double station = (corner.X - u0.X) * direction.X + (corner.Y - u0.Y) * direction.Y;
-                        if (transverse < upper.Thickness + 200.0 && station > 10.0 && station < length - 10.0)
-                            exclusions.Add(new Tuple<double, double>(station - margin, station + margin));
+                        if (transverse < upper.Thickness + 200.0 && station > 0 && station < length)
+                            cuts.Add(station);
                     }
                 }
                 if (holesByWall != null && holesByWall.TryGetValue(upper.UniqueId, out var holes))
@@ -1234,7 +1425,7 @@ namespace Axisnetextr
                 }
 
                 List<Tuple<double, double>> feasible = SubtractStationExclusions(
-                    new[] { new Tuple<double, double>(0.0, length) }, exclusions);
+                    CompositeJointClearance.Seats(0, length, margin, cuts), exclusions);
                 return doors.Count > 0
                     ? BuildDoorLimbCenteredOffsets(doors, feasible, length, plateWidth)
                     : BuildConnectionStationOffsets(feasible, length, plateWidth, true, false);
@@ -1243,11 +1434,7 @@ namespace Axisnetextr
             // 普通墙—楼板—墙层间节点采用整片墙板的 1/4、3/4 位置。
             // 常规宽度且无上层墙的顶层节点保持原1/3、2/3；超宽顶层墙由调用端
             // 改为按每块相邻楼板有效范围的1/4、3/4布置。
-            // 普通层间节点仅在钢板实体压住楼板拼缝时，投影到同一半区内最近位置；
-            // 不再因为墙缝、窗洞或额外100mm净距删掉1/4、3/4中的任一组。
-            // 第一组不得跨到墙板后半区，第二组不得跨到前半区；这样可以防止两个目标
-            // 被强行塞入同一个狭小安全段而贴在一起。requireHundredClearance仅供仍需保留
-            // 原100mm规则的门洞墙肢和顶层节点使用；普通层间节点传入false。
+            // 输入已按墙缝和板缝裁切的中心区间。分别在两半区内搜索，避免把两组挤在墙的同一端。
             private static List<double> BuildConnectionStationOffsets(
                 IEnumerable<Tuple<double, double>> segments, double wallLength, double plateWidth,
                 bool interstoryWallSlabWall = false, bool requireHundredClearance = true)
@@ -1315,18 +1502,13 @@ namespace Axisnetextr
                     .All(edge => Math.Abs(station - edge) >= requiredCenterDistance - 0.1);
             }
 
-            private static bool HasPlateCollisionClearance(double station, IEnumerable<double> seams, double plateWidth)
-            {
-                double requiredCenterDistance = plateWidth / 2.0;
-                return (seams ?? Enumerable.Empty<double>())
-                    .All(seam => Math.Abs(station - seam) >= requiredCenterDistance - 0.1);
-            }
 
             private const string AssemblySingleInterstory = "single_side_interstory";
             private const string AssemblyDoubleInterstory = "double_side_interstory";
             private const string AssemblySingleRoof = "single_side_roof";
             private const string AssemblyDoubleRoof = "double_side_roof";
             private const string AssemblyDoorOpeningBridge = "door_opening_double_slab";
+            private const string DoorLimbSuffix = ":door_limb";
 
             private static string NewAssemblyId(string assemblyType)
             {
@@ -1338,12 +1520,14 @@ namespace Axisnetextr
             private void AddThroughAssembly(View v, DbPt wallCenter, DbPt dW, DbPt nInner, DbPt nOuter,
                 double wallThickness, bool hasInnerSlab, bool hasOuterSlab, double elev, double slabThickness,
                 double strW, double strH, double lW, double leg, double thick, double boltD,
-                double edge, double gE, double gD, double holeD, EbWallPanel upperWall)
+                double edge, double gE, double gD, double holeD, EbWallPanel upperWall, bool doorLimb = false)
             {
                 if (!hasInnerSlab && !hasOuterSlab) return;
+                RequireJointSeat(wallCenter, Math.Max(strW, lW), upperWall);
                 currentUpperWallUid = upperWall == null ? "" : upperWall.UniqueId;
                 bool doubleSided = hasInnerSlab && hasOuterSlab;
                 currentAssemblyId = NewAssemblyId(doubleSided ? AssemblyDoubleInterstory : AssemblySingleInterstory);
+                if (doorLimb) currentAssemblyId += DoorLimbSuffix;
 
                 DbPt pInner = new DbPt(wallCenter.X + nInner.X * wallThickness / 2.0,
                     wallCenter.Y + nInner.Y * wallThickness / 2.0, 0);
@@ -1365,7 +1549,7 @@ namespace Axisnetextr
                         strW, strH, thick, boltD, edge, lW, leg);
                 }
                 if (upperWall != null) completedThroughUpperWalls.Add(upperWall.UniqueId);
-                currentAssemblyId = "";
+                InstallAssembly(v);
                 currentUpperWallUid = "";
             }
 
@@ -1377,6 +1561,7 @@ namespace Axisnetextr
                 double lW, double leg, double thick, double boltD, double edge, double gE, double gD, double holeD)
             {
                 if (!hasInnerSlab && !hasOuterSlab) return;
+                RequireJointSeat(wallCenter, lW);
                 currentUpperWallUid = "";
                 currentAssemblyId = NewAssemblyId(hasInnerSlab && hasOuterSlab ? AssemblyDoubleRoof : AssemblySingleRoof);
                 if (hasInnerSlab)
@@ -1410,7 +1595,7 @@ namespace Axisnetextr
                         elev - slabThickness - leg / 2.0, lW, leg, thick, boltD,
                         edge, gE, gD, holeD);
                 }
-                currentAssemblyId = "";
+                InstallAssembly(v);
             }
 
             // 门洞投影处双侧楼板节点：几何与双侧顶层节点一致，但保留上层宿主墙UID，
@@ -1421,6 +1606,7 @@ namespace Axisnetextr
                 double thick, double boltD, double edge, double gE, double gD,
                 double holeD, EbWallPanel upperWall)
             {
+                RequireJointSeat(wallCenter, lW, upperWall);
                 currentUpperWallUid = upperWall == null ? "" : upperWall.UniqueId;
                 currentAssemblyId = NewAssemblyId(AssemblyDoorOpeningBridge);
 
@@ -1437,20 +1623,24 @@ namespace Axisnetextr
                 AddDoubleSidedRoofSlabPlate(v, wallCenter, dW, nInner, wallThickness,
                     elev, lW, leg, thick, boltD, edge, gE, gD);
 
-                if (upperWall != null) completedThroughUpperWalls.Add(upperWall.UniqueId);
-                currentAssemblyId = "";
+                InstallAssembly(v);
                 currentUpperWallUid = "";
             }
 
-            private void TagGeneratedElement(DbElement element)
+            private void TagGeneratedElement(DbElement element, params string[] owners)
             {
-                doc.RecordNodeOwners(element, new[] { currentSourceWallUid, currentUpperWallUid }.Concat(currentSlabOwners).ToArray());
+                var memberIds = owners.Length == 0
+                    ? new[] { currentSourceWallUid, currentUpperWallUid }.Concat(currentSlabOwners).ToArray() : owners;
+                doc.RecordNodeOwners(element, memberIds);
+                // 楼板上的水平跨缝板仅扣楼板，不能把墙板一起切掉。
+                var cutOwners = element is EbSlabPlate ? currentSlabOwners : memberIds;
+                var signature = CompleteConnectionOwnership.JointSignature(currentLayoutSignature, cutOwners);
                 if (element is EbVerticalLPlate lPlate)
                 {
                     lPlate.LightweightMode = lightweightLayout;
                     lPlate.LayoutSourceWallUid = currentSourceWallUid;
                     lPlate.LayoutUpperWallUid = currentUpperWallUid;
-                    lPlate.LayoutSignature = currentLayoutSignature;
+                    lPlate.LayoutSignature = signature;
                     lPlate.LayoutAssemblyId = currentAssemblyId;
                 }
                 else if (element is EbStraightPlate straightPlate)
@@ -1458,7 +1648,7 @@ namespace Axisnetextr
                     straightPlate.LightweightMode = lightweightLayout;
                     straightPlate.LayoutSourceWallUid = currentSourceWallUid;
                     straightPlate.LayoutUpperWallUid = currentUpperWallUid;
-                    straightPlate.LayoutSignature = currentLayoutSignature;
+                    straightPlate.LayoutSignature = signature;
                     straightPlate.LayoutAssemblyId = currentAssemblyId;
                 }
                 else if (element is EbCoverPlate coverPlate)
@@ -1466,7 +1656,7 @@ namespace Axisnetextr
                     coverPlate.LightweightMode = lightweightLayout;
                     coverPlate.LayoutSourceWallUid = currentSourceWallUid;
                     coverPlate.LayoutUpperWallUid = currentUpperWallUid;
-                    coverPlate.LayoutSignature = currentLayoutSignature;
+                    coverPlate.LayoutSignature = signature;
                     coverPlate.LayoutAssemblyId = currentAssemblyId;
                 }
                 else if (element is EbSlabPlate slabPlate)
@@ -1474,12 +1664,15 @@ namespace Axisnetextr
                     slabPlate.LightweightMode = lightweightLayout;
                     slabPlate.LayoutSourceWallUid = currentSourceWallUid;
                     slabPlate.LayoutUpperWallUid = currentUpperWallUid;
-                    slabPlate.LayoutSignature = currentLayoutSignature;
+                    slabPlate.LayoutSignature = signature;
                     slabPlate.LayoutAssemblyId = currentAssemblyId;
                 }
             }
 
-            public string GenerateDetailedSolids()
+            public string GenerateDetailedSolids() => FinalizeSolids(false);
+            public string RepairConnectionSolids() => FinalizeSolids(true);
+
+            private string FinalizeSolids(bool repair)
             {
                 var walls = new Dictionary<string, EbWallPanel>();
                 var slabs = new Dictionary<string, EbSlab>();
@@ -1492,6 +1685,7 @@ namespace Axisnetextr
                         if (element is EbWallPanel wall) walls[wall.UniqueId] = wall;
                         else if (element is EbSlab slab) slabs[slab.UniqueId] = slab;
                         else if (element is EbSlabPlate || element is EbVerticalLPlate || element is EbCoverPlate
+                            || (repair && (element is EbLShapedPlate || element is EbStraightPlate))
                             || (element is EbStraightPlate straight && straight.Suppress2D))
                             generated[element.UniqueId] = element;
                     }
@@ -1502,13 +1696,54 @@ namespace Axisnetextr
                     scan(doc.ActiveView2D);
                     var floorViews = doc.GetViews(ViewFilter.FloorView);
                     if (floorViews != null) foreach (var view in floorViews) scan(doc.GetViewByUniqueId(view.UniqueId));
-                    List<DbElement> lightweight = generated.Values.Where(IsLightweightElement).ToList();
-                    if (lightweight.Count == 0) return "当前没有需要精细化的快速连接实体。";
+                    var angles=generated.Values.OfType<EbLShapedPlate>().ToList();
+                    var duplicates=generated.Values.OfType<EbStraightPlate>()
+                        .Where(p=>repair && AnalysisIfcExporter.BackingAlreadyPaired(p,angles)).ToList();
+                    var lightweight=generated.Values.Where(IsLightweightElement).ToList();
+                    if(generated.Count==0 || (!repair && lightweight.Count==0))return repair?"未找到可更新的钢板连接。":"当前没有待扣槽的预布置节点。";
+                    var groups=generated.Values.Where(e=>!string.IsNullOrEmpty(GetLayoutAssemblyId(e)))
+                        .GroupBy(GetLayoutAssemblyId).Where(g=>repair || g.Any(IsLightweightElement)).ToList();
+                    int through=0,manualCount=0;
+                    var counted=new Dictionary<string,int>();
+                    foreach(var group in groups)
+                    {
+                        counted[group.Key]=AnalysisIfcExporter.CheckPairs(group,null,IsUpperWallSlabAssembly(group.Key),null);
+                        CheckWallFaces(group,walls);
+                    }
+                    if(repair)
+                    {
+                        // 旧转角与楼板拼缝可能没有组号，用同一宿主和孔轴关联。无标识的自定义背板保留给人工核对。
+                        var loose=new List<DbElement>();
+                        HashSet<string> Owners(DbElement e) => CompleteConnectionOwnership.Owners(e) ??
+                            new HashSet<string>(doc.NodeOwnerIds(e));
+                        foreach(var part in generated.Values.Where(e=>string.IsNullOrEmpty(GetLayoutAssemblyId(e))))
+                        {
+                            if(part is EbStraightPlate sp)
+                            {
+                                if(duplicates.Contains(sp))continue;
+                                if(sp.CustomRightZOffsets?.Count>0 && Owners(sp).Count==0){manualCount++;continue;}
+                            }
+                            loose.Add(part);
+                        }
+                        if(loose.Count>0)through=AnalysisIfcExporter.CheckPairs(loose,null,false,Owners,walls.Values,slabs.Values);
+                    }
+                    var installedAssemblies = new HashSet<string>(generated.Values.Where(e => !IsLightweightElement(e)).Select(GetLayoutAssemblyId));
+                    var skipped = FindUnplaceableDoorLimbAssemblies(generated.Values.OfType<EbVerticalLPlate>(), installedAssemblies);
+                    foreach(var part in duplicates)
+                    {
+                        doc.RemoveElement(part);
+                        generated.Remove(part.UniqueId);
+                        lightweight.Remove(part);
+                    }
+                    foreach (var element in lightweight.Where(e => skipped.Contains(GetLayoutAssemblyId(e)))) doc.RemoveElement(element);
+                    lightweight.RemoveAll(e => skipped.Contains(GetLayoutAssemblyId(e)));
 
                     lightweightLayout = false;
                     if (!doc.IsPreview) EbWallPanel.CommandTempCutters.Clear();
                     if (!doc.IsPreview) EbSlab.CommandTempCutters.Clear();
-                    var affectedWallIds = new HashSet<string>();
+                    var affectedWallIds = repair ? new HashSet<string>(walls.Keys) : new HashSet<string>();
+                    // 快速刷新不扫描其他楼层，必须同时保留已经安装的跨层节点。
+                    foreach(var part in generated.Values.Where(e=>!IsLightweightElement(e))) RegisterTempCutter(part);
                     int completed = 0;
                     foreach (DbElement element in lightweight)
                     {
@@ -1544,13 +1779,19 @@ namespace Axisnetextr
                         if (refreshed % 2 == 0)
                             ReportProgress(60 + (int)(38.0 * refreshed / Math.Max(1, refreshTotal)), $"正在切割主体构件 {refreshed}/{refreshTotal}");
                     }
-                    ui.RedrawAllViews();
+                    ui?.RedrawAllViews();
                     ReportProgress(100, "精细钢板、螺栓孔和主体切割生成完成");
-                    return $"✅ 已将 {lightweight.Count} 个快速连接构件转换为精细实体。";
+                    string omitted = skipped.Count > 0 ? $" {skipped.Count} 处门洞墙肢的凹槽与已有节点冲突，未布置该组连接。" : "";
+                    through+=counted.Where(x=>!skipped.Contains(x.Key)).Sum(x=>x.Value);
+                    if (repair)
+                        return $"对穿孔已复核 {through} 对。已重切 {walls.Count} 块墙板、{slabs.Count} 块楼板。" +
+                            (manualCount==0?"":$"另有 {manualCount} 块无来源标记的自定义背板，已保留，请核对。") +
+                            (duplicates.Count==0?"":$"已清理 {duplicates.Count} 块十字节点重复背板。")+omitted;
+                    return $"已生成 {lightweight.Count} 个连接实体。{omitted}";
                 }
                 catch (Exception ex)
                 {
-                    return "❌ 精细实体生成失败：" + ex.Message;
+                    return "连接实体生成失败。" + ex.Message + (repair?" 请按当前模型重新布置相应节点。":"");
                 }
                 finally
                 {
@@ -1559,6 +1800,44 @@ namespace Axisnetextr
                     if (!doc.IsPreview) EbWallPanel.CommandTempCutters.Clear();
                     if (!doc.IsPreview) EbSlab.CommandTempCutters.Clear();
                 }
+            }
+
+            internal static HashSet<string> FindUnplaceableDoorLimbAssemblies(IEnumerable<EbVerticalLPlate> plates, ISet<string> installedAssemblies,
+                bool rejectOtherConflicts = true)
+            {
+                var assemblies = plates.Where(plate => !string.IsNullOrWhiteSpace(plate.LayoutAssemblyId))
+                    .GroupBy(plate => plate.LayoutAssemblyId)
+                    .Select(group => new { Id = group.Key, Plates = group.ToArray(),
+                        Optional = group.Key.EndsWith(DoorLimbSuffix, StringComparison.Ordinal)&&!installedAssemblies.Contains(group.Key),
+                        Axis = group.First().ConPts[1]-group.First().ConPts[0], Point = group.First().ConPts[0] })
+                    .OrderBy(group => group.Optional).ThenByDescending(group => Math.Abs(group.Axis.X))
+                    .ThenBy(group => group.Point.X).ThenBy(group => group.Point.Y).ToArray();
+                var operations = assemblies.SelectMany(group => group.Plates.Select(plate => {
+                    var groove = plate.GetDrawingCutSolids3D().FirstOrDefault();
+                    if (groove == null || groove.IsEmpty())
+                        throw new InvalidOperationException("J 型节点缺少可复核的操作凹槽：" + plate.UniqueId);
+                    return new { Assembly = group, Plate = plate, Groove = groove, Bounds = CompleteNativeDetailGateway.Bounds(groove) };
+                })).ToList();
+                var skipped = new HashSet<string>();
+                for (int j = 0; j < operations.Count; j++)
+                for (int i = 0; i < j; i++)
+                {
+                    var a = operations[i];
+                    var b = operations[j];
+                    if (a.Assembly.Id == b.Assembly.Id || skipped.Contains(a.Assembly.Id) || skipped.Contains(b.Assembly.Id)
+                        || (!a.Plate.LightweightMode && !b.Plate.LightweightMode)) continue;
+                    if (!CompleteNativeDetailGateway.Overlap(a.Groove, b.Groove, a.Bounds, b.Bounds)) continue;
+                    if (b.Assembly.Optional && Math.Abs(a.Assembly.Axis.X*b.Assembly.Axis.X+a.Assembly.Axis.Y*b.Assembly.Axis.Y) <= 1e-6)
+                    {
+                        skipped.Add(b.Assembly.Id);
+                        continue;
+                    }
+                    if (!rejectOtherConflicts) continue;
+                    var p = a.Plate.ConPts[0];
+                    var q = b.Plate.ConPts[0];
+                    throw new InvalidOperationException($"两个 J 型节点的操作凹槽相交，已停止精细实体生成。钢板定位点（mm） ({p.X:0.#}, {p.Y:0.#}, {p.Z:0.#}) 和 ({q.X:0.#}, {q.Y:0.#}, {q.Z:0.#})。");
+                }
+                return skipped;
             }
 
             private static bool IsLightweightElement(DbElement element)
@@ -1646,7 +1925,7 @@ namespace Axisnetextr
             {
                 var text = new StringBuilder();
                 // 布置规则版本必须进入签名。规则升级后不能错误复用旧的端部站位或旧平面盖板。
-                text.Append("WALL_SLAB_LAYOUT_V16_WIDE_ROOF_SLAB_QUARTERS|");
+                text.Append("WALL_SLAB_LAYOUT_V18_JOINT_CLEARANCE|");
                 Action<DbElement> appendElement = element =>
                 {
                     text.Append(element.UniqueId).Append(':');
@@ -1684,18 +1963,14 @@ namespace Axisnetextr
                 up.PlateWidth = w; up.WallLegLength = l; up.SlabLegLength = l; up.PlateThickness = t; up.BoltDiameter = b; up.EdgeDist = edge; up.GrooveExt = gE; up.GrooveDepth = gD; up.BoltHoleDepth = h;
                 TagGeneratedElement(up);
                 up.IsInitializing = false;
-                if (!doc.IsPreview) up.Activate(); if (!doc.IsPreview) up.CalSolid();
-                doc.AddElement(up, v);
-                RegisterTempCutter(up);
+                StagePlate(up, v);
 
                 EbVerticalLPlate low = new EbVerticalLPlate(new DbPt(p.X, p.Y, elev - sT), new DbPt(p.X + dW.X, p.Y + dW.Y, elev - sT), new DbPt(p.X + nO.X, p.Y + nO.Y, elev - sT), new DbPt(p.X, p.Y, elev - sT + 1), doc.IsPreview);
                 low.IsInitializing = true;
                 low.PlateWidth = w; low.WallLegLength = l; low.SlabLegLength = l; low.PlateThickness = t; low.BoltDiameter = b; low.EdgeDist = edge; low.GrooveExt = gE; low.GrooveDepth = gD; low.BoltHoleDepth = h;
                 TagGeneratedElement(low);
                 low.IsInitializing = false;
-                if (!doc.IsPreview) low.Activate(); if (!doc.IsPreview) low.CalSolid();
-                doc.AddElement(low, v);
-                RegisterTempCutter(low);
+                StagePlate(low, v);
             }
 
             // 门洞区域：只布下侧L板（Step9已在上方布平钢板）
@@ -1706,9 +1981,7 @@ namespace Axisnetextr
                 low.PlateWidth = w; low.WallLegLength = l; low.SlabLegLength = l; low.PlateThickness = t; low.BoltDiameter = b; low.EdgeDist = edge; low.GrooveExt = gE; low.GrooveDepth = gD; low.BoltHoleDepth = h;
                 TagGeneratedElement(low);
                 low.IsInitializing = false;
-                if (!doc.IsPreview) low.Activate(); if (!doc.IsPreview) low.CalSolid();
-                doc.AddElement(low, v);
-                RegisterTempCutter(low);
+                StagePlate(low, v);
             }
 
             // 顶层内墙/门洞对齐：下侧L板，2D不显示（Step9平钢板已负责2D）
@@ -1720,9 +1993,7 @@ namespace Axisnetextr
                 low.Suppress2D = true;
                 TagGeneratedElement(low);
                 low.IsInitializing = false;
-                if (!doc.IsPreview) low.Activate(); if (!doc.IsPreview) low.CalSolid();
-                doc.AddElement(low, v);
-                RegisterTempCutter(low);
+                StagePlate(low, v);
             }
 
             private void AddBottomLOnly(View v, DbPt p, DbPt dW, DbPt nIntoWall,
@@ -1731,7 +2002,7 @@ namespace Axisnetextr
             {
                 EbVerticalLPlate lpB = new EbVerticalLPlate(new DbPt(p.X, p.Y, elev - sT), new DbPt(p.X + dW.X, p.Y + dW.Y, elev - sT), new DbPt(p.X + nIntoWall.X, p.Y + nIntoWall.Y, elev - sT), new DbPt(p.X, p.Y, elev - sT + 1), doc.IsPreview);
                 lpB.IsInitializing = true; lpB.PlateWidth = w; lpB.WallLegLength = l; lpB.SlabLegLength = l; lpB.PlateThickness = t; lpB.BoltDiameter = b; lpB.EdgeDist = edge; lpB.GrooveExt = gE; lpB.GrooveDepth = gD; lpB.BoltHoleDepth = h; TagGeneratedElement(lpB); lpB.IsInitializing = false;
-                if (!doc.IsPreview) lpB.Activate(); if (!doc.IsPreview) lpB.CalSolid(); doc.AddElement(lpB, v); RegisterTempCutter(lpB);
+                 StagePlate(lpB, v);
             }
 
             private void AddSingleSidedRoofCover(View v, DbPt wallCenter, DbPt dW,
@@ -1754,8 +2025,7 @@ namespace Axisnetextr
                 cp.BoltDiameter = b; cp.EdgeDist = edge; cp.GrooveExt = gE;
                 cp.GrooveDepth = gD; cp.BoltHoleDepth = h;
                 cp.Suppress2D = true; TagGeneratedElement(cp); cp.IsInitializing = false;
-                if (!doc.IsPreview) cp.Activate(); if (!doc.IsPreview) cp.CalSolid();
-                doc.AddElement(cp, v); RegisterTempCutter(cp);
+                StagePlate(cp, v);
             }
 
             private void AddDoubleSidedRoofSlabPlate(View v, DbPt wallCenter, DbPt dW,
@@ -1774,8 +2044,7 @@ namespace Axisnetextr
                 plate.GrooveExt = gE; plate.GrooveDepth = gD;
                 TagGeneratedElement(plate);
                 plate.IsInitializing = false;
-                if (!doc.IsPreview) plate.Activate(); if (!doc.IsPreview) plate.CalSolid();
-                doc.AddElement(plate, v); RegisterTempCutter(plate);
+                StagePlate(plate, v);
             }
 
             private void AddLongStraightPlate(View v, DbPt p, DbPt dW, DbPt nIntoWall, double elev, double sT, double strW, double strH, double thick, double boltD, double edge, double lW, double leg)
@@ -1784,13 +2053,15 @@ namespace Axisnetextr
                 double totalH = 2 * strH + sT + 20.0;
                 double outerCenterZ = elev - sT / 2.0;
                 List<double> preciseZOffs = new List<double> { (elev + edge) - outerCenterZ, (elev + leg - edge) - outerCenterZ, (elev - sT - edge) - outerCenterZ, (elev - sT - leg + edge) - outerCenterZ };
-                EbStraightPlate sp = new EbStraightPlate(new DbPt(p.X, p.Y, outerCenterZ), new DbPt(p.X + dW.X, p.Y + dW.Y, 0), new DbPt(p.X + nIntoWall.X, p.Y + nIntoWall.Y, 0), doc.IsPreview);
+                EbStraightPlate sp = new EbStraightPlate(new DbPt(p.X, p.Y, outerCenterZ), new DbPt(p.X + dW.X, p.Y + dW.Y, outerCenterZ), new DbPt(p.X + nIntoWall.X, p.Y + nIntoWall.Y, outerCenterZ), doc.IsPreview);
                 sp.IsInitializing = true;
                 sp.PlateWidth = strW; sp.PlateHeight = totalH; sp.PlateThickness = thick; sp.BoltDiameter = boltD;
-                sp.LeftBolt = strW / 2.0 - edge; sp.RightBolt = strW / 2.0 - edge; sp.CustomZOffsets = preciseZOffs;
+                // Match the L plate columns even when the backing plate is wider.
+                double boltOffset = (sT > 0 ? lW : strW) / 2.0 - edge;
+                sp.LeftBolt = boltOffset; sp.RightBolt = boltOffset; sp.CustomZOffsets = preciseZOffs;
+                sp.GrooveDepth = layoutGroove; sp.GrooveExtension = layoutExtension;
                 sp.Suppress2D = true; TagGeneratedElement(sp); sp.IsInitializing = false;
-                if (!doc.IsPreview) sp.Activate(); if (!doc.IsPreview) sp.CalSolid();
-                doc.AddElement(sp, v); RegisterTempCutter(sp);
+                StagePlate(sp, v);
             }
 
             private void AddVerticalPad(View v, DbPt p, DbPt dW, DbPt nIntoWall, double elev, double sT, double w, double leg, double thick, double boltD, double edge)
@@ -1801,8 +2072,7 @@ namespace Axisnetextr
                 spO.LeftBolt = w / 2.0 - edge; spO.RightBolt = w / 2.0 - edge;
                 spO.CustomZOffsets = new List<double> { -(leg / 2.0 - edge), leg / 2.0 - edge };
                 spO.Suppress2D = true; TagGeneratedElement(spO); spO.IsInitializing = false;
-                if (!doc.IsPreview) spO.Activate(); if (!doc.IsPreview) spO.CalSolid();
-                doc.AddElement(spO, v); RegisterTempCutter(spO);
+                StagePlate(spO, v);
             }
 
             // 盖板：配对L板做对穿夹心，尺寸完全对标L板肢长
@@ -1815,8 +2085,7 @@ namespace Axisnetextr
                 if (customZ != null) cp.CustomZOffsets = customZ;
                 TagGeneratedElement(cp);
                 cp.IsInitializing = false;
-                if (!doc.IsPreview) cp.Activate(); if (!doc.IsPreview) cp.CalSolid();
-                doc.AddElement(cp, v); RegisterTempCutter(cp);
+                StagePlate(cp, v);
             }
 
             // ===== 查找Step9平钢板在墙上的投影范围（从预缓存列表过滤，不重复扫视图）=====

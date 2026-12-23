@@ -4,10 +4,10 @@
     "Schemes": [
       {
         "IntegralWallPanels": true,
-        "Id": "efa074c0-d1ca-47a5-9e20-6b439f3318e1",
+        "Id": "213fa89a-06a8-40ab-adf6-7ca4edebf71d",
         "Name": "两层示例 · 保留墙候选",
         "InputStamp": "bf3679c45f1f06acd5aaa7a93ea9be71f214d82da4e5283813cec0a41e997495",
-        "ConfirmedStamp": "82e80eb094f9bb1da95b22f5182280445ab9cc86b031f8c6661a04e42b0f6039",
+        "ConfirmedStamp": "25532bb163a63b917d319c994302ef2bd4c8bf742922d6078d06fdbe6ee8d0bb",
         "Floors": [
           {
             "SourceId": "floor1",
@@ -30,7 +30,7 @@
         ],
         "Members": [
           {
-            "Id": "eecdd04a-e4d8-4af6-b62b-b0e7765e89a8",
+            "Id": "cef77c82-fd59-4f56-b10c-4d79aab87238",
             "SourceIds": [
               "floor1-0"
             ],
@@ -57,7 +57,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "fb82f8ba-267e-413f-b9f3-08c49754ff7e",
+            "Id": "bb2577f5-d8fe-43b7-87c2-30d0a0fcc1d7",
             "SourceIds": [
               "floor1-1"
             ],
@@ -84,7 +84,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "91ad87c0-8ea5-4f86-a91b-0547e9f63dd9",
+            "Id": "874c5a87-7cc2-4efd-8ad3-cb83a4b00b05",
             "SourceIds": [
               "floor1-2"
             ],
@@ -111,7 +111,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "282768b9-5a6b-400f-8dae-2b31668cb5c2",
+            "Id": "a77c087f-c6ef-413b-a460-9f35dd4c52c6",
             "SourceIds": [
               "floor1-3"
             ],
@@ -138,7 +138,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "7d8764c4-3fa2-422d-b66c-6686d6e1eb5a",
+            "Id": "22cbd552-31a9-4e59-b85d-f70aba23dba3",
             "SourceIds": [
               "floor1-4"
             ],
@@ -165,7 +165,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "12278aa6-c849-49cb-b2c1-6a4e78dc86b5",
+            "Id": "8e29a5de-1dd0-4fbf-a421-e1f3eb9f1bfa",
             "SourceIds": [
               "floor2-0"
             ],
@@ -192,7 +192,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "af1af1f0-81ca-496f-aac5-b41c998daeac",
+            "Id": "16c47ba9-ec21-4edf-9c6a-60a4b7929067",
             "SourceIds": [
               "floor2-1"
             ],
@@ -219,7 +219,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "c4d7cf52-b03c-4576-8c7f-23065f43bd6f",
+            "Id": "39e42b58-9b65-42f3-a5f5-b0dd48c60e07",
             "SourceIds": [
               "floor2-2"
             ],
@@ -246,7 +246,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "8525cb81-d567-4143-8ace-fde6ac62d50d",
+            "Id": "65e8dbfd-345d-44c6-9fde-fd10a3d5dc5c",
             "SourceIds": [
               "floor2-3"
             ],
@@ -273,7 +273,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "9e673481-334c-42b8-9449-8dbb02a16c44",
+            "Id": "4ae46b24-5dd0-473b-a4f2-e9fc64fe9dcc",
             "SourceIds": [
               "floor2-4"
             ],
@@ -310,7 +310,7 @@
         "DensityKgM3": 2500.0
       }
     ],
-    "SelectedId": "efa074c0-d1ca-47a5-9e20-6b439f3318e1",
+    "SelectedId": "213fa89a-06a8-40ab-adf6-7ca4edebf71d",
     "BuiltSchemeId": null,
     "BuiltStamp": null,
     "ModelStamp": null,

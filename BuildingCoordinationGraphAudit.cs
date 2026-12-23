@@ -274,7 +274,7 @@ namespace Axisnetextr
             graph["graph_sha256"] = result.GraphSha256;
 
             string root = Environment.GetEnvironmentVariable("PRECAST_P5C1_AUDIT_ROOT");
-            if (string.IsNullOrWhiteSpace(root)) root = @"F:\PrecastSplitting\results\p5c1_building_graph";
+            if (string.IsNullOrWhiteSpace(root)) root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EasyBIM-WallPanel","logs","building_graph");
             string day = DateTime.UtcNow.ToString("yyyy-MM-dd");
             string folder = Path.Combine(root, day);
             Directory.CreateDirectory(folder);

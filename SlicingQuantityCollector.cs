@@ -49,25 +49,39 @@ namespace Axisnetextr
             reports.Add(new Cmd_10_WallSlabJoint.WallSlabEngine(model).ExecuteLayout(p.CompositeStraightWidth,p.CompositeStraightHeight,p.CompositeLWidth,p.CompositeLeg,p.PlateThickness,p.BoltDiameter,p.EdgeDistance,p.GrooveExtension,p.GrooveDepth,p.HoleDepth,true,false));
             progress?.Invoke("汇总工程量");
             var elements = model.Elements;
+            var connected = elements.Where(e => e is EbLShapedPlate || e is EbStraightPlate || e is EbSlabPlate || e is EbVerticalLPlate || e is EbCoverPlate).ToList();
+            model.RequireNodeOwners(connected);
+            var result=CollectResolved(elements,model.NodeOwnerIds,profile,wallGap,slabGap);
+            result.NodeReport=string.Join("\n",reports);
+            result.NodeConfiguration=JsonConvert.SerializeObject(p);
+            return result;
+        }
+
+        internal static SlicingQuantitySnapshot CollectResolved(IEnumerable<DbElement> elements,
+            Func<DbElement,IEnumerable<string>> ownerIds,SlicingCostProfile profile,double wallGap,double slabGap,
+            IReadOnlyDictionary<string,string> resolvedTypes=null)
+        {
             var walls = elements.OfType<EbWallPanel>().ToList();
             var slabs = elements.OfType<EbSlab>().ToList();
             var holes = elements.OfType<EbWallHole>().ToList();
             var nodes = elements.Where(e => e is EbLShapedPlate || e is EbStraightPlate || e is EbSlabPlate || e is EbVerticalLPlate || e is EbCoverPlate).ToList();
-            model.RequireNodeOwners(nodes);
-            var nodesByOwner=nodes.SelectMany(n=>model.NodeOwnerIds(n).Select(id=>new{Id=id,Node=n})).ToLookup(x=>x.Id,x=>x.Node,StringComparer.Ordinal);
-            var result = new SlicingQuantitySnapshot { NodeReport = string.Join("\n",reports), NodeConfiguration = JsonConvert.SerializeObject(p) };
+            var nodesByOwner=nodes.SelectMany(n=>ownerIds(n).Select(id=>new{Id=id,Node=n})).ToLookup(x=>x.Id,x=>x.Node,StringComparer.Ordinal);
+            var result = new SlicingQuantitySnapshot();
             var elevations=walls.Select(w=>Math.Min(WallBottom(w,0),WallBottom(w,1))).Concat(slabs.Select(s=>s.Elevation-s.Thickness)).ToList();
             if(elevations.Count>0)result.MinimumLiftHeightM=(walls.Select(w=>Math.Max(WallTop(w,0),WallTop(w,1))).Concat(slabs.Select(s=>s.Elevation)).Max()-elevations.Min())/1000;
             result.Add("wall-work", walls.Count, "通过划分校验后的墙板实际数量");
             result.Add("slab-work", slabs.Count, "通过划分校验后的楼板实际数量");
+            // Gross working areas, deliberately not concrete net volumes or reinforcement quantities.
+            result.WallGrossAreaM2=(decimal)walls.Sum(w=>Distance(w.ConPts[0],w.ConPts[1])*
+                ((WallTop(w,0)-WallBottom(w,0))+(WallTop(w,1)-WallBottom(w,1)))/2/1e6);
+            result.SlabGrossAreaM2=(decimal)slabs.Sum(s=>PolygonArea(s.ConPts.Take(4).ToList())/1e6);
             var wallTypes = new HashSet<string>(StringComparer.Ordinal);
             foreach(var w in walls)
             {
-                var a=w.ConPts[0]; var b=w.ConPts[1]; double length=Distance(a,b);
-                double top=w.TopBaseElev + Math.Max(w.TopStartOffset,w.TopEndOffset) + (w.HasParapetWall?w.ParapetWallHeight:0);
+                var a=w.ConPts[0]; var b=w.ConPts[1];
                 double bottom=w.BotBaseElev + Math.Min(w.BotStartOffset,w.BotEndOffset) - (w.HasBottomRabbet?w.BottomRabbetDepth:0);
-                double height=top-bottom;
-                result.Cargo.Add(Cargo(w.UniqueId,"墙板",length,height,w.Thickness));
+                result.Cargo.Add(TransportCargo(w));
+                if(resolvedTypes!=null){wallTypes.Add(resolvedTypes[w.UniqueId]);continue;}
                 string shape=WallShape(w);
                 var hosted=holes.Where(h=>Hosted(h,w)).Select(h=>N(Project(h.ConPts[0],a,b))+","+N(Project(h.ConPts[1],a,b))+","+Properties(h,"OpeningHeight","SillHeight","IsDoor")).OrderBy(x=>x,StringComparer.Ordinal);
                 wallTypes.Add(shape+"|holes="+string.Join(";",hosted)+"|nodes="+LocalNodes(nodesByOwner[w.UniqueId],a,b,bottom));
@@ -75,8 +89,9 @@ namespace Axisnetextr
             var slabTypes=new HashSet<string>(StringComparer.Ordinal);
             foreach(var s in slabs)
             {
-                var a=s.ConPts[0];var b=s.ConPts[1];double length=Distance(a,b),width=Distance(b,s.ConPts[2]);
-                result.Cargo.Add(Cargo(s.UniqueId,"楼板",length,width,s.Thickness));
+                var a=s.ConPts[0];var b=s.ConPts[1];
+                result.Cargo.Add(TransportCargo(s));
+                if(resolvedTypes!=null){slabTypes.Add(resolvedTypes[s.UniqueId]);continue;}
                 string corners=string.Join(";",s.ConPts.Take(4).Select(v=>N(Project(v,a,b))+","+N(Cross(v,a,b))));
                 slabTypes.Add(corners+"|"+Properties(s,"Thickness","MaterialStrength","TopRebarDiaX","TopRebarSpacingX","TopRebarDiaY","TopRebarSpacingY","BotRebarDiaX","BotRebarSpacingX","BotRebarDiaY","BotRebarSpacingY")+"|nodes="+LocalNodes(nodesByOwner[s.UniqueId],a,b,s.Elevation));
             }
@@ -92,7 +107,7 @@ namespace Axisnetextr
             {
                 string key="assembly:"+g.Key;
                 string label=g.Key.Replace("EbVerticalLPlate","L板").Replace("EbStraightPlate","直板").Replace("EbCoverPlate","盖板").Replace("EbSlabPlate","平板");
-                profile.Add(key,"复合节点 · "+label,"组","一组完整节点（"+label+"）的钢板、螺栓和施工综合费，不重复计入单片连接");
+                profile.Add(key,"复合节点（"+label+"）","组","一组完整节点（"+label+"）的钢板、螺栓和施工综合费，不重复计入单片连接");
                 result.Add(key,g.Count(),"复用墙—楼板—墙节点算法，按 LayoutAssemblyId 去重，再按组内连接组成分类");
             }
             return result;
@@ -100,7 +115,18 @@ namespace Axisnetextr
         private static string Assembly(DbElement e)
         { return Convert.ToString(e.GetType().GetProperty("LayoutAssemblyId")?.GetValue(e),CultureInfo.InvariantCulture); }
         private static SlicingCargo Cargo(string id,string kind,double a,double b,double thickness)
-        { return new SlicingCargo { Id=id,Kind=kind,LongSideMm=Math.Max(a,b),ShortSideMm=Math.Min(a,b),ThicknessMm=thickness,EnvelopeVolumeM3=a*b*thickness/1e9 }; }
+        { return new SlicingCargo { Id=id,Kind=kind,PanelLengthMm=a,PanelHeightMm=b,LongSideMm=Math.Max(a,b),ShortSideMm=Math.Min(a,b),ThicknessMm=thickness,EnvelopeVolumeM3=a*b*thickness/1e9 }; }
+        internal static SlicingCargo TransportCargo(DbElement panel)
+        {
+            if(panel is EbWallPanel wall)
+            {
+                double top=Math.Max(WallTop(wall,0),WallTop(wall,1));
+                double bottom=Math.Min(WallBottom(wall,0),WallBottom(wall,1))-(wall.HasBottomRabbet?wall.BottomRabbetDepth:0);
+                return Cargo(wall.UniqueId,"墙板",Distance(wall.ConPts[0],wall.ConPts[1]),top-bottom,wall.Thickness);
+            }
+            var slab=(EbSlab)panel;
+            return Cargo(slab.UniqueId,"楼板",Distance(slab.ConPts[0],slab.ConPts[1]),Distance(slab.ConPts[1],slab.ConPts[2]),slab.Thickness);
+        }
         private static double WallTop(EbWallPanel w,int end)
         { return w.TopBaseElev+(end==0?w.TopStartOffset:w.TopEndOffset)+(w.HasParapetWall?w.ParapetWallHeight:0); }
         private static double WallBottom(EbWallPanel w,int end)
@@ -114,7 +140,7 @@ namespace Axisnetextr
                 +(w.HasBottomRabbet?"|"+Properties(w,"BottomRabbetTopWidth","BottomRabbetBottomWidth","BottomRabbetDepth"):"")
                 +(w.HasParapetWall?"|"+Properties(w,"ParapetWallHeight"):"");
         }
-        private static string LocalNodes(IEnumerable<DbElement> nodes,DbPt a,DbPt b,double z)
+        internal static string LocalNodes(IEnumerable<DbElement> nodes,DbPt a,DbPt b,double z)
         {
             return string.Join(";",nodes.Where(e=>e.ConPts!=null&&e.ConPts.Count>0)
                 .Select(e=>e.GetType().Name+":"+N(Project(e.ConPts[0],a,b))+","+N(Cross(e.ConPts[0],a,b))+","+N(e.ConPts[0].Z-z)+":"+Properties(e,"PlateWidth","PlateHeight","PlateThickness","BoltDiameter","Leg1Length","Leg2Length","WallLegLength","SlabLegLength","LegLength","EdgeDist","BaseWidth","BaseHeight","BoltNumPerSide","CenterGap","LeftW","RightW","LeftBolt","RightBolt","GapStart","GapEnd","CornerOffset1","CornerOffset2","Gap1Start","Gap1End","Gap2Start","Gap2End","GrooveExtension","GrooveExt","GrooveDepth","HoleDepth","BoltHoleDepth")+"|orientation="+NodeOrientation(e,a,b))
@@ -132,6 +158,13 @@ namespace Axisnetextr
             return string.Join("|",names.Select(name=>{var value=obj.GetType().GetProperty(name)?.GetValue(obj);return name+"="+(value is double?N((double)value):Convert.ToString(value,CultureInfo.InvariantCulture));}));
         }
         private static string N(double v) { return v.ToString("0.######",CultureInfo.InvariantCulture); }
+        private static double PolygonArea(IList<DbPt> points)
+        {
+            if(points.Count<3)return 0;
+            double sum=0;var origin=points[0];
+            for(int i=0;i<points.Count;i++){var a=points[i];var b=points[(i+1)%points.Count];sum+=(a.X-origin.X)*(b.Y-origin.Y)-(b.X-origin.X)*(a.Y-origin.Y);}
+            return Math.Abs(sum)/2;
+        }
         private static double Distance(DbPt a,DbPt b) { return Math.Sqrt((b.X-a.X)*(b.X-a.X)+(b.Y-a.Y)*(b.Y-a.Y)); }
         private static double Project(DbPt p,DbPt a,DbPt b) { var d=Distance(a,b);return ((p.X-a.X)*(b.X-a.X)+(p.Y-a.Y)*(b.Y-a.Y))/d; }
         private static double Cross(DbPt p,DbPt a,DbPt b) { var d=Distance(a,b);return ((p.Y-a.Y)*(b.X-a.X)-(p.X-a.X)*(b.Y-a.Y))/d; }

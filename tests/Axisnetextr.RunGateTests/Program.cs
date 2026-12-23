@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 
@@ -208,7 +209,9 @@ internal static class Program
             && wallSlabLayoutSource.Contains("AddRoofAssembly")
             && wallSlabLayoutSource.Contains("BuildConnectionStationOffsets")
             && wallSlabLayoutSource.Contains("completedThroughUpperWalls")
-            && wallSlabLayoutSource.Contains("上下层错缝补齐")
+            && wallSlabLayoutSource.Contains("foreach (var planned in interfaceOffsets)")
+            && wallSlabLayoutSource.Contains("assignedUpperOffsets.Add(planned.Index)")
+            && wallSlabLayoutSource.Contains("alignmentRepairs++")
             && wallSlabLayoutSource.Contains("FindUpperWallAtPoint")
             && wallSlabLayoutSource.Contains("BuildUpperWallInterfaceOffsets")
             && wallSlabLayoutSource.Contains("BuildDoorLimbCenteredOffsets")
@@ -244,7 +247,9 @@ internal static class Program
             "门洞投影处尚未按双侧楼板规则生成板下左右L板和板面连续钢板。");
         Require(connectionAuditSource.Contains("door_opening_double_slab")
             && connectionAuditSource.Contains("G0C_DOOR_OPENING_BRIDGE_MAPPING_MISMATCH")
-            && openSeesExportSource.Contains("double twoStationMinimum = 2.0 * stationWidth"),
+            && openSeesExportSource.Contains("StructuralConnectionAudit.MinimumWallBaseConnectionCount")
+            && StructuralConnectionAudit.MinimumWallBaseConnectionCount(899.9) == 1
+            && StructuralConnectionAudit.MinimumWallBaseConnectionCount(900.0) == 2,
             "门洞跨洞组件或普通双站位规则尚未进入OpenSees求解前连接审计。");
         Require(wallSlabLayoutSource.Contains("wallLength / 3.0")
             && wallSlabLayoutSource.Contains("2.0 * wallLength / 3.0")
@@ -272,13 +277,21 @@ internal static class Program
             && straightPlateSource.Contains("LightweightMode")
             && coverPlateSource.Contains("LightweightMode")
             && slabPlateSource.Contains("LightweightMode")
-            && lPlateSource.Contains("if (LightweightMode) return solids;")
-            && straightPlateSource.Contains("if (LightweightMode) return solids;"),
+            && lPlateSource.Contains("if (LightweightMode && !includeLightweight) return solids;")
+            && straightPlateSource.Contains("if (LightweightMode && !includeLightweight) return solids;")
+            && lPlateSource.Contains("GetCutSolids3D() { return BuildCutSolids3D(false); }")
+            && straightPlateSource.Contains("GetCutSolids3D() { return BuildCutSolids3D(false); }")
+            && lPlateSource.Contains("GetDrawingCutSolids3D() { return BuildCutSolids3D(true); }")
+            && straightPlateSource.Contains("GetDrawingCutSolids3D() { return BuildCutSolids3D(true); }"),
             "连接构件尚未支持免布尔切孔的轻量实体，快速布置仍可能执行高成本实体运算。");
         string wallSlabPanelXaml = File.ReadAllText(Path.Combine(repositoryRoot, "PlugIn_WallSlabJoint.xaml"), Encoding.UTF8);
-        Require(wallSlabPanelXaml.Contains("快速布置（推荐）")
-            && wallSlabPanelXaml.Contains("仅更新修改区域")
-            && wallSlabPanelXaml.Contains("生成精细实体（按需）"),
+        var jointCommands=System.Xml.Linq.XDocument.Parse(wallSlabPanelXaml).Descendants()
+            .Where(x=>x.Name.LocalName=="Button").ToList();
+        bool HasJointCommand(string key)=>jointCommands.Any(x=>
+            (string)x.Attribute(System.Xml.Linq.XName.Get("Name","http://schemas.microsoft.com/winfx/2006/xaml"))==key &&
+            (string)x.Attribute("Click")==key+"_Click" && !string.IsNullOrWhiteSpace((string)x.Attribute("Content")) &&
+            (string)x.Attribute("Visibility")!="Collapsed");
+        Require(HasJointCommand("btnGenerate") && HasJointCommand("btnIncremental") && HasJointCommand("btnDetailed"),
             "墙—板连接界面未提供快速、增量和按需精细化入口。");
         Require(slabLayoutSource.Contains("if (isOpening) continue")
             && slabLayoutSource.Contains("HoleBelongsToWall")
@@ -288,7 +301,9 @@ internal static class Program
             && slabLayoutSource.Contains("OrientedRectanglesOverlap"),
             "楼板拼缝连接未把门窗洞口设为严格禁布区或洞口宿主匹配仍不可靠。");
         Require(wallSlabLayoutSource.Contains("SlabPlateConflictsWithWallInterface")
-            && wallSlabLayoutSource.Contains("清理跨系统重叠平钢板"),
+            && wallSlabLayoutSource.Contains("foreach (EbSlabPlate plate in conflictingSlabPlates)")
+            && wallSlabLayoutSource.Contains("doc.RemoveElement(plate)")
+            && wallSlabLayoutSource.Contains("allPlatesGlobal.RemoveAll(p => removedIds.Contains(p.UniqueId))"),
             "墙—板连接生成前未主动清除侵入连接带的既有楼板拼缝钢板。 ");
         Require(source.Contains("G0M_MESH_COMPLEXITY_EXCEEDED")
             && source.Contains("MaxShellNodesPerComponent")

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -19,6 +19,8 @@ namespace Axisnetextr
     }
     public sealed class RebarMember
     {
+        public List<double[]> SurfaceTriangles { get; set; } = new List<double[]>();
+        public bool? IsExterior { get; set; }
         public string DetailParameters { get; set; }
         public List<double[]> Openings { get; set; } = new List<double[]>();
         public string Uid { get; set; }
@@ -32,17 +34,39 @@ namespace Axisnetextr
         public double Thickness { get; set; }
         public double[] Geometry { get; set; } = new double[0];
         public List<RebarGroup> ExistingGroups { get; set; } = new List<RebarGroup>();
+        internal RebarMember CopyForDrawing()
+        {
+            var copy = (RebarMember)MemberwiseClone();
+            copy.Geometry = (double[])Geometry?.Clone();
+            copy.ExistingGroups = RebarWorkflow.Clone(ExistingGroups);
+            copy.Openings = RebarProject.CopyCoordinates(Openings);
+            copy.SurfaceTriangles = RebarProject.CopyCoordinates(SurfaceTriangles);
+            return copy;
+        }
+
         [JsonIgnore] public string KindLabel { get { return Kind == "wall" ? "墙板" : "楼板"; } }
-        [JsonIgnore] public string Dimensions { get { return string.Format(CultureInfo.InvariantCulture, "{0:0.#} × {1:0.#} × {2:0.#}", Width, Height, Thickness); } }
+        [JsonIgnore] public string Dimensions { get { return string.Format(CultureInfo.InvariantCulture, Kind=="wall"?"宽 {0:0.###} × 高 {1:0.###} × 厚 {2:0.###}":"{0:0.###} × {1:0.###} × 厚 {2:0.###}", Width, Height, Thickness); } }
     }
     public sealed class RebarConnection
     {
+        public List<double[]> SurfaceTriangles { get; set; } = new List<double[]>();
+        public string Number { get; set; }
+        public List<double[]> GrooveTriangles { get; set; } = new List<double[]>();
         public string FloorId { get; set; }
         public double[] Geometry { get; set; } = new double[0];
         public string Uid { get; set; }
         public string Floor { get; set; }
         public string Type { get; set; }
         public string Parameters { get; set; }
+
+        internal RebarConnection CopyForDrawing()
+        {
+            var copy = (RebarConnection)MemberwiseClone();
+            copy.Geometry = (double[])Geometry?.Clone();
+            copy.SurfaceTriangles = RebarProject.CopyCoordinates(SurfaceTriangles);
+            copy.GrooveTriangles = RebarProject.CopyCoordinates(GrooveTriangles);
+            return copy;
+        }
     }
     public sealed class RebarGroup
     {
@@ -50,6 +74,7 @@ namespace Axisnetextr
         public string Direction { get; set; }
         public double? Diameter { get; set; }
         public double? Spacing { get; set; }
+        public double? CentreDepth { get; set; }
         public bool Locked { get; set; }
         [JsonIgnore] public double? AreaPerMetre
         {
@@ -122,6 +147,14 @@ namespace Axisnetextr
     }
     public sealed class RebarProject
     {
+        public string GlobalSteelGrade {get;set;}="";
+        public Dictionary<string,string> DrawingTypeNumbers {get;set;}=new Dictionary<string,string>();
+        public double? WallCover {get;set;}
+        public double? SlabCover {get;set;}
+        public string WallOuterDirection {get;set;}="";
+        public string SlabTopOuterDirection {get;set;}="";
+        public string SlabBottomOuterDirection {get;set;}="";
+        public double RebarLayerGap {get;set;}=0;
         public List<RebarDrawingRun> DrawingRuns { get; set; } = new List<RebarDrawingRun>();
         public Dictionary<string, string> DisplayNumbers { get; set; } = new Dictionary<string, string>();
         public string SchemaVersion { get; set; } = "easybim-rebar-workspace/1.0";
@@ -136,6 +169,29 @@ namespace Axisnetextr
         public List<RebarSheet> Sheets { get; set; } = new List<RebarSheet>();
         public int NextSheetNumber { get; set; } = 1;
         public List<string> History { get; set; } = new List<string>();
+
+        internal static List<double[]> CopyCoordinates(List<double[]> rows)
+        {
+            if (rows == null) return null;
+            var copy = new List<double[]>(rows.Count);
+            foreach (var row in rows) copy.Add((double[])row?.Clone());
+            return copy;
+        }
+
+        // 模型坐标直接深拷贝，避免把数百万个浮点数先序列化再读回。其余工程数据沿用原拷贝规则。
+        internal RebarProject CopyForDrawing()
+        {
+            var settings = (RebarProject)MemberwiseClone();
+            settings.Model = null;
+            var copy = RebarWorkflow.Clone(settings);
+            copy.Model = new RebarModelSnapshot
+            {
+                Fingerprint = Model.Fingerprint,
+                Members = Model.Members.Select(m => m.CopyForDrawing()).ToList(),
+                Connections = Model.Connections.Select(c => c.CopyForDrawing()).ToList()
+            };
+            return copy;
+        }
     }
     public sealed class RebarIssue
     {
@@ -316,7 +372,7 @@ namespace Axisnetextr
         public static RebarDraft EditDraft(RebarProject p, RebarMember m)
         {
             var existing = p.Drafts.FirstOrDefault(d => d.MemberUid == m.Uid);
-            return existing == null ? new RebarDraft { MemberUid = m.Uid, ModelFingerprint = p.Model.Fingerprint, Groups = Clone(m.ExistingGroups) } : Clone(existing);
+            return existing == null ? new RebarDraft { MemberUid = m.Uid, ModelFingerprint = p.Model.Fingerprint, Groups = Clone(m.ExistingGroups),SteelGrade=p.GlobalSteelGrade,Cover=m.Kind=="wall"?p.WallCover:p.SlabCover } : Clone(existing);
         }
         public static void ValidateDraft(RebarDraft draft)
         {
@@ -328,6 +384,8 @@ namespace Axisnetextr
             if (draft.Cover.HasValue && !Positive(draft.Cover.Value)) throw new InvalidDataException("保护层须为正的有限值。");
             foreach (var g in draft.Groups)
             {
+                if(g.CentreDepth.HasValue && (!Positive(g.CentreDepth.Value) || (draft.Cover.HasValue && g.Diameter.HasValue && g.CentreDepth.Value < draft.Cover.Value+g.Diameter.Value/2)))
+                    throw new InvalidDataException(g.Face+" / "+g.Direction+"：钢筋中心距本面须满足保护层要求。");
                 if (!g.Diameter.HasValue || !g.Spacing.HasValue || !Positive(g.Diameter.Value) || !Positive(g.Spacing.Value)
                     || g.Diameter > 100 || g.Spacing > 10000 || g.Spacing <= g.Diameter || !g.AreaPerMetre.HasValue || !Finite(g.AreaPerMetre.Value))
                     throw new InvalidDataException(g.Face + " / " + g.Direction + "：直径/间距输入无效，间距应大于直径。此检查仅为输入检查。");
@@ -335,9 +393,14 @@ namespace Axisnetextr
         }
         public static void SaveDraft(RebarProject p, RebarDraft draft)
         {
+            var depthMember=p.Model.Members.SingleOrDefault(m=>m.Uid==draft.MemberUid);
+            if(depthMember!=null)ResolveLayerDepths(p,depthMember,draft);
             ValidateDraft(draft);
             var member = p.Model.Members.SingleOrDefault(x => x.Uid == draft.MemberUid);
             if (member == null) throw new InvalidOperationException("构件已不存在。");
+            if(!string.IsNullOrWhiteSpace(p.GlobalSteelGrade)&&draft.SteelGrade!=p.GlobalSteelGrade)throw new InvalidOperationException("钢筋等级与全局设置不一致，请刷新草案。");
+            var globalCover=member.Kind=="wall"?p.WallCover:p.SlabCover;
+            if(globalCover.HasValue&&draft.Cover!=globalCover)throw new InvalidOperationException("保护层与该类构件全局设置不一致，请刷新草案。");
             if (draft.ModelFingerprint != p.Model.Fingerprint) throw new InvalidOperationException("草案所依据模型已改变，请核对并重新建立草案。");
             var expected = member.ExistingGroups.Select(g => g.Face + ":" + g.Direction).OrderBy(x => x);
             if (!expected.SequenceEqual(draft.Groups.Select(g => g.Face + ":" + g.Direction).OrderBy(x => x)))
@@ -358,6 +421,8 @@ namespace Axisnetextr
         public static string DraftStamp(RebarProject p, string uid)
         { var d = p.Drafts.FirstOrDefault(x => x.MemberUid == uid); return d == null ? "" : Hash(JsonConvert.SerializeObject(d)); }
         public static string SheetState(RebarProject p, RebarSheet sheet)
+        { return SheetState(p, sheet, Hash(JsonConvert.SerializeObject(p.Drafts))); }
+        internal static string SheetState(RebarProject p, RebarSheet sheet, string currentDraftFingerprint)
         {
             bool exists = sheet.Kind == "结构布置图" ? p.Model.Members.Any(m => m.FloorId == sheet.TargetUid)
                 : sheet.Kind == "构件配筋三视图" ? p.Model.Members.Any(m => m.Uid == sheet.TargetUid)
@@ -367,20 +432,35 @@ namespace Axisnetextr
             var member=p.Model.Members.FirstOrDefault(m=>m.Uid==sheet.TargetUid);
             var connection=p.Model.Connections.FirstOrDefault(c=>c.Uid==sheet.TargetUid);
             string floor=sheet.Kind=="结构布置图"?sheet.TargetUid:member?.FloorId??connection?.FloorId;
-            var run=p.DrawingRuns?.LastOrDefault(r=>r.FloorIds.Contains(floor));
-            if(run!=null)return run.ModelFingerprint==p.Model.Fingerprint&&run.DraftFingerprint==Hash(JsonConvert.SerializeObject(p.Drafts))?"二维草稿已生成 · 待深化审核":"二维草稿待更新 · 原图保留";
-            return "目录草稿 · 未生成 DWG";
+            if(string.IsNullOrEmpty(floor) && connection!=null)
+                floor=p.Model.Members.FirstOrDefault(m=>m.Floor==connection.Floor)?.FloorId;
+            bool node=sheet.Kind=="节点大样图";
+            bool plan=sheet.Kind=="结构布置图";
+            var run=p.DrawingRuns?.LastOrDefault(r=>plan
+                ? (r.PlanFloorIds??r.FloorIds)?.Contains(floor)==true
+                : r.FloorIds?.Contains(floor)==true ||
+                    (node?r.NodeCodes:r.DetailCodes)?.ContainsKey(sheet.TargetUid)==true);
+            if(run==null)return node && connection?.SurfaceTriangles?.Count>0 ? "待生成剖面" :
+                node?"待补节点实体":"待出图";
+            if(run.ModelFingerprint!=p.Model.Fingerprint || run.DraftFingerprint!=currentDraftFingerprint)return "待更新";
+            if(node)
+                return run.NodeCodes!=null && run.NodeCodes.TryGetValue(sheet.TargetUid,out string nodeCode)
+                    ? nodeCode+" · 剖面待核" : "待补剖切实体";
+            if(sheet.Kind=="结构布置图")return "平面已生成";
+            if(run.DetailCodes==null)return "旧版记录待核";
+            return run.DetailCodes.TryGetValue(sheet.TargetUid,out string code) ? code+" · 详图待核" : "待出图";
         }
         public static void BuildSheetIndex(RebarProject p)
         {
+            EnsureDisplayNumbers(p);
             foreach (var floor in p.Model.Members.GroupBy(x => x.FloorId)) AddSheet(p, "结构布置图", floor.Key, floor.First().Floor + " · 结构布置");
             foreach (var m in p.Model.Members) AddSheet(p, "构件配筋三视图", m.Uid, m.Name + " · 配筋三视图");
             foreach (var c in p.Model.Connections)
             {
-                AddSheet(p, "节点大样图", c.Uid, c.Type + " · 节点大样");
-                AddSheet(p, "钢板尺寸图", c.Uid, c.Type + " · 钢板尺寸");
+                AddSheet(p, "节点大样图", c.Uid, c.Number + " · " + c.Type + " · 节点大样");
+                AddSheet(p, "钢板尺寸图", c.Uid, c.Number + " · " + c.Type + " · 钢板尺寸");
             }
-            Changed(p, "更新四类图纸目录；保留既有图号，未生成 DWG。");
+            Changed(p, "更新图纸目录，保留既有图号。");
         }
         private static void AddSheet(RebarProject p, string kind, string uid, string title)
         {
@@ -413,7 +493,7 @@ namespace Axisnetextr
             foreach (var d in p.Drafts.Where(d => d.ModelFingerprint != p.Model.Fingerprint)) add(d.MemberUid, "配筋草案", "草案依据的模型已变更，原草案保留待复核。");
             add("项目", "配筋设计", "本版提供草案编辑与实配面积统计；自动规范配筋、承载/裂缝/构造验算尚未接入。");
             add("项目", "生产深化", "吊点、预埋件、加工下料规则及脱模/翻转/吊装/运输等适用阶段验算尚待补齐。");
-            add("项目", "成套出图", "本版只生成图纸目录；DWG 几何、生产校审及正式发布尚未接入。");
+            add("项目", "成套出图", "二维图纸为可编辑草稿，待生产校审。");
             return list;
         }
         public static List<RebarRuleSource> Sources()
@@ -435,13 +515,16 @@ namespace Axisnetextr
             try
             {
                 File.WriteAllText(tmp, JsonConvert.SerializeObject(project, Formatting.Indented), new UTF8Encoding(false));
-                if (File.Exists(full)) File.Replace(tmp, full, null); else File.Move(tmp, full);
+                if (new FileInfo(tmp).Length > 256L * 1024 * 1024) throw new InvalidDataException("项目记录超过 256 MB，未覆盖已有记录。");
+                if (File.Exists(full)) File.Replace(tmp, full, full + ".bak"); else File.Move(tmp, full);
             }
             finally { if (File.Exists(tmp)) File.Delete(tmp); }
         }
         public static RebarProject Load(string path)
         {
-            if (new FileInfo(path).Length > 32 * 1024 * 1024) throw new InvalidDataException("项目记录超过 32 MB。");
+            // Deepening records include connection meshes; a normal two-floor project
+            // can exceed 32 MB. Keep a bounded workspace limit, separate from imports.
+            if (new FileInfo(path).Length > 256L * 1024 * 1024) throw new InvalidDataException("项目记录超过 256 MB。");
             string json = File.ReadAllText(path);
             JObject root;
             using (var reader = new JsonTextReader(new StringReader(json)) { MaxDepth = 64, DateParseHandling = DateParseHandling.None }) root = JObject.Load(reader);

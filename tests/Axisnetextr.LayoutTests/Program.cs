@@ -41,4 +41,5 @@ class Program {
  p.SupportReviewNote="changed";
  Check(!StructuralLayoutWorkflow.CanSlice(p,input,out reason),"support decision edit invalidates");
  Console.WriteLine("PASS "+n+" layout workflow checks");
+ RuleSlabTests.Run();
  }}

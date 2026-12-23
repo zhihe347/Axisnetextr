@@ -12,6 +12,7 @@ namespace Axisnetextr
         public FloorManagerWindow()
         {
             InitializeComponent();
+            WorkflowUi.Apply(this);
 
             FloorList = new ObservableCollection<FloorItem>
             {

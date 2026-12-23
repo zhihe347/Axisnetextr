@@ -21,12 +21,29 @@ namespace Axisnetextr
         public class LBoltEngine
         {
             private ConnectionModelAccess doc;
+            private readonly Dictionary<string, List<EbLShapedPlate>> installed =
+                new Dictionary<string, List<EbLShapedPlate>>();
             public LBoltEngine(ConnectionModelAccess model) { doc = model; }
             public LBoltEngine(Document d) { doc = new ConnectionModelAccess(d); }
 
+            internal Action<int, string> Progress { get; set; }
+
             public string ExecuteLayout(double baseLeg, double pH, double pT, double bD, double gExt, double gDepth)
             {
+                doc.BeginPlacement();
+                try
+                {
+                    var result = Plan(baseLeg,pH,pT,bD,gExt,gDepth);
+                    doc.CommitPlacement(true, Progress);
+                    return result;
+                }
+                finally { doc.DiscardPlacement(); }
+            }
+
+            private string Plan(double baseLeg, double pH, double pT, double bD, double gExt, double gDepth)
+            {
                 doc.RequireNodeParameters("L",baseLeg,pH,pT,bD,gExt,gDepth);
+                AnalysisIfcExporter.CheckSection(pT,gDepth,bD,gExt);
                 Dictionary<string, EbWallPanel> globalWalls = new Dictionary<string, EbWallPanel>();
                 Dictionary<string, View> wallViews = new Dictionary<string, View>();
 
@@ -40,6 +57,10 @@ namespace Axisnetextr
                 if (fv != null) foreach (var v in fv) ExtractData(doc.GetViewByUniqueId(v.UniqueId));
 
                 List<EbWallPanel> allWalls = globalWalls.Values.ToList();
+                installed.Clear();
+                foreach (var view in wallViews.Values.GroupBy(v => v.UniqueId).Select(g => g.First()))
+                    installed[view.UniqueId] = doc.GetElements(view).OfType<EbLShapedPlate>()
+                        .Where(p => p.ConPts.Count >= 5).ToList();
                 int count = 0;
 
                 HashSet<string> processedCorners = new HashSet<string>();
@@ -50,7 +71,8 @@ namespace Axisnetextr
                     for (int j = i + 1; j < allWalls.Count; j++)
                     {
                         EbWallPanel w1 = allWalls[i]; EbWallPanel w2 = allWalls[j];
-                        if (Math.Abs(w1.BotBaseElev - w2.BotBaseElev) > 100.0) continue;
+                        if (wallViews[w1.UniqueId].UniqueId != wallViews[w2.UniqueId].UniqueId ||
+                        Math.Abs(w1.BotBaseElev - w2.BotBaseElev) > 100.0) continue;
 
                         DbPt intersection = GetLineIntersection(w1.ConPts[0], w1.ConPts[1], w2.ConPts[0], w2.ConPts[1]);
                         if (intersection == null) continue;
@@ -93,12 +115,18 @@ namespace Axisnetextr
                         // =====================================================================
                         // 核心修改：强制对齐机制，采用“木桶效应”截取拐角两侧的最短有效高度
                         // =====================================================================
-                        double effTop1 = w1.TopBaseElev - (w1.HasNotch ? w1.LapDepth : 0);
-                        double effTop2 = w2.TopBaseElev - (w2.HasNotch ? w2.LapDepth : 0);
-                        double effTop = Math.Min(effTop1, effTop2);
-                        double effBot = Math.Max(w1.BotBaseElev, w2.BotBaseElev);
+                        // All angle legs at the same joint must use the same usable height.
+                        var incident = allWalls.Where(w => wallViews[w.UniqueId].UniqueId == targetV.UniqueId &&
+                        Math.Abs(w.BotBaseElev - w1.BotBaseElev) <= 100 &&
+                        DistanceToLineSegment(intersection, w.ConPts[0], w.ConPts[1]) <=
+                        Math.Max(w1.Thickness, w2.Thickness) / 2 + 50.0 &&
+                        DistanceToAxis(intersection, w) < 0.01).Concat(new[] { w1, w2 }).Distinct().ToArray();
+                        double effTop = incident.Min(w => w.TopBaseElev + w.TopStartOffset - (w.HasNotch ? w.LapDepth : 0));
+                        double effBot = incident.Max(w => w.BotBaseElev + w.BotStartOffset);
 
-                        // 基于真实有效的高度，统一生成内外侧钢板均遵守的 Z 坐标高度阵列
+                        // TopBaseElev 为主体墙顶，女儿墙增高不计入角板布置。
+                        // 内外角板使用同一主体墙有效高度。
+                        if ((effTop - effBot) / 3.0 < pH / 2.0 + gExt - 1e-6) continue;
                         List<double> zs = new List<double> { effBot + (effTop - effBot) / 3.0, effBot + (effTop - effBot) * 2.0 / 3.0 };
                         // =====================================================================
 
@@ -115,7 +143,7 @@ namespace Axisnetextr
                                 DbPt r1 = R1.Item1; double dist1 = R1.Item2;
                                 DbPt r2 = R2.Item1; double dist2 = R2.Item2;
 
-                                if (Math.Abs(r1.X * r2.X + r1.Y * r2.Y) > 0.2) continue;
+                                if (Math.Abs(r1.X * r2.X + r1.Y * r2.Y) > 1e-6) continue;
 
                                 foreach (double z in zs)
                                 {
@@ -141,8 +169,7 @@ namespace Axisnetextr
                                         if (gap2_end_in < 0) gap2_end_in = 0;
                                     }
 
-                                    AddPlate(targetV, C_in, r1, r2, baseLeg, baseLeg, 0, 0, gap1_start_in, gap1_end_in, gap2_start_in, gap2_end_in, z, pH, pT, bD, gExt, gDepth, true, w1.UniqueId, w2.UniqueId);
-                                    count++;
+                                    if (AddPlate(targetV, C_in, r1, r2, baseLeg, baseLeg, 0, 0, gap1_start_in, gap1_end_in, gap2_start_in, gap2_end_in, z, pH, pT, bD, gExt, gDepth, true, w1.UniqueId, w2.UniqueId)) count++;
                                 }
                             }
                         }
@@ -156,7 +183,7 @@ namespace Axisnetextr
                             processedNodes.Add(nodeKey);
 
                             List<Tuple<DbPt, double, double>> uniqueRays = new List<Tuple<DbPt, double, double>>();
-                            foreach (var w in allWalls)
+                            foreach (var w in incident)
                             {
                                 if (Math.Abs(w.BotBaseElev - w1.BotBaseElev) > 100.0) continue;
                                 if (DistanceToLineSegment(intersection, w.ConPts[0], w.ConPts[1]) < 400)
@@ -182,7 +209,7 @@ namespace Axisnetextr
                                 }
                             }
 
-                            if (uniqueRays.Count == 2 && Math.Abs(uniqueRays[0].Item1.X * uniqueRays[1].Item1.X + uniqueRays[0].Item1.Y * uniqueRays[1].Item1.Y) <= 0.2)
+                            if (uniqueRays.Count == 2 && Math.Abs(uniqueRays[0].Item1.X * uniqueRays[1].Item1.X + uniqueRays[0].Item1.Y * uniqueRays[1].Item1.Y) <= 1e-6)
                             {
                                 var R1 = uniqueRays[0]; var R2 = uniqueRays[1];
                                 DbPt r1 = R1.Item1; double dist1 = R1.Item2;
@@ -212,31 +239,42 @@ namespace Axisnetextr
                                     double L1_out = baseLeg + off1_out;
                                     double L2_out = baseLeg + off2_out;
 
-                                    AddPlate(targetV, C_out, r1, r2, L1_out, L2_out, off1_out, off2_out, gap1_start_out, gap1_end_out, gap2_start_out, gap2_end_out, z, pH, pT, bD, gExt, gDepth, false, w1.UniqueId, w2.UniqueId);
-                                    count++;
+                                    if (AddPlate(targetV, C_out, r1, r2, L1_out, L2_out, off1_out, off2_out, gap1_start_out, gap1_end_out, gap2_start_out, gap2_end_out, z, pH, pT, bD, gExt, gDepth, false, w1.UniqueId, w2.UniqueId)) count++;
                                 }
                             }
                         }
                     }
                 }
 
-                if (count > 0) foreach (EbWallPanel w in allWalls) { if (!doc.IsPreview) w.Activate(); if (!doc.IsPreview) w.ElePreCut(); if (!doc.IsPreview) w.EleCut(); if (!doc.IsPreview) w.CalSolid(); }
-                return $"✅ 完成！在全楼层 {count} 组节点成功排布！";
+                return $"已布置 {count} 组转角节点。";
             }
 
-            private void AddPlate(View v, DbPt c, DbPt d1, DbPt d2, double l1, double l2, double off1, double off2, double gap1S, double gap1E, double gap2S, double gap2E, double z, double pH, double pT, double bD, double gE, double gD, bool isIn, params string[] owners)
+            private bool AddPlate(View v, DbPt c, DbPt d1, DbPt d2, double l1, double l2, double off1, double off2, double gap1S, double gap1E, double gap2S, double gap2E, double z, double pH, double pT, double bD, double gE, double gD, bool isIn, params string[] owners)
             {
                 DbPt n1 = isIn ? new DbPt(-d2.X, -d2.Y, 0) : new DbPt(d2.X, d2.Y, 0);
                 DbPt n2 = isIn ? new DbPt(-d1.X, -d1.Y, 0) : new DbPt(d1.X, d1.Y, 0);
                 DbPt ptC = new DbPt(c.X, c.Y, z);
+                if (installed[v.UniqueId].Any(existing =>
+                    GMath.Distance2D(existing.ConPts[0], ptC) < 0.01 &&
+                    Math.Abs(existing.ConPts[0].Z - z) < 0.01)) return false;
                 var p = new EbLShapedPlate(ptC, new DbPt(ptC.X + d1.X, ptC.Y + d1.Y, z), new DbPt(ptC.X + n1.X, ptC.Y + n1.Y, z), new DbPt(ptC.X + d2.X, ptC.Y + d2.Y, z), new DbPt(ptC.X + n2.X, ptC.Y + n2.Y, z), doc.IsPreview);
                 p.IsInitializing = true;
                 p.Leg1Length = l1; p.Leg2Length = l2; p.CornerOffset1 = off1; p.CornerOffset2 = off2; p.Gap1Start = gap1S; p.Gap1End = gap1E; p.Gap2Start = gap2S; p.Gap2End = gap2E; p.PlateHeight = pH; p.PlateThickness = pT; p.BoltDiameter = bD; p.GrooveExtension = gE; p.GrooveDepth = gD;
                 p.IsInitializing = false;
 
                 if (!doc.IsPreview) p.Activate(); if (!doc.IsPreview) p.CalSolid();
-                doc.RecordNodeOwners(p, owners);
+                if (doc.IsPreview) doc.RecordNodeOwners(p, owners);
+                else CompleteConnectionOwnership.Stamp(p, owners);
                 doc.AddElement(p, v);
+                installed[v.UniqueId].Add(p);
+                return true;
+            }
+
+            private static double DistanceToAxis(DbPt p, EbWallPanel wall)
+            {
+                var a = wall.ConPts[0];
+                var b = wall.ConPts[1];
+                return Math.Abs((p.X - a.X) * (b.Y - a.Y) - (p.Y - a.Y) * (b.X - a.X)) / Math.Max(wall.WallLength, 0.01);
             }
 
             private DbPt GetLineIntersection(DbPt a1, DbPt a2, DbPt b1, DbPt b2)

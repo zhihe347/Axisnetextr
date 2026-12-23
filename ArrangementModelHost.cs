@@ -62,6 +62,64 @@ namespace Axisnetextr
             }
             catch(Exception ex){ids=null;reason=ex.Message;return false;}
         }
+        private static ArrangementGrid.Change GridChanges(Document doc, ArchitecturalProject p,
+            ArrangementScheme scheme, ArrangementFloor floor, View view)
+        {
+            var plan=ArrangementGrid.Draft(p,scheme,floor);
+            return ArrangementGrid.Reconcile(plan,doc.GetElements(view).OfType<MyDemoAxis>());
+        }
+
+        private static string ApplyGrid(ExternalCommandData data,
+            List<Tuple<DbElement,View,ArrangementBinding>> additions, List<Tuple<DbElement,View>> retire,
+            int total, int preserved)
+        {
+            if (total==0) return "本层没有可整理的建筑轴线。";
+            string kept=preserved>0 ? " 保留 "+preserved+" 条手工轴线。" : "";
+            if (additions.Count==0 && retire.Count==0) return "轴网已是当前布置，共 "+total+" 条。"+kept;
+            var added=new List<DbElement>();
+            var removed=new List<Tuple<DbElement,View>>();
+            var doc=data.Document;
+            using(new Transaction("整理平面轴网"))
+            {
+                bool previous=TransManager.TransClose;
+                TransManager.TransClose=true;
+                try
+                {
+                    foreach(var row in additions)
+                    {
+                        doc.AddElement(row.Item1,row.Item2);
+                        added.Add(row.Item1);
+                        ((MyDemoAxis)row.Item1).Activate();
+                    }
+                    foreach(var row in retire)
+                    {
+                        doc.RemoveElement(row.Item1);
+                        removed.Add(row);
+                    }
+                }
+                catch
+                {
+                    foreach(var row in removed)doc.AddElement(row.Item1,row.Item2);
+                    foreach(var item in added)doc.RemoveElement(item);
+                    throw;
+                }
+                finally { TransManager.TransClose=previous; }
+            }
+            data.UI.RedrawAllViews();
+            return "轴网已整理，共 "+total+" 条。"+kept;
+        }
+
+        public static string RefreshGrid(ExternalCommandData data, ArchitecturalProject p, ArrangementScheme scheme,
+            ArrangementFloor floor)
+        {
+            if (data==null || floor==null) return "请先选择模型楼层。";
+            var view=Floors(data.Document).SingleOrDefault(v=>v.UniqueId==floor.ViewId);
+            if(view==null || !floor.Bottom.HasValue) return "请先在楼层与参数中关联建模楼层。";
+            var change=GridChanges(data.Document,p,scheme,floor,view);
+            return ApplyGrid(data,change.Add.Select(a=>Tuple.Create((DbElement)a,view,(ArrangementBinding)null)).ToList(),
+                change.Remove.Select(a=>Tuple.Create((DbElement)a,view)).ToList(),change.Count,change.Retained);
+        }
+
         public static string Build(ExternalCommandData data,ArchitecturalProject p,ArrangementScheme s)
         {
             VerifyFiles(p);var errors=ArrangementEngine.Check(p,s,true);
@@ -88,35 +146,24 @@ namespace Axisnetextr
             }
             // Preflight all native elements and enums before changing the document.
             var pending=new List<Tuple<DbElement,View,ArrangementBinding>>();
-            var axisLabels=ArrangementEngine.AxisLabels(p,s);
-            var axisRenames=new List<Tuple<MyDemoAxis,string,string>>();
-            foreach(var a in p.Items.Where(a=>a.Kind=="轴网"&&!a.Excluded))
+            var retire=new List<Tuple<DbElement,View>>();
+            int gridCount=0,kept=0;
+            foreach(var f in s.Floors)
             {
-                var f=s.Floors.SingleOrDefault(x=>x.SourceId==a.SourceId);if(f==null)continue;
-                var g=ArchitecturalWorkflow.Points(a.Coordinates);if(g.Length!=4)continue;
-                var start=new DbPt(g[0]+f.OffsetX,g[1]+f.OffsetY,f.Bottom.Value);
-                var end=new DbPt(g[2]+f.OffsetX,g[3]+f.OffsetY,f.Bottom.Value);
-                var existingAxis=doc.GetElements(targets[f.SourceId]).OfType<MyDemoAxis>().FirstOrDefault(axis=>axis.ConPts.Count>=2&&
-                    ((Math.Abs(axis.ConPts[0].X-start.X)<1&&Math.Abs(axis.ConPts[0].Y-start.Y)<1&&Math.Abs(axis.ConPts[1].X-end.X)<1&&Math.Abs(axis.ConPts[1].Y-end.Y)<1)||
-                     (Math.Abs(axis.ConPts[1].X-start.X)<1&&Math.Abs(axis.ConPts[1].Y-start.Y)<1&&Math.Abs(axis.ConPts[0].X-end.X)<1&&Math.Abs(axis.ConPts[0].Y-end.Y)<1)));
-                string axisLabel; if(!axisLabels.TryGetValue(a.Id,out axisLabel))axisLabel=a.Label;
-                if(existingAxis!=null){if(existingAxis.AxisName!=axisLabel)axisRenames.Add(Tuple.Create(existingAxis,existingAxis.AxisName,axisLabel));continue;}
-                pending.Add(Tuple.Create((DbElement)new MyDemoAxis(start,end,axisLabel),targets[f.SourceId],(ArrangementBinding)null));
+                var target=targets[f.SourceId];
+                var change=GridChanges(doc,p,s,f,target);
+                gridCount+=change.Count;
+                kept+=change.Retained;
+                pending.AddRange(change.Add.Select(a=>Tuple.Create((DbElement)a,target,(ArrangementBinding)null)));
+                retire.AddRange(change.Remove.Select(a=>Tuple.Create((DbElement)a,target)));
             }
             if(unchangedModel)
             {
-                if(pending.Count==0&&axisRenames.Count==0)return "当前方案与原生模型一致，无需重复生成。";
-                var axesAdded=new List<DbElement>();string updatedModelStamp=ws.ModelStamp;
-                using(new Transaction("补全结构布置轴网"))
-                {
-                    bool previous=TransManager.TransClose;TransManager.TransClose=true;
-                    try{foreach(var rename in axisRenames)rename.Item1.AxisName=rename.Item3;foreach(var row in pending){doc.AddElement(row.Item1,row.Item2);axesAdded.Add(row.Item1);((MyDemoAxis)row.Item1).Activate();}updatedModelStamp=StructuralLayoutWorkflow.InputFingerprint(StructuralLayoutHost.Capture(doc).Where(x=>oldIds.Contains(x.Id)).ToList());}
-                    catch{foreach(var rename in axisRenames)rename.Item1.AxisName=rename.Item2;foreach(var axis in axesAdded)doc.RemoveElement(axis);throw;}
-                    finally{TransManager.TransClose=previous;}
-                }
-                ws.ModelStamp=updatedModelStamp;data.UI.RedrawAllViews();return "墙板模型保持一致，已补全 "+pending.Count+" 条轴线，更新 "+axisRenames.Count+" 个轴号。";
+                if(pending.Count==0 && retire.Count==0)return "当前方案与原生模型一致，无需重复生成。";
+                return ApplyGrid(data,pending,retire,gridCount,kept);
             }
-            foreach(var m in s.Members.Where(m=>m.Included))
+            old.AddRange(retire);
+            foreach(var m in ArrangementEngine.LayoutMembers(p,s).Where(m=>m.Included))
             {
                 ConcreteStrength material;if(!Enum.TryParse(m.Material,out material)||!Enum.IsDefined(typeof(ConcreteStrength),material))throw new InvalidOperationException(m.Name+"：材料等级无效。");
                 var f=s.Floors.Single(x=>x.SourceId==m.FloorId);var g=ArrangementEngine.PanelGeometry(s,m);DbElement element;
@@ -135,8 +182,8 @@ namespace Axisnetextr
                 }
                 else
                 {
-                    var pts=Enumerable.Range(0,4).Select(i=>new DbPt(g[2*i],g[2*i+1],f.Top.Value)).ToList();
-                    var slab=new EbSlab(pts,f.Top.Value,m.Thickness.Value){MaterialStrength=material,IsPrefab=true,LayoutSpanDirection=m.Direction,ArrangementSchemeId=s.Id,ArrangementMemberId=m.Id,ArchitecturalSourceIds=string.Join(";",m.SourceIds)};element=slab;
+                    double slabTop=ArrangementEngine.SlabTop(s,m);var pts=Enumerable.Range(0,4).Select(i=>new DbPt(g[2*i],g[2*i+1],slabTop)).ToList();
+                    var slab=new EbSlab(pts,slabTop,m.Thickness.Value){MaterialStrength=material,IsPrefab=true,LayoutSpanDirection=m.Direction,CantileverRootEdge=m.CantileverRootEdge,ArrangementSchemeId=s.Id,ArrangementMemberId=m.Id,ArchitecturalSourceIds=string.Join(";",m.SourceIds)};element=slab;
                 }
                 pending.Add(Tuple.Create(element,targets[f.SourceId],new ArrangementBinding{NativeId=element.UniqueId,MemberId=m.Id,SourceId=string.Join(";",m.SourceIds)}));
             }
@@ -146,7 +193,7 @@ namespace Axisnetextr
                 bool previous=TransManager.TransClose;TransManager.TransClose=true;
                 try
                 {
-                    foreach(var rename in axisRenames)rename.Item1.AxisName=rename.Item3;
+
                     foreach(var row in pending){doc.AddElement(row.Item1,row.Item2);added.Add(row.Item1);}
                     foreach(var row in old){doc.RemoveElement(row.Item1);removed.Add(row);}
                     foreach(var row in pending){var w=row.Item1 as EbWallPanel;var h=row.Item1 as EbWallHole;var slab=row.Item1 as EbSlab;if(h!=null){h.Activate();h.CalSolid();}if(slab!=null){slab.Activate();slab.CalSolid();}if(w!=null){w.Activate();w.ElePreCut();w.EleCut();w.CalSolid();}}
@@ -157,7 +204,7 @@ namespace Axisnetextr
                 }
                 catch
                 {
-                    foreach(var rename in axisRenames)rename.Item1.AxisName=rename.Item2;
+
                     foreach(var e in added)doc.RemoveElement(e);
                     foreach(var e in removed)doc.AddElement(e.Item1,e.Item2);
                     throw;

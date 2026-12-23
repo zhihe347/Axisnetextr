@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -86,7 +86,7 @@ namespace Axisnetextr
                     for(int state=0;state<4;state++)row.Adjustments[state]=NodeAdjustments(wall,outer.Contains(tuple.Item2.UniqueId),floor.Value,outer,(state&1)!=0,(state&2)!=0);
                     var agent=_algorithm as P5C3OnlineAgentAlgorithm;
                     row.Cuts=agent==null?new double[0]:agent.GetWallCutsForNodePlanning(tuple.Item2.UniqueId);
-                    row.HasAgentSolution=agent!=null;
+                    row.HasAgentSolution=agent!=null && !agent.IsMilp;
                     row.Holes=nodePlanningHoles.Where(h=>OpeningBelongsToWall(h,wall)).ToList();
                     row.Origin=ProjectLength(tuple.Item2.ConPts[0],GetDir(tuple.Item2.ConPts[0],tuple.Item2.ConPts[1]),wall.ConPts[0]);
                     walls.Add(row);
@@ -159,7 +159,15 @@ namespace Axisnetextr
                     }
                     double mismatch=verticalPairs.Count(p=>choice[p.Item1]!=choice[p.Item2]);
                     var online=_algorithm as P5C3OnlineAgentAlgorithm;
-                    if(online!=null)try{ValidateOnlineFinalVerticalSeams(online,records);}catch(InvalidOperationException){invalid++;}
+                    if(online!=null && !online.IsMilp)try{ValidateOnlineFinalVerticalSeams(online,records);}catch(InvalidOperationException){invalid++;}
+                    if (_algorithm is ExperimentReplay1)
+                    {
+                        double dimensionError = walls.Sum(w => {
+                            var a = w.Adjustments[DirectionState(w,choice)];
+                            return ExperimentReplay1.WallLengthError(GMath.Distance2D(w.Wall.ConPts[0],w.Wall.ConPts[1])+a.Item1+a.Item2);
+                        });
+                        return new[]{invalid,dimensionError,deficit,mismatch};
+                    }
                     return new[]{invalid,deficit,openingCuts,panels,mismatch,(double)types.Count};
                 };
                 Func<double[],double[],bool> better=(a,b)=>

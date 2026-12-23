@@ -31,7 +31,7 @@ namespace Axisnetextr
         public static void Set(Document d,ArchitecturalProject p){States.GetOrCreateValue(d).Project=p;StructuralLayoutHost.Invalidate(d);}
         public static Result Open(ExternalCommandData d,int stage)
         {
-            d.UI.RunInMainThread(()=>{try{if(stage==2)new ArrangementWorkbench(d).ShowDialog();else new ArchitecturalWorkflowWindow(d,stage).ShowDialog();}catch(Exception e){MessageBox.Show(e.Message,"三阶段设计");}});
+            d.UI.RunInMainThread(()=>{try{if(stage==2)WorkflowWindows.Open(d.Document,()=>new ArrangementWorkbench(d));else WorkflowWindows.Open(d.Document,()=>new ArchitecturalWorkflowWindow(d,stage));}catch(Exception e){MessageBox.Show(e.Message,"三阶段设计");}});
             return Result.Succeeded;
         }
     }
@@ -73,6 +73,7 @@ namespace Axisnetextr
         }
         public ArchitecturalWorkflowWindow(ExternalCommandData d,int stage,ArchitecturalProject sample=null)
         {
+            WorkflowUi.Apply(this);
             data=d;project=sample??ArchitecturalWorkflowHost.Current(d.Document);
             Title="建筑信息与结构方案";Width=1340;Height=870;MinWidth=1080;MinHeight=700;
             FontFamily=new FontFamily("Microsoft YaHei");FontSize=14;Background=Brushes.White;

@@ -1,4 +1,4 @@
-﻿param([string]$PluginDll='F:\EasyBIM\tests\node-direction-build\Axisnetextr.dll')
+﻿param([string]$PluginDll=$(if($env:EASYBIM_TEST_PLUGIN_DLL){$env:EASYBIM_TEST_PLUGIN_DLL}else{'F:\EasyBIM\Axisnetextr\bin\x64\Debug\Axisnetextr.dll'}))
 $ErrorActionPreference='Stop'
 trap { Write-Output $_.Exception.ToString(); Write-Output $_.ScriptStackTrace; exit 1 }
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase

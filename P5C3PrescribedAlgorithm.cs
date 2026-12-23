@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using GuiDB;
 using Newtonsoft.Json.Linq;
 
-namespace Axisnetextr
+namespace Axisnetextr 
 {
     public sealed class P5C3PrescribedAlgorithm : Cmd_06_ModularSlicing.ISlicingAlgorithm
     {

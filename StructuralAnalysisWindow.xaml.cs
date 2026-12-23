@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -16,6 +16,7 @@ namespace Axisnetextr
         public StructuralAnalysisWindow(StructuralResultData data)
         {
             InitializeComponent();
+            WorkflowUi.Apply(this);
             _data = data;
             Populate();
         }
@@ -80,7 +81,7 @@ namespace Axisnetextr
             txtForceSt.Text = string.Format("利用率 {0:P0}  (逐连接 Fc/Vu)", _data.SpringMaxUtilSt);
             if (_data.SpringOverstressCount > 0)
             {
-                txtOverstress.Text = string.Format("⚠ {0}个弹簧超限!", _data.SpringOverstressCount);
+                txtOverstress.Text = string.Format("{0} 个弹簧超限", _data.SpringOverstressCount);
                 txtOverstress.Foreground = new SolidColorBrush(Color.FromRgb(0xD3, 0x2F, 0x2F));
             }
             else
@@ -110,7 +111,7 @@ namespace Axisnetextr
             else
             {
                 borderVerdict.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xF3, 0xE0));
-                txtVerdict.Text = string.Format("⚠ {0}", _data.OverallVerdict);
+                txtVerdict.Text = string.Format("{0}", _data.OverallVerdict);
                 txtVerdict.Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0x51, 0x00));
             }
 

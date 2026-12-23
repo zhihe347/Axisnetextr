@@ -1,13 +1,150 @@
 {
   "Structure": {
+    "Session": null,
     "Version": 1,
     "Schemes": [
       {
+        "StructuralSystem": "WallPanel",
+        "SystemBasis": null,
         "IntegralWallPanels": true,
-        "Id": "d4d67ff0-327a-4fc1-bd38-49ccafe0ce6e",
+        "Id": "055f7000-f066-4564-8abe-28a75fab2026",
         "Name": "两层示例 · 保留墙候选",
         "InputStamp": "bf3679c45f1f06acd5aaa7a93ea9be71f214d82da4e5283813cec0a41e997495",
-        "ConfirmedStamp": "07ddf8fd327843a136e261cb199fececdfdf7d65b6f48377a7c4f60fef3e27d7",
+        "InputSnapshot": [
+          {
+            "Coordinates": null,
+            "Id": "floor:floor1",
+            "ParentId": null,
+            "SourceId": "floor1",
+            "Name": "首层",
+            "Kind": "floor",
+            "Geometry": "8:离线夹具.dwg7:fixture1:01:00:0:0:1:04:30001:10:",
+            "Parameters": "",
+            "Metadata": "首层"
+          },
+          {
+            "Coordinates": null,
+            "Id": "floor:floor2",
+            "ParentId": null,
+            "SourceId": "floor2",
+            "Name": "二层",
+            "Kind": "floor",
+            "Geometry": "8:离线夹具.dwg7:fixture1:01:00:0:0:4:30004:60001:10:",
+            "Parameters": "",
+            "Metadata": "二层"
+          },
+          {
+            "Coordinates": "0,0;0,6000",
+            "Id": "floor1-0",
+            "ParentId": null,
+            "SourceId": "floor1",
+            "Name": "墙 1",
+            "Kind": "墙体",
+            "Geometry": "6:floor12:墙体10:0,0;0,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 14:隔离夹具"
+          },
+          {
+            "Coordinates": "4000,0;4000,6000",
+            "Id": "floor1-1",
+            "ParentId": null,
+            "SourceId": "floor1",
+            "Name": "墙 2",
+            "Kind": "墙体",
+            "Geometry": "6:floor12:墙体16:4000,0;4000,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 24:隔离夹具"
+          },
+          {
+            "Coordinates": "0,0;4000,0",
+            "Id": "floor1-2",
+            "ParentId": null,
+            "SourceId": "floor1",
+            "Name": "墙 3",
+            "Kind": "墙体",
+            "Geometry": "6:floor12:墙体10:0,0;4000,00:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 34:隔离夹具"
+          },
+          {
+            "Coordinates": "0,6000;4000,6000",
+            "Id": "floor1-3",
+            "ParentId": null,
+            "SourceId": "floor1",
+            "Name": "墙 4",
+            "Kind": "墙体",
+            "Geometry": "6:floor12:墙体16:0,6000;4000,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 44:隔离夹具"
+          },
+          {
+            "Coordinates": "0,0;4000,0;4000,6000;0,6000",
+            "Id": "floor1-4",
+            "ParentId": null,
+            "SourceId": "floor1",
+            "Name": "主楼板区",
+            "Kind": "楼板区域",
+            "Geometry": "6:floor14:楼板区域27:0,0;4000,0;4000,6000;0,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "4:主楼板区4:隔离夹具"
+          },
+          {
+            "Coordinates": "0,0;0,6000",
+            "Id": "floor2-0",
+            "ParentId": null,
+            "SourceId": "floor2",
+            "Name": "墙 1",
+            "Kind": "墙体",
+            "Geometry": "6:floor22:墙体10:0,0;0,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 14:隔离夹具"
+          },
+          {
+            "Coordinates": "4000,0;4000,6000",
+            "Id": "floor2-1",
+            "ParentId": null,
+            "SourceId": "floor2",
+            "Name": "墙 2",
+            "Kind": "墙体",
+            "Geometry": "6:floor22:墙体16:4000,0;4000,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 24:隔离夹具"
+          },
+          {
+            "Coordinates": "0,0;4000,0",
+            "Id": "floor2-2",
+            "ParentId": null,
+            "SourceId": "floor2",
+            "Name": "墙 3",
+            "Kind": "墙体",
+            "Geometry": "6:floor22:墙体10:0,0;4000,00:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 34:隔离夹具"
+          },
+          {
+            "Coordinates": "0,6000;4000,6000",
+            "Id": "floor2-3",
+            "ParentId": null,
+            "SourceId": "floor2",
+            "Name": "墙 4",
+            "Kind": "墙体",
+            "Geometry": "6:floor22:墙体16:0,6000;4000,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "3:墙 44:隔离夹具"
+          },
+          {
+            "Coordinates": "0,0;4000,0;4000,6000;0,6000",
+            "Id": "floor2-4",
+            "ParentId": null,
+            "SourceId": "floor2",
+            "Name": "主楼板区",
+            "Kind": "楼板区域",
+            "Geometry": "6:floor24:楼板区域27:0,0;4000,0;4000,6000;0,60000:5:False0:",
+            "Parameters": "0:0:0:0:1:0",
+            "Metadata": "4:主楼板区4:隔离夹具"
+          }
+        ],
+        "ConfirmedStamp": "73cbf5f23852955260fea4b11c58280ee7b30d1e1c38ef20c30dd9c901f872ec",
         "Floors": [
           {
             "SourceId": "floor1",
@@ -30,7 +167,7 @@
         ],
         "Members": [
           {
-            "Id": "0fe19a3d-fd3c-4234-b211-f10a6b60faca",
+            "Id": "b7d688e9-7882-482e-9c57-5f9ab72b35f8",
             "SourceIds": [
               "floor1-0"
             ],
@@ -46,6 +183,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -57,7 +208,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "30a621f0-4395-4e81-b0f6-6943cfd5a58e",
+            "Id": "59a48a4e-6329-4c2f-921a-49d98d2360a4",
             "SourceIds": [
               "floor1-1"
             ],
@@ -73,6 +224,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -84,7 +249,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "781fb7e8-6fd6-451f-b337-71be851c2d9d",
+            "Id": "1c722c43-b74f-4f78-be74-7d7b18380725",
             "SourceIds": [
               "floor1-2"
             ],
@@ -100,6 +265,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -111,7 +290,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "ecdc900b-d82e-4bfd-b803-f8ebdbe7dc8d",
+            "Id": "9dcf2467-8d02-468c-9418-644fe93cb383",
             "SourceIds": [
               "floor1-3"
             ],
@@ -127,6 +306,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -138,7 +331,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "122cdecd-5693-4ce3-ab1b-dd7030ab540e",
+            "Id": "ee65e882-7b12-4fcb-a7f2-06bfc5907523",
             "SourceIds": [
               "floor1-4"
             ],
@@ -154,6 +347,20 @@
             "Direction": "X",
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -165,7 +372,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "3197b544-3f96-4605-a0f7-a1d2e5824cfb",
+            "Id": "01e9063f-1b63-4eeb-b2b3-959cce9651d0",
             "SourceIds": [
               "floor2-0"
             ],
@@ -181,6 +388,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -192,7 +413,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "1f27ece4-b653-449e-9304-cc61f9318575",
+            "Id": "7a428c18-9502-4179-9005-48e5a2428889",
             "SourceIds": [
               "floor2-1"
             ],
@@ -208,6 +429,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -219,7 +454,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "3d1c954b-904f-4ba0-9895-d8a6863edc51",
+            "Id": "dfc71668-833a-4bf4-a925-629509df5983",
             "SourceIds": [
               "floor2-2"
             ],
@@ -235,6 +470,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -246,7 +495,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "9d7aa1fd-0870-45e3-8252-c78334e7c4d5",
+            "Id": "83ee78ce-1ef8-42c7-a946-72c8b3c764d4",
             "SourceIds": [
               "floor2-3"
             ],
@@ -262,6 +511,20 @@
             "Direction": null,
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -273,7 +536,7 @@
             "RabbetDepth": 30.0
           },
           {
-            "Id": "e96ac6b0-a905-4e43-8770-4561dfff6c11",
+            "Id": "26d872ba-aafb-47a2-88d3-d981772b7a8a",
             "SourceIds": [
               "floor2-4"
             ],
@@ -289,6 +552,20 @@
             "Direction": "X",
             "Reviewed": true,
             "Note": "仅测试数据",
+            "StructuralRole": "Bearing",
+            "DirectionLocked": false,
+            "RequiredBearing": null,
+            "ConnectionType": "Unknown",
+            "InstallationSupport": "Unknown",
+            "ConnectionBasis": null,
+            "BearingReviewed": false,
+            "BoundaryRole": "LayoutRegion",
+            "LevelOffset": 0.0,
+            "UseCategory": null,
+            "SuperimposedDeadLoad": null,
+            "LiveLoad": null,
+            "LoadBasis": null,
+            "LoadsReviewed": false,
             "HasNotch": false,
             "LapWidth": 50.0,
             "LapDepth": 30.0,
@@ -310,7 +587,7 @@
         "DensityKgM3": 2500.0
       }
     ],
-    "SelectedId": "d4d67ff0-327a-4fc1-bd38-49ccafe0ce6e",
+    "SelectedId": "055f7000-f066-4564-8abe-28a75fab2026",
     "BuiltSchemeId": null,
     "BuiltStamp": null,
     "ModelStamp": null,
@@ -318,6 +595,7 @@
   },
   "Version": 1,
   "WizardDraft": null,
+  "WizardSession": null,
   "Drawings": [],
   "Sources": [
     {
@@ -335,8 +613,10 @@
       "AxisLayer": null,
       "WallLayer": null,
       "SelectionIds": null,
+      "CalibrationIdentity": null,
       "MappingReviewed": true,
       "InventoryReviewed": true,
+      "Inventory": [],
       "Evidence": "隔离夹具"
     },
     {
@@ -354,8 +634,10 @@
       "AxisLayer": null,
       "WallLayer": null,
       "SelectionIds": null,
+      "CalibrationIdentity": null,
       "MappingReviewed": true,
       "InventoryReviewed": true,
+      "Inventory": [],
       "Evidence": "隔离夹具"
     }
   ],
@@ -374,6 +656,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -392,6 +675,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -410,6 +694,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -428,6 +713,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -446,6 +732,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -464,6 +751,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -482,6 +770,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -500,6 +789,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -518,6 +808,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false
@@ -536,6 +827,7 @@
       "ParentId": null,
       "Height": null,
       "Sill": null,
+      "OpeningBaseOffset": 0.0,
       "Thickness": null,
       "Reviewed": true,
       "Excluded": false

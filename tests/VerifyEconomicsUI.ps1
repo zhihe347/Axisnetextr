@@ -35,6 +35,7 @@ $pending=$window.GetType().GetField('_pendingSchemes',$flags).GetValue($window)
 $costProfile=$window.GetType().GetField('_costProfile',$flags).GetValue($window)
 if(@($costProfile.Quotes|Where-Object {$null -eq $_.Price -or $_.Source -notlike '参考估算*'}).Count -gt 0){throw 'New UI profile did not prefill reference prices'}
 foreach($q in $costProfile.Quotes){$q.Price=$null;$q.Source=$null}
+$costProfile.WallTransportOrientation='平放'
 $costProfile.DensityTonM3=2.5;$costProfile.RiggingTon=0.1;$costProfile.LiftFactor=1.1;$costProfile.WorkingRadiusM=10;$costProfile.WorkingHeightM=10
 $truck=[Axisnetextr.SlicingTruck]::new();$truck.Name='Fixture truck';$truck.LongMm=5000;$truck.ShortMm=4000;$truck.ThickMm=300;$truck.PayloadTon=20;$truck.Slots=10;$truck.TripPrice=100;$truck.Source='Test only';$costProfile.Trucks.Add($truck)
 $crane=[Axisnetextr.SlicingCrane]::new();$crane.Name='Fixture crane';$crane.RadiusM=10;$crane.HeightM=10;$crane.AllowableTon=10;$crane.PanelsPerShift=10;$crane.ShiftPrice=100;$crane.MobilizationPrice=0;$crane.Source='Test only';$costProfile.Cranes.Add($crane)

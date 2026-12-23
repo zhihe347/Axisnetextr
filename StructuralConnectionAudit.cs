@@ -64,6 +64,9 @@ namespace Axisnetextr
     /// </summary>
     public static class StructuralConnectionAudit
     {
+        public const string UpperWallSlabAssemblyType = "upper_wall_slab_through_bolt";
+        public static int MinimumWallBaseConnectionCount(double widthMm) => widthMm < 900.0 - 1e-6 ? 1 : 2;
+
         public static StructuralConnectionAuditResult Validate(
             IEnumerable<StructuralConnectionAuditWallInput> walls,
             IEnumerable<StructuralConnectionAuditAssemblyInput> assemblies,
@@ -126,8 +129,10 @@ namespace Axisnetextr
                     || c.ConnectionType == "slab_slab_plate");
                 bool isRoof = assembly.AssemblyType == "single_side_roof" || assembly.AssemblyType == "double_side_roof";
                 bool isDoorOpeningBridge = assembly.AssemblyType == "door_opening_double_slab";
+                bool isUpperWallSlab = assembly.AssemblyType == UpperWallSlabAssemblyType;
                 bool identityInvalid = !assembly.MetadataConsistent || string.IsNullOrWhiteSpace(assembly.SourceWallUid)
-                    || (!isRoof && (string.IsNullOrWhiteSpace(assembly.UpperWallUid)
+                    || (isUpperWallSlab && !string.IsNullOrWhiteSpace(assembly.UpperWallUid))
+                    || (!isRoof && !isUpperWallSlab && (string.IsNullOrWhiteSpace(assembly.UpperWallUid)
                         || assembly.SourceWallUid == assembly.UpperWallUid));
                 if (identityInvalid)
                     Add(result, "error", "G0C_THROUGH_ASSEMBLY_IDENTITY_INVALID", assembly.UpperWallUid,
@@ -139,6 +144,7 @@ namespace Axisnetextr
                 else if (assembly.AssemblyType == "single_side_roof") { expectedL=1; expectedStraight=0; expectedCover=2; }
                 else if (assembly.AssemblyType == "double_side_roof") { expectedL=2; expectedStraight=0; expectedCover=1; }
                 else if (isDoorOpeningBridge) { expectedL=2; expectedStraight=0; expectedCover=1; }
+                else if (isUpperWallSlab) { expectedL=1; expectedStraight=0; expectedCover=1; }
 
                 if (assembly.SourceLPlateCount != expectedL || assembly.SourceStraightPlateCount != expectedStraight
                     || assembly.SourceCoverPlateCount != expectedCover)
@@ -147,13 +153,19 @@ namespace Axisnetextr
                             assembly.AssemblyType, expectedL, expectedStraight, expectedCover,
                             assembly.SourceLPlateCount, assembly.SourceStraightPlateCount, assembly.SourceCoverPlateCount),
                         assembly.MarkerX, assembly.MarkerY, assembly.MarkerZ);
-                if (generatedL != expectedL || generatedStraight != expectedStraight || generatedCover != expectedCover)
+                // 板底直板是同一组对穿螺栓的背板，分析中不另加并联弹簧。
+                int expectedCoverSprings = isUpperWallSlab ? 0 : expectedCover;
+                if (generatedL != expectedL || generatedStraight != expectedStraight || generatedCover != expectedCoverSprings)
                     Add(result, "error", "G0C_THROUGH_ASSEMBLY_SPRING_INCOMPLETE", assembly.UpperWallUid,
                         assembly.AssemblyId, string.Format("{0}组件弹簧应为L板{1}/直板{2}/盖板{3}，实际为{4}/{5}/{6}。",
-                            assembly.AssemblyType, expectedL, expectedStraight, expectedCover,
+                            assembly.AssemblyType, expectedL, expectedStraight, expectedCoverSprings,
                             generatedL, generatedStraight, generatedCover), assembly.MarkerX, assembly.MarkerY, assembly.MarkerZ);
 
-                if (!isRoof && !isDoorOpeningBridge
+                if (isUpperWallSlab && (generated.Count != 1 || !generated.Any(c => c.ConnectionType == "wall_slab_lplate" &&
+                    c.SideAUid == assembly.SourceWallUid && !string.IsNullOrWhiteSpace(c.SideBUid) && c.SideBUid != c.SideAUid)))
+                    Add(result, "error", "G0C_UPPER_WALL_SLAB_MAPPING_MISMATCH", assembly.SourceWallUid, assembly.AssemblyId,
+                        "墙底对穿组件须由同一组弹簧连接声明墙板及楼板。", assembly.MarkerX, assembly.MarkerY, assembly.MarkerZ);
+                else if (!isRoof && !isDoorOpeningBridge && !isUpperWallSlab
                     && !string.IsNullOrWhiteSpace(assembly.SourceWallUid)
                     && !string.IsNullOrWhiteSpace(assembly.UpperWallUid))
                 {

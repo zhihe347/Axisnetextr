@@ -1,306 +1,251 @@
-<!DOCTYPE html>
-<html><head><meta charset='utf-8'><title>扫描对比 - 色差图</title>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>扫描对比 · 表面距离</title>
 <style>
-body{margin:0;overflow:hidden;font-family:Arial;background:#2a2a3e}
-#info{position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.85);color:#fff;padding:10px 14px;border-radius:4px;font-size:12px;z-index:10;max-width:460px;line-height:1.5}
-#legend{position:absolute;bottom:20px;right:20px;background:rgba(0,0,0,0.85);color:#fff;padding:10px;border-radius:6px;font-size:12px;z-index:10}
-#legend canvas{display:block;margin:4px 0}
-#loading{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-size:18px;z-index:100;text-align:center}
-#hint{position:absolute;bottom:20px;left:20px;background:rgba(0,0,0,0.6);color:#aaa;padding:6px 12px;border-radius:4px;font-size:11px;z-index:10}
-</style></head>
+*{box-sizing:border-box}
+body{margin:0;color:#163244;background:#f1f5f7;font:14px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{display:grid;grid-template-rows:auto auto 1fr auto;min-height:100vh}
+header,nav,footer,.line,.bar{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header,nav,footer{background:#fff;padding:14px 24px;border-bottom:1px solid #d5e0e6}
+h1,h2,p{margin:0}h1{font-size:21px;font-weight:600}h2{font-size:15px;font-weight:600}
+header svg{color:#096b74;width:34px;height:34px}
+header span,footer,small,.help{font-size:13px;color:#4e6575}
+header span{margin-left:auto}nav{padding-block:10px}
+button,input{font:inherit;accent-color:#08736f}
+button{border:1px solid #b7c9d3;border-radius:4px;background:#fff;color:#234459;padding:6px 14px;cursor:pointer}
+button:hover{background:#e8f3f3;border-color:#147774}button:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #459298;outline-offset:-3px}
+label{display:flex;align-items:center;gap:6px;cursor:pointer}
+input[type=checkbox]{width:16px;height:16px;margin:0}
+.bar{gap:6px}.layers{display:flex;gap:18px;flex-wrap:wrap;margin-left:auto}
+section{min-height:0;display:grid;grid-template-columns:1fr 300px}
+.view{position:relative;overflow:hidden;min-height:420px;background:linear-gradient(#eff5f7,#fff)}
+canvas{width:100%;height:100%;position:absolute;inset:0;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.help{position:absolute;left:16px;bottom:14px;pointer-events:none;background:#ffffffed;padding:5px 10px;border-radius:4px}
+aside{background:#fff;border-left:1px solid #d5e0e6;padding:24px}
+dl{margin:12px 0 24px}.line{justify-content:space-between;padding:9px 0;border-bottom:1px solid #e6edf0;gap:4px}
+dt{color:#4d6371}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#scale{display:block;height:11px;border-radius:2px;background:linear-gradient(90deg,#225d96,#149a9c,#e6c347,#ca482b);margin-top:12px}
+.ticks{display:flex;justify-content:space-between;gap:4px;margin:3px 0 14px;font-variant-numeric:tabular-nums;color:#456173}
+#range{width:100%;margin:8px 0}.scaleLabel{margin-top:14px;color:#365263;justify-content:space-between}
+#threshold{padding:4px 6px;color:#153245;border:1px solid #acbec9;border-radius:3px;max-width:110px}
+aside p{font-size:13px;color:#506678;margin-top:14px}
+footer{border-top:1px solid #d5e0e6;border-bottom:none}
+@media(max-width:800px){section{grid-template-columns:1fr}.view{min-height:58vh}aside{border:0;border-top:1px solid #d5e0e6;padding:18px}
+header,nav,footer{padding-inline:16px;gap:10px}header span,.layers{margin-left:0}.help{font-size:12px;left:6px;bottom:6px}}
+@media print{nav,.help,#range{display:none}main{display:block}section{grid-template-columns:1fr 260px}.view{height:600px}#scale{print-color-adjust:exact}}
+</style>
+</head>
 <body>
-<div id='loading'>加载中...</div>
-<div id='info' style='display:none'></div>
-<div id='legend'><div>偏差(mm)</div><canvas id='lg' width='24' height='180'></canvas>
-<div style='text-align:right'>+{DEVMAX}</div><div style='text-align:right'>0</div><div style='text-align:right'>-{DEVMAX}</div></div>
-<div id='hint'>左键旋转 | 滚轮缩放 | Ctrl+左键平移</div>
-
+<main>
+<header>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+<path d="M3 11V4h7m12 0h7v7m0 10v7h-7m-12 0H3v-7M9 21V11l6-3v11l-6 3zm6-13 8 4v10l-8-3"/><path d="M1 15.5h30" stroke="#c26b34" stroke-dasharray="3 2"/></svg>
+<h1>扫描对比</h1>
+<span id="source"></span>
+</header>
+<nav aria-label="视图操作">
+<div class="bar">
+<button id="iso">轴测</button><button id="top">俯视</button><button id="front">正视</button><button id="fit">显示全部</button>
+</div>
+<div class="layers">
+<label><input type="checkbox" id="model" checked>参考表面</label>
+<label id="faceLabel"><input type="checkbox" id="faces" checked>扫描网格</label>
+<label><input type="checkbox" id="points" checked>采样点</label>
+</div>
+</nav>
+<section>
+<div class="view">
+<canvas id="scene" tabindex="0" aria-label="扫描点与参考模型。方向键旋转，加减键缩放，Home 键复位。"></canvas>
+<div class="help" id="help">拖动旋转　右键平移　滚轮缩放　双击复位</div>
+</div>
+<aside>
+<h2>表面距离 <small> / mm</small></h2>
+<dl>
+<div class="line"><dt>采样点</dt><dd id="count"></dd></div>
+<div class="line"><dt>最小值</dt><dd id="min"></dd></div>
+<div class="line"><dt>平均值</dt><dd id="avg"></dd></div>
+<div class="line"><dt>最大值</dt><dd id="max"></dd></div>
+<div class="line"><dt>超出色标</dt><dd id="over"></dd></div>
+</dl>
+<h2>距离色标 <small> / mm</small></h2>
+<div id="scale"></div>
+<div class="ticks"><span>0</span><span id="mid"></span><span id="end"></span></div>
+<label class="scaleLabel">色标上限<input id="threshold" type="number" step="any" min="0"></label>
+<input id="range" type="range" aria-label="调节色标上限" min="1" max="200" value="100">
+<p>以每个采样点到参考三角面的最短距离着色。网格面内的颜色由顶点插值得到。</p>
+<p>超出色标的点同色显示，统计仍用原值。色标上限不作为验收限值。</p>
+</aside>
+</section>
+<footer id="note">参考坐标采用毫米，Z 轴向上。请核对两组数据的配准位置。距离无正负，统计按采样顶点计，未按面积加权。</footer>
+</main>
 <script>
-window.onerror=function(msg,url,line){
-  document.getElementById('loading').innerHTML='JS错误(行'+line+'): '+msg;
-};
-
-(function(){
-  var s=document.createElement('script');
-  s.src='https://registry.npmmirror.com/three/0.150.0/files/build/three.min.js';
-  s.onerror=function(){
-    var s2=document.createElement('script');
-    s2.src='https://unpkg.com/three@0.150.0/build/three.min.js';
-    s2.onerror=function(){document.getElementById('loading').innerHTML='Three.js加载失败';};
-    s2.onload=startViewer;
-    document.head.appendChild(s2);
+'use strict';
+const el=id=>document.getElementById(id);
+function read64(encoded,Type){
+  const bytes=atob(encoded), buffer=new Uint8Array(bytes.length);
+  for(let i=0;i<bytes.length;++i)buffer[i]=bytes.charCodeAt(i);
+  return new Type(buffer.buffer);
+}
+const scan=read64('{SCANVERTS}',Float32Array),tri=read64('{SCANTRIS}',Uint32Array),
+      ref=read64('{BIMVERTS}',Float32Array),idx=read64('{BIMTRIS}',Uint32Array),
+      dist=read64('{DISTANCES}',Float32Array),initial={LIMIT},axis='{SCANAXIS}',factor={UNITFACTOR};
+el('source').textContent='扫描数据　'+axis+' 轴向上　'+(factor===1?'毫米':factor===1000?'米':factor===10?'厘米':factor+' mm / 单位')+'　　参考模型　'+(idx.length/3).toLocaleString('zh-CN')+' 面';
+if(!tri.length){el('faces').checked=false;el('faceLabel').style.display='none';}
+const value=v=>v!==0&&(Math.abs(v)<0.01||Math.abs(v)>=1e7)?v.toExponential(2):v.toLocaleString('zh-CN',{maximumFractionDigits:2});
+const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+for(const a of [scan,ref])for(let i=0;i<a.length;i++){const j=i%3;lo[j]=Math.min(lo[j],a[i]);hi[j]=Math.max(hi[j],a[i]);}
+const center=lo.map((v,j)=>(v+hi[j])/2),radius=Math.hypot(...lo.map((v,j)=>v-center[j]))||1;
+for(const a of [scan,ref])for(let i=0;i<a.length;i++)a[i]=(a[i]-center[i%3])/radius;
+let sum=0,min=Infinity,max=0;
+for(const d of dist){sum+=d;min=Math.min(min,d);max=Math.max(max,d);}
+for(const [id,v] of Object.entries({count:dist.length,min,avg:sum/dist.length,max}))el(id).textContent=value(v);
+let limit=initial,yaw=-0.62,pitch=0.48,zoom=0.87,panX=0,panY=0,drag=null,frame=0;
+const canvas=el('scene'),gl=canvas.getContext('webgl2',{antialias:true,alpha:true,preserveDrawingBuffer:true});
+function basis(){
+  const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pitch),d=Math.sin(pitch);
+  return [[a,b,0],[-b*d,a*d,c],[b*c,-a*c,d]];
+}
+function webgl(){
+  const program=gl.createProgram();
+  function shader(type,src){
+    const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(program,s);
+  }
+  shader(gl.VERTEX_SHADER,'#version 300 es\n'+[
+    'layout(location=0) in vec3 position; layout(location=1) in float distanceMm;',
+    'uniform vec3 u,v,w; uniform vec2 scale,pan; uniform float size,limit;',
+    'out float level; out vec3 pos;',
+    'void main(){pos=position;level=distanceMm/limit;gl_PointSize=size;',
+    'gl_Position=vec4(vec2(dot(u,position),dot(v,position))*scale+pan,-0.9*dot(w,position),1.0);}'
+  ].join('\n'));
+  shader(gl.FRAGMENT_SHADER,'#version 300 es\n'+[
+    'precision highp float; in float level; in vec3 pos; uniform int layer; out vec4 color;',
+    'vec3 ramp(float t){vec3 a=vec3(34,93,150),b=vec3(20,154,156),c=vec3(230,195,71),d=vec3(202,72,43);',
+    'return (t<1.0?mix(a,b,t):t<2.0?mix(b,c,t-1.0):mix(c,d,t-2.0))/255.0;}',
+    'void main(){if(layer==0){vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));',
+    'float s=0.78+0.22*abs(dot(n,normalize(vec3(0.25,0.35,0.90))));color=vec4(vec3(0.77,0.84,0.88)*s,1.0);}',
+    'else{if(layer==2 && length(gl_PointCoord-0.5)>0.5)discard;color=vec4(ramp(3.0*clamp(level,0.0,1.0)),1.0);}}'
+  ].join('\n'));
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const uniform=n=>gl.getUniformLocation(program,n);
+  function upload(x,t,d){
+    const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+    function buffer(type,data){gl.bindBuffer(type,gl.createBuffer());gl.bufferData(type,data,gl.STATIC_DRAW);}
+    function attribute(i,data,k){buffer(gl.ARRAY_BUFFER,data);gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,k,gl.FLOAT,false,0,0);}
+    attribute(0,x,3);if(d)attribute(1,d,1);buffer(gl.ELEMENT_ARRAY_BUFFER,t);return vao;
+  }
+  const model=upload(ref,idx),data=upload(scan,tri,dist);
+  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+  return (axes,s,dx,dy,dpr)=>{
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    for(let i=0;i<3;i++)gl.uniform3fv(uniform(['u','v','w'][i]),axes[i]);
+    gl.uniform2f(uniform('scale'),s/canvas.width,s/canvas.height);gl.uniform2f(uniform('pan'),dx,dy);
+    gl.uniform1f(uniform('size'),dpr*(dist.length<3000?6:dist.length<100000?3:2));
+    gl.uniform1f(uniform('limit'),limit);
+    if(el('model').checked){gl.bindVertexArray(model);gl.uniform1i(uniform('layer'),0);gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_INT,0);}
+    gl.clear(gl.DEPTH_BUFFER_BIT);gl.bindVertexArray(data);
+    if(el('faces').checked){gl.uniform1i(uniform('layer'),1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);
+      gl.drawElements(gl.TRIANGLES,tri.length,gl.UNSIGNED_INT,0);gl.disable(gl.POLYGON_OFFSET_FILL);}
+    if(el('points').checked){gl.uniform1i(uniform('layer'),2);gl.drawArrays(gl.POINTS,0,dist.length);}
   };
-  s.onload=startViewer;
-  document.head.appendChild(s);
-})();
-
-// 合并重复顶点: 容差0.1mm内的顶点合并为同一顶点
-function mergeVerticesInline(geo){
-  var pos=geo.getAttribute('position');if(!pos)return geo;
-  var idx=geo.getIndex();if(!idx)return geo;
-  var arr=pos.array, n=arr.length/3;
-  var map={}, newVerts=[], newIdx=[], vIdx=0;
-  for(var i=0;i<idx.count;i++){
-    var vi=idx.getX(i);
-    var key=arr[vi*3].toFixed(1)+','+arr[vi*3+1].toFixed(1)+','+arr[vi*3+2].toFixed(1);
-    if(map[key]===undefined){
-      map[key]=vIdx;
-      newVerts.push(arr[vi*3],arr[vi*3+1],arr[vi*3+2]);
-      vIdx++;
+}
+function flat(){
+  const ctx=canvas.getContext('2d'),palette=[[34,93,150],[20,154,156],[230,195,71],[202,72,43]];
+  el('help').textContent='兼容视图 · 抽样显示线框和点　拖动旋转　滚轮缩放';
+  el('faceLabel').lastChild.textContent='扫描线框';
+  const colors=Array.from({length:256},(_,i)=>{
+    const q=i*3/255,j=Math.min(2,Math.floor(q)),t=q-j;
+    return 'rgb('+palette[j].map((v,k)=>Math.round(v+(palette[j+1][k]-v)*t)).join(',')+')';
+  });
+  return ([u,v],scale,dx,dy,dpr)=>{
+    function dot(p,j,a){return p[j]*a[0]+p[j+1]*a[1]+p[j+2]*a[2];}
+    const x=(p,i)=>((1+dx)*canvas.width+scale*dot(p,i*3,u))/2;
+    const y=(p,i)=>((1-dy)*canvas.height-scale*dot(p,i*3,v))/2;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    function lines(p,t,style){
+      ctx.strokeStyle=style;ctx.lineWidth=dpr*0.7;ctx.beginPath();
+      const step=3*Math.max(1,Math.ceil(t.length/60000));
+      for(let j=0;j<t.length;j+=step){
+        ctx.moveTo(x(p,t[j]),y(p,t[j]));
+        ctx.lineTo(x(p,t[j+1]),y(p,t[j+1]));ctx.lineTo(x(p,t[j+2]),y(p,t[j+2]));ctx.closePath();
+      }
+      ctx.stroke();
     }
-    newIdx.push(map[key]);
-  }
-  var out=new THREE.BufferGeometry();
-  out.setAttribute('position',new THREE.BufferAttribute(new Float32Array(newVerts),3));
-  out.setIndex(newIdx);
-  return out;
+    if(el('model').checked)lines(ref,idx,'#a7b9c4');
+    if(el('faces').checked)lines(scan,tri,'#668d97');
+    if(el('points').checked){
+      const step=Math.max(1,Math.ceil(dist.length/60000)),r=dpr*(dist.length<3000?3:1);
+      for(let i=0;i<dist.length;i+=step){
+        ctx.fillStyle=colors[Math.min(255,Math.round(dist[i]*255/limit))];ctx.fillRect(x(scan,i)-r,y(scan,i)-r,r*2,r*2);
+      }
+    }
+  };
 }
-
-function startViewer(){
-try{
-document.getElementById('loading').style.display='none';
-document.getElementById('info').style.display='block';
-
-var devMax={DEVFLOAT};
-var scanRaw=new Float32Array([{SCANVERTS}]);
-var scanTris=[{SCANTRIS}];
-var bimRaw=new Float32Array([{BIMVERTS}]);
-var bimTris=[{BIMTRIS}];
-
-var nScan=Math.floor(scanRaw.length/3);
-var nBim=Math.floor(bimRaw.length/3);
-
-// 坐标转换: EasyBIM的Z-Up → Three.js的Y-Up
-function ezToThree(arr){
-  var out=new Float32Array(arr.length);
-  for(var i=0;i<arr.length;i+=3){
-    out[i]=arr[i]; out[i+1]=arr[i+2]; out[i+2]=-arr[i+1];
-  }
-  return out;
+let paint;
+try{paint=gl?webgl():flat();}
+catch(error){el('help').textContent='图形初始化失败。可关闭浏览器硬件加速后重新打开。';throw error;}
+function draw(){
+  if(frame)return;
+  frame=requestAnimationFrame(()=>{
+    frame=0;
+    const dpr=Math.min(2,window.devicePixelRatio||1);
+    const width=Math.max(1,Math.round(canvas.clientWidth*dpr)),height=Math.max(1,Math.round(canvas.clientHeight*dpr));
+    if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+    paint(basis(),Math.min(width,height)*zoom,panX*2/canvas.clientWidth,-panY*2/canvas.clientHeight,dpr);
+  });
 }
-// BIM数据始终用EasyBIM坐标→需要转换; 扫描数据可能是扫描仪全局坐标→尝试不转换
-var scanVerts=scanRaw;  // 扫描仪可能已是全局坐标或Y-Up
-var bimVerts=ezToThree(bimRaw);
-
-// ======= 包围盒 =======
-var sxMin=1e9,sxMax=-1e9,syMin=1e9,syMax=-1e9,szMin=1e9,szMax=-1e9;
-for(var i=0;i<scanVerts.length;i+=3){
-  var x=scanVerts[i],y=scanVerts[i+1],z=scanVerts[i+2];
-  if(x<sxMin)sxMin=x;if(x>sxMax)sxMax=x;
-  if(y<syMin)syMin=y;if(y>syMax)syMax=y;
-  if(z<szMin)szMin=z;if(z>szMax)szMax=z;
+function reset(y=yaw,p=pitch){yaw=y;pitch=p;zoom=0.87;panX=panY=0;draw();}
+el('iso').onclick=()=>reset(-0.62,0.48);
+el('top').onclick=()=>reset(0,Math.PI/2);
+el('front').onclick=()=>reset(0,0);
+el('fit').onclick=canvas.ondblclick=()=>reset();
+for(const id of ['points','model','faces'])el(id).onchange=draw;
+function colorScale(n){
+  if(!Number.isFinite(n)||n<=0)return;
+  limit=n;let count=0;for(const d of dist)if(d>limit)count++;
+  el('threshold').value=n;el('range').value=Math.round(n*100/initial);
+  el('over').textContent=value(count)+' 点 · '+value(100*count/dist.length)+'%';
+  el('mid').textContent=value(n/2);el('end').textContent='≥ '+value(n);draw();
 }
-var bxMin=1e9,bxMax=-1e9,byMin=1e9,byMax=-1e9,bzMin=1e9,bzMax=-1e9;
-for(var i=0;i<bimVerts.length;i+=3){
-  var x=bimVerts[i],y=bimVerts[i+1],z=bimVerts[i+2];
-  if(x<bxMin)bxMin=x;if(x>bxMax)bxMax=x;
-  if(y<byMin)byMin=y;if(y>byMax)byMax=y;
-  if(z<bzMin)bzMin=z;if(z>bzMax)bzMax=z;
+el('threshold').onchange=e=>{colorScale(e.target.valueAsNumber);e.target.value=limit;};
+el('range').oninput=e=>colorScale(Number((initial*e.target.valueAsNumber/100).toPrecision(8)));
+function rotate(x,y){yaw+=x;pitch=Math.min(Math.PI/2,Math.max(-Math.PI/2,pitch+y));draw();}
+function magnify(k,x=0,y=0){
+  const next=Math.max(0.04,Math.min(200,zoom*k)),q=next/zoom;
+  panX=x+(panX-x)*q;panY=y+(panY-y)*q;zoom=next;draw();
 }
-
-// 合并包围盒: 如果某个数据集为空，用另一个的
-var tMinX,tMaxX,tMinY,tMaxY,tMinZ,tMaxZ;
-if(nScan>0 && nBim>0){
-  tMinX=Math.min(sxMin,bxMin);tMaxX=Math.max(sxMax,bxMax);
-  tMinY=Math.min(syMin,byMin);tMaxY=Math.max(syMax,byMax);
-  tMinZ=Math.min(szMin,bzMin);tMaxZ=Math.max(szMax,bzMax);
-}else if(nScan>0){
-  tMinX=sxMin;tMaxX=sxMax;tMinY=syMin;tMaxY=syMax;tMinZ=szMin;tMaxZ=szMax;
-}else{
-  tMinX=bxMin;tMaxX=bxMax;tMinY=byMin;tMaxY=byMax;tMinZ=bzMin;tMaxZ=bzMax;
-}
-var maxDim=Math.max(tMaxX-tMinX,tMaxY-tMinY,tMaxZ-tMinZ);
-if(maxDim<100)maxDim=10000;
-var ctX=(tMinX+tMaxX)/2,ctY=(tMinY+tMaxY)/2,ctZ=(tMinZ+tMaxZ)/2;
-
-var scanW=sxMax-sxMin,scanH=syMax-syMin,scanD=szMax-szMin;
-var bimW=bxMax-bxMin,bimH=byMax-byMin,bimD=bzMax-bzMin;
-
-// 用原始数据算范围（不加转换），看扫描和BIM是否在同一个坐标系
-var scanRawMinX=1e9,scanRawMaxX=-1e9,scanRawMinY=1e9,scanRawMaxY=-1e9,scanRawMinZ=1e9,scanRawMaxZ=-1e9;
-for(var i=0;i<scanRaw.length;i+=3){
-  var x=scanRaw[i],y=scanRaw[i+1],z=scanRaw[i+2];
-  if(x<scanRawMinX)scanRawMinX=x;if(x>scanRawMaxX)scanRawMaxX=x;
-  if(y<scanRawMinY)scanRawMinY=y;if(y>scanRawMaxY)scanRawMaxY=y;
-  if(z<scanRawMinZ)scanRawMinZ=z;if(z>scanRawMaxZ)scanRawMaxZ=z;
-}
-var bimRawMinX=1e9,bimRawMaxX=-1e9,bimRawMinY=1e9,bimRawMaxY=-1e9,bimRawMinZ=1e9,bimRawMaxZ=-1e9;
-for(var i=0;i<bimRaw.length;i+=3){
-  var x=bimRaw[i],y=bimRaw[i+1],z=bimRaw[i+2];
-  if(x<bimRawMinX)bimRawMinX=x;if(x>bimRawMaxX)bimRawMaxX=x;
-  if(y<bimRawMinY)bimRawMinY=y;if(y>bimRawMaxY)bimRawMaxY=y;
-  if(z<bimRawMinZ)bimRawMinZ=z;if(z>bimRawMaxZ)bimRawMaxZ=z;
-}
-
-document.getElementById('info').innerHTML=
-  '<span style="color:#ff0">扫描原始坐标</span>: '+nScan.toLocaleString()+'点<br>'+
-  'X:['+Math.round(scanRawMinX)+'~'+Math.round(scanRawMaxX)+'] '+
-  'Y:['+Math.round(scanRawMinY)+'~'+Math.round(scanRawMaxY)+'] '+
-  'Z:['+Math.round(scanRawMinZ)+'~'+Math.round(scanRawMaxZ)+']mm<br>'+
-  '<span style="color:#4af">BIM原始坐标</span>: '+nBim.toLocaleString()+'顶点<br>'+
-  'X:['+Math.round(bimRawMinX)+'~'+Math.round(bimRawMaxX)+'] '+
-  'Y:['+Math.round(bimRawMinY)+'~'+Math.round(bimRawMaxY)+'] '+
-  'Z:['+Math.round(bimRawMinZ)+'~'+Math.round(bimRawMaxZ)+']mm<br>'+
-  (nScan>0&&nBim>0?'<b>坐标系差异</b>: ΔX='+Math.round((scanRawMinX+scanRawMaxX)/2-(bimRawMinX+bimRawMaxX)/2)+
-  ' ΔY='+Math.round((scanRawMinY+scanRawMaxY)/2-(bimRawMinY+bimRawMaxY)/2)+
-  ' ΔZ='+Math.round((scanRawMinZ+scanRawMaxZ)/2-(bimRawMinZ+bimRawMaxZ)/2)+'mm':
-  '<span style="color:#f88">缺少数据</span>');
-
-// ======= 场景 =======
-var scene=new THREE.Scene();
-scene.background=new THREE.Color(0x2a2a3e);
-scene.fog=new THREE.Fog(0x2a2a3e,maxDim*2,maxDim*5);
-
-var cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,10,500000);
-var target=new THREE.Vector3(ctX,ctY,ctZ);
-var renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setSize(innerWidth,innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-document.body.appendChild(renderer.domElement);
-
-// ======= 鼠标轨道控制 =======
-var isDown=false,lastX=0,lastY=0;
-var spherical=new THREE.Spherical(maxDim*1.4,Math.PI/3,Math.PI/4);
-renderer.domElement.addEventListener('mousedown',function(e){isDown=true;lastX=e.clientX;lastY=e.clientY;this.style.cursor='grabbing';});
-window.addEventListener('mouseup',function(){isDown=false;renderer.domElement.style.cursor='grab';});
-window.addEventListener('mousemove',function(e){
-  if(!isDown)return;
-  var dx=e.clientX-lastX,dy=e.clientY-lastY;
-  if(e.ctrlKey||e.button===2){
-    var lookDir=new THREE.Vector3().subVectors(target,cam.position).normalize();
-    var right=new THREE.Vector3().crossVectors(cam.up,lookDir).normalize();
-    var up=new THREE.Vector3().crossVectors(lookDir,right).normalize();
-    var ps=maxDim*0.0004;
-    target.add(right.multiplyScalar(-dx*ps)).add(up.multiplyScalar(dy*ps));
-  }else{
-    spherical.theta-=dx*0.005;
-    spherical.phi-=dy*0.005;
-    spherical.phi=Math.max(0.05,Math.min(Math.PI-0.05,spherical.phi));
-  }
-  lastX=e.clientX;lastY=e.clientY;
-});
-renderer.domElement.addEventListener('wheel',function(e){
-  spherical.radius*=1+Math.sign(e.deltaY)*0.1;
-  spherical.radius=Math.max(maxDim*0.02,Math.min(500000,spherical.radius));
-  e.preventDefault();
+canvas.oncontextmenu=e=>e.preventDefault();
+canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button!==0||e.shiftKey};
+};
+canvas.onpointermove=e=>{
+  if(!drag||e.pointerId!==drag.id)return;
+  const x=e.clientX-drag.x,y=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
+  if(drag.pan){panX+=x;panY+=y;draw();}else rotate(x/160,y/160);
+};
+canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;};
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();magnify(e.deltaY<0?1.12:1/1.12,e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2);
 },{passive:false});
-renderer.domElement.style.cursor='grab';
-renderer.domElement.addEventListener('contextmenu',function(e){e.preventDefault();});
-
-// ======= 光照 =======
-scene.add(new THREE.AmbientLight(0xffffff,0.55));
-var dl=new THREE.DirectionalLight(0xffffff,0.7);dl.position.set(1,1,0.8);scene.add(dl);
-var dl2=new THREE.DirectionalLight(0xffffff,0.4);dl2.position.set(-1,-0.5,-0.5);scene.add(dl2);
-
-// ======= 参考线 =======
-scene.add(new THREE.GridHelper(Math.max(maxDim*3,20000),50,0x444466,0x222244));
-var al=maxDim*0.25;
-scene.add(new THREE.ArrowHelper(new THREE.Vector3(1,0,0),new THREE.Vector3(tMinX,tMinY,tMinZ),al,0xff4444,al*0.04,al*0.02));
-scene.add(new THREE.ArrowHelper(new THREE.Vector3(0,1,0),new THREE.Vector3(tMinX,tMinY,tMinZ),al,0x44ff44,al*0.04,al*0.02));
-scene.add(new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(tMinX,tMinY,tMinZ),al,0x4488ff,al*0.04,al*0.02));
-
-// ======= BIM模型 =======
-if(bimVerts.length>0){
-  var bGeo=new THREE.BufferGeometry();
-  bGeo.setAttribute('position',new THREE.BufferAttribute(bimVerts,3));
-  bGeo.setIndex(bimTris);
-  // 合并重复顶点（消除平面上三角面的棱线）
-  bGeo=mergeVerticesInline(bGeo);
-  bGeo.computeVertexNormals();
-  var bMat=new THREE.MeshStandardMaterial({color:0x5599cc,transparent:true,opacity:0.45,roughness:0.7,metalness:0.1,side:THREE.FrontSide});
-  scene.add(new THREE.Mesh(bGeo,bMat));
-  // 轮廓线框（仅显示外轮廓，不显示每个三角面）
-  var edgeGeo=new THREE.EdgesGeometry(bGeo,15);
-  scene.add(new THREE.LineSegments(edgeGeo,new THREE.LineBasicMaterial({color:0x2266aa,transparent:true,opacity:0.3})));
-}
-
-// ======= 扫描数据 =======
-var sGeo=new THREE.BufferGeometry();
-sGeo.setAttribute('position',new THREE.BufferAttribute(scanVerts,3));
-
-if(scanTris.length===0 && scanVerts.length>0){
-  // === 点云模式 ===
-  // 1. 点云本身：橙黄色
-  var ptColors=new Float32Array(scanVerts.length);
-  for(var i=0;i<ptColors.length;i+=3){ptColors[i]=1;ptColors[i+1]=0.7;ptColors[i+2]=0.1;}
-  if(bimVerts.length>0){
-    // 有BIM→色差标注点云
-    var bimTriData=[];
-    for(var i=0;i<bimTris.length;i+=3){
-      var a=bimTris[i]*3,b=bimTris[i+1]*3,c=bimTris[i+2]*3;
-      bimTriData.push({cx:(bimVerts[a]+bimVerts[b]+bimVerts[c])/3,cy:(bimVerts[a+1]+bimVerts[b+1]+bimVerts[c+1])/3,cz:(bimVerts[a+2]+bimVerts[b+2]+bimVerts[c+2])/3});
-    }
-    for(var i=0;i<scanVerts.length;i+=3){
-      var bestD=1e9;
-      for(var j=0;j<bimTriData.length;j++){
-        var t=bimTriData[j];var dx=scanVerts[i]-t.cx,dy=scanVerts[i+1]-t.cy,dz=scanVerts[i+2]-t.cz;
-        var dd=dx*dx+dy*dy+dz*dz;if(dd<bestD)bestD=dd;
-      }
-      var d=Math.sqrt(bestD),c=Math.max(-1,Math.min(1,d/devMax));
-      ptColors[i]=c>0?c:0;ptColors[i+1]=1-Math.abs(c);ptColors[i+2]=c<0?-c:0;
-    }
+canvas.onkeydown=e=>{
+  switch(e.key){
+    case 'ArrowRight':rotate(0.1,0);break;case 'ArrowLeft':rotate(-0.1,0);break;
+    case 'ArrowUp':rotate(0,0.1);break;case 'ArrowDown':rotate(0,-0.1);break;
+    case '=':case '+':magnify(1.2);break;case '-':magnify(1/1.2);break;case 'Home':reset();break;default:return;
   }
-  sGeo.setAttribute('color',new THREE.BufferAttribute(ptColors,3));
-  var ptSize=nScan>500000?3:(nScan>50000?6:15);
-  scene.add(new THREE.Points(sGeo,new THREE.PointsMaterial({size:ptSize,vertexColors:true,sizeAttenuation:true})));
-
-  // 2. 扫描包围盒
-  var boxGeo=new THREE.BoxGeometry(sxMax-sxMin,syMax-syMin,szMax-szMin);
-  boxGeo.translate((sxMin+sxMax)/2,(syMin+syMax)/2,(szMin+szMax)/2);
-  scene.add(new THREE.Mesh(boxGeo,new THREE.MeshBasicMaterial({color:0xff8800,wireframe:true,transparent:true,opacity:0.4})));
-
-  // 色差统计（仅信息展示）
-  if(bimVerts.length>0 && nScan>100){
-    var sumD=0,minD=1e9,maxD=0;
-    var step=Math.max(1,Math.floor(nScan/2000));
-    for(var j=0;j<scanVerts.length;j+=step*3){
-      var bestD2=1e9;
-      for(var k=0;k<bimTriData.length;k++){
-        var t=bimTriData[k];var dx=scanVerts[j]-t.cx,dy=scanVerts[j+1]-t.cy,dz=scanVerts[j+2]-t.cz;
-        var dd=dx*dx+dy*dy+dz*dz;if(dd<bestD2)bestD2=dd;
-      }
-      var d=Math.sqrt(bestD2);sumD+=d;if(d<minD)minD=d;if(d>maxD)maxD=d;
-    }
-    var n=Math.floor(nScan/step);
-    if(n>0)document.getElementById('info').innerHTML+='<br>偏差: 最小'+Math.round(minD)+' 平均'+Math.round(sumD/n)+' 最大'+Math.round(maxD)+'mm';
-  }
-}else if(scanVerts.length>0){
-  // === STL网格模式 ===
-  sGeo.setIndex(scanTris);
-  sGeo.computeVertexNormals();
-  scene.add(new THREE.Mesh(sGeo,new THREE.MeshStandardMaterial({color:0xff8800,transparent:true,opacity:0.65,roughness:0.6,side:THREE.DoubleSide})));
-}
-
-// ======= 图例 =======
-setTimeout(function(){
-  var lg=document.getElementById('lg');if(!lg)return;
-  var ctx=lg.getContext('2d');
-  for(var y=0;y<180;y++){
-    var t=1-y/180,r=t>0.5?1:0,g=1-Math.abs(t*2-1),b=t<0.5?1:0;
-    ctx.fillStyle='rgb('+Math.round(r*255)+','+Math.round(g*255)+','+Math.round(b*255)+')';
-    ctx.fillRect(0,y,24,1);
-  }
-},100);
-
-// ======= 动画循环 =======
-function animate(){
-  requestAnimationFrame(animate);
-  cam.position.set(
-    target.x+spherical.radius*Math.sin(spherical.phi)*Math.cos(spherical.theta),
-    target.y+spherical.radius*Math.cos(spherical.phi),
-    target.z+spherical.radius*Math.sin(spherical.phi)*Math.sin(spherical.theta)
-  );
-  cam.lookAt(target);
-  renderer.render(scene,cam);
-}
-animate();
-window.addEventListener('resize',function(){
-  cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();
-  renderer.setSize(innerWidth,innerHeight);
-});
-
-}catch(e){
-  document.getElementById('loading').innerHTML='错误: '+e.message+'<br>行:'+e.lineNumber;
-}
-}
-</script></body></html>
+  e.preventDefault();
+};
+window.addEventListener('resize',draw);
+if('ResizeObserver' in window)new ResizeObserver(draw).observe(canvas);
+colorScale(initial);0
+</script>
+</body>
+</html>

@@ -72,7 +72,7 @@ namespace Axisnetextr
                     TransManager.TransClose = true;
                     Cmd_09_SlabBoltLayout.SlabBoltEngine engine = new Cmd_09_SlabBoltLayout.SlabBoltEngine(doc, ui, PumpLayoutUi);
                     var savedNodes=SlicingEconomicApplication.NodesFor(doc);
-                    res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, savedNodes?.SlabGap ?? 20.0, savedNodes?.GrooveExtension ?? 20.0, savedNodes?.GrooveDepth ?? 20.0);
+                    res = engine.ExecuteLayout(bWidth, bHeight, pThick, bDia, eDist, bNum, savedNodes?.SlabGap ?? 20.0, savedNodes?.GrooveExtension ?? 20.0, savedNodes?.GrooveDepth ?? 20.0, false);
                     ui.RedrawAllViews();
                 }
             }
@@ -106,7 +106,7 @@ namespace Axisnetextr
                 {
                     TransManager.TransClose = true;
                     var engine = new Cmd_10_WallSlabJoint.WallSlabEngine(doc, ui, PumpLayoutUi);
-                    result = engine.GenerateDetailedSolids();
+                    result = engine.RepairConnectionSolids();
                 }
             }
             catch (Exception ex) { result = "精细实体生成失败：" + ex.Message; }
@@ -124,18 +124,10 @@ namespace Axisnetextr
 
         private void PumpLayoutUi(int percent, string message)
         {
-            Title = $"楼板拼接：正在布置 {percent}%";
+            Title = $"楼板拼缝连接  {percent}%";
             txtProgress.Text = message;
             layoutProgress.Value = percent;
-            txtDetails.Text = $"运行状态：{message}\n进度：{percent}%\n\n请保持 EasyBIM 与本窗口打开。";
-            LoadingOverlay.UpdateLayout();
-            var frame = new DispatcherFrame();
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new DispatcherOperationCallback(state =>
-            {
-                ((DispatcherFrame)state).Continue = false;
-                return null;
-            }), frame);
-            Dispatcher.PushFrame(frame);
+            ConnectionPlacementUi.Render();
         }
 
         private void btnClear_Click(object sender, RoutedEventArgs e)

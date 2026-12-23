@@ -15,15 +15,18 @@ namespace Axisnetextr
     public sealed class AnalysisIfcExportOptions
     {
         public bool ExportWalls = true, ExportSlabs = true, ExportPlates = true, ExportOpenings = true, ExportBolts = true, ExportMaterials = true;
+        public bool GroupByStorey = true;
     }
 
     public sealed class AnalysisIfcModelSummary
     {
         public int WallCount, SlabCount, PlateCount, OpeningCount, BoltCount, OrphanOpeningCount;
+        public int StoreyCount, UnassignedCount;
+        public readonly List<string> OpeningIssues = new List<string>();
         public int TotalCount { get { return WallCount + SlabCount + PlateCount + OpeningCount + BoltCount; } }
     }
 
-    public sealed class AnalysisIfcExporter
+    public sealed partial class AnalysisIfcExporter
     {
         private readonly Document document;
         private readonly List<DbElement> elements;
@@ -33,14 +36,22 @@ namespace Axisnetextr
         private readonly List<string> data = new List<string>();
         private readonly Dictionary<string, int> materialIds = new Dictionary<string, int>();
         private readonly Dictionary<string, int> productIds = new Dictionary<string, int>();
-        private int ownerHistory, context, storey, originPlacement;
+        private int ownerHistory, context, building, originPlacement;
 
         public AnalysisIfcExporter(Document doc)
+            : this(doc.ApiElements == null ? Enumerable.Empty<DbElement>() : doc.ApiElements.OfType<DbElement>())
         {
             document = doc;
-            elements = doc.ApiElements == null ? new List<DbElement>() : doc.ApiElements.OfType<DbElement>().GroupBy(e => e.UniqueId).Select(g => g.First()).ToList();
+            CaptureSpatialContext(doc);
+        }
+
+        internal AnalysisIfcExporter(IEnumerable<DbElement> sourceElements)
+        {
+            elements = sourceElements.GroupBy(e => e.UniqueId).Select(g => g.First()).ToList();
             walls = elements.OfType<EbWallPanel>().ToList();
             holes = elements.OfType<EbWallHole>().ToList();
+            projectScope = "snapshot:" + Gid(string.Join("|", elements.Where(e => !(e is EbWallHole))
+                .Select(e => e.UniqueId).OrderBy(id => id, StringComparer.Ordinal)));
         }
 
         public AnalysisIfcModelSummary Inspect()
@@ -48,7 +59,13 @@ namespace Axisnetextr
             var s = new AnalysisIfcModelSummary();
             s.WallCount = walls.Count; s.SlabCount = elements.OfType<EbSlab>().Count();
             s.PlateCount = elements.Count(IsPlate);
-            foreach (var h in holes) { if (FindHost(h) == null) s.OrphanOpeningCount++; else s.OpeningCount++; }
+            s.StoreyCount = elementLevels.Values.Select(f => f.Id).Distinct().Count();
+            s.UnassignedCount = elements.Count(e => (e is EbWallPanel || e is EbSlab || IsPlate(e)) && !elementLevels.ContainsKey(e.UniqueId));
+            foreach (var h in holes)
+            {
+                if (FindHost(h, out var reason) == null) RecordMissingHost(s, h, reason);
+                else s.OpeningCount++;
+            }
             s.BoltCount = elements.Where(IsPlate).Sum(BoltPointsForPlate);
             return s;
         }
@@ -56,29 +73,41 @@ namespace Axisnetextr
         public AnalysisIfcModelSummary Export(string path, AnalysisIfcExportOptions options)
         {
             nextId = 1; data.Clear(); materialIds.Clear(); productIds.Clear();
+            productKeys.Clear();
+            var result = new AnalysisIfcModelSummary();
             BuildHeader();
-            var contained = new List<int>();
+            var contained = new Dictionary<int, string>();
             int wallNo = 0, slabNo = 0, plateNo = 0, openingNo = 0, boltNo = 0;
 
             if (options.ExportWalls)
                 foreach (var wall in walls)
                 {
-                    var wallHoles = holes.Where(h => FindHost(h) == wall).ToList();
-                    var boxes = WallBoxes(wall, wallHoles); if (boxes.Count == 0) continue;
+                    int shape = AddNativeSolidShape(wall);
                     string name = "WALL-" + (++wallNo).ToString("D4");
-                    int product = AddProduct("IFCWALL", wall.UniqueId, name, "ShearWall", AddMultiBrepShape(boxes), ".NOTDEFINED.");
-                    productIds[wall.UniqueId] = product; contained.Add(product);
+                    int product = AddProduct("IFCWALL", wall.UniqueId, name, "ShearWall", shape, ".NOTDEFINED.");
+                    productIds[wall.UniqueId] = product; contained.Add(product, wall.UniqueId);
                     AddProperties(product, name, new Dictionary<string, object> { { "EasyBIM_UID", wall.UniqueId }, { "ElementCategory", "WallPanel" }, { "Thickness", wall.Thickness }, { "BottomElevation", wall.BotBaseElev }, { "TopElevation", wall.TopBaseElev }, { "ConcreteStrength", wall.MaterialStrength.ToString() } });
+                    AddProperties(product, name + ":construction", new Dictionary<string, object> {
+                        { "GeometrySource", "EasyBIM final solid" }, { "HasNotch", wall.HasNotch.ToString() },
+                        { "NotchSide", wall.NotchSide.ToString() }, { "LapWidth", wall.LapWidth }, { "LapDepth", wall.LapDepth },
+                        { "HasRabbet", wall.HasRabbet.ToString() }, { "RabbetTopWidth", wall.RabbetTopWidth },
+                        { "RabbetBottomWidth", wall.RabbetBottomWidth }, { "RabbetDepth", wall.RabbetDepth },
+                        { "HasBottomRabbet", wall.HasBottomRabbet.ToString() }, { "BottomRabbetTopWidth", wall.BottomRabbetTopWidth },
+                        { "BottomRabbetBottomWidth", wall.BottomRabbetBottomWidth }, { "BottomRabbetDepth", wall.BottomRabbetDepth },
+                        { "HasParapetWall", wall.HasParapetWall.ToString() }, { "ParapetWallHeight", wall.ParapetWallHeight },
+                        { "TopStartOffset", wall.TopStartOffset }, { "TopEndOffset", wall.TopEndOffset },
+                        { "BotStartOffset", wall.BotStartOffset }, { "BotEndOffset", wall.BotEndOffset }
+                    }, "Pset_EasyBIM_Construction");
                     if (options.ExportMaterials) AssociateMaterial(product, "Concrete-" + wall.MaterialStrength);
                 }
 
             if (options.ExportSlabs)
                 foreach (var slab in elements.OfType<EbSlab>())
                 {
-                    var box = SlabBox(slab); if (box == null) continue;
+                    int shape = AddNativeSolidShape(slab);
                     string name = "SLAB-" + (++slabNo).ToString("D4");
-                    int product = AddProduct("IFCSLAB", slab.UniqueId, name, "FloorSlab", AddBrepShape(box), ".FLOOR.");
-                    productIds[slab.UniqueId] = product; contained.Add(product);
+                    int product = AddProduct("IFCSLAB", slab.UniqueId, name, "FloorSlab", shape, ".FLOOR.");
+                    productIds[slab.UniqueId] = product; contained.Add(product, slab.UniqueId);
                     AddProperties(product, name, new Dictionary<string, object> { { "EasyBIM_UID", slab.UniqueId }, { "ElementCategory", "Slab" }, { "Thickness", slab.Thickness }, { "TopElevation", slab.Elevation }, { "ConcreteStrength", slab.MaterialStrength.ToString() } });
                     if (options.ExportMaterials) AssociateMaterial(product, "Concrete-" + slab.MaterialStrength);
                 }
@@ -86,10 +115,10 @@ namespace Axisnetextr
             if (options.ExportPlates)
                 foreach (var plate in elements.Where(IsPlate))
                 {
-                    var plateShapes = PlateShapes(plate); if (plateShapes.Count == 0) continue;
+                    int shape = AddNativeSolidShape(plate);
                     string name = "PLATE-" + (++plateNo).ToString("D4");
-                    int product = AddProduct("IFCPLATE", plate.UniqueId, name, plate.GetType().Name, AddMultiBrepShape(plateShapes), ".SHEET.");
-                    productIds[plate.UniqueId] = product; contained.Add(product);
+                    int product = AddProduct("IFCPLATE", plate.UniqueId, name, plate.GetType().Name, shape, ".SHEET.");
+                    productIds[plate.UniqueId] = product; contained.Add(product, plate.UniqueId);
                     AddProperties(product, name, PlateProperties(plate));
                     if (options.ExportMaterials) AssociateMaterial(product, "Steel-Q235");
                 }
@@ -97,8 +126,14 @@ namespace Axisnetextr
             if (options.ExportOpenings && options.ExportWalls)
                 foreach (var hole in holes)
                 {
-                    var host = FindHost(hole); if (host == null || !productIds.ContainsKey(host.UniqueId)) continue;
-                    var box = OpeningBox(hole, host); if (box == null) continue;
+                    var host = FindHost(hole, out var reason);
+                    if (host == null || !productIds.ContainsKey(host.UniqueId))
+                    {
+                        RecordMissingHost(result, hole, reason ?? "宿主墙未导出");
+                        continue;
+                    }
+                    var box = OpeningBox(hole, host);
+                    if (box == null) { RecordMissingHost(result, hole, "洞口几何无效"); continue; }
                     string name = "OPENING-" + (++openingNo).ToString("D4");
                     // The receiving EasyBIM importer displays an opening Body as if it
                     // were a normal solid.  Keep the semantic opening and its corner
@@ -112,7 +147,7 @@ namespace Axisnetextr
                     var openingProps = new Dictionary<string, object> { { "EasyBIM_UID", hole.UniqueId }, { "HostWallUID", host.UniqueId }, { "OpeningType", hole.IsDoor ? "Door" : "Window" }, { "Width", hole.OpeningWidth }, { "Height", hole.OpeningHeight }, { "SillHeight", hole.SillHeight } };
                     for(int ci=0;ci<box.Length;ci++){openingProps["Corner"+(ci+1)+"X"]=box[ci].X;openingProps["Corner"+(ci+1)+"Y"]=box[ci].Y;openingProps["Corner"+(ci+1)+"Z"]=box[ci].Z;}
                     AddProperties(product, name, openingProps);
-                    Add("IFCRELVOIDSELEMENT(" + Q(Gid("void:" + hole.UniqueId)) + ",#" + ownerHistory + ",$,$,#" + productIds[host.UniqueId] + ",#" + product + ")");
+                    Add("IFCRELVOIDSELEMENT(" + Q(SpatialId("void:" + hole.UniqueId)) + ",#" + ownerHistory + ",$,$,#" + productIds[host.UniqueId] + ",#" + product + ")");
                 }
 
             if (options.ExportBolts)
@@ -124,16 +159,21 @@ namespace Axisnetextr
                         string key = plate.UniqueId + ":bolt:" + local++;
                         string name = "BOLT-" + (++boltNo).ToString("D4");
                         int product = AddFastenerProduct(key, name, bolt);
-                        contained.Add(product);
+                        contained.Add(product, plate.UniqueId);
                         double dia = GetDouble(plate, "BoltDiameter", 20.0);
                         AddProperties(product, name, new Dictionary<string, object> { { "ParentPlateUID", plate.UniqueId }, { "BoltSystemType", bolt.Type }, { "Representation", "PlacementOnly" }, { "NominalDiameter", dia }, { "NominalLength", bolt.Length }, { "X", bolt.Position.X }, { "Y", bolt.Position.Y }, { "Z", bolt.Position.Z }, { "AxisX", bolt.Axis.X }, { "AxisY", bolt.Axis.Y }, { "AxisZ", bolt.Axis.Z } });
                         if (options.ExportMaterials) AssociateMaterial(product, "Steel-Bolt");
                     }
                 }
 
-            if (contained.Count > 0) Add("IFCRELCONTAINEDINSPATIALSTRUCTURE(" + Q(Gid("containment")) + ",#" + ownerHistory + ",$,$,(" + Refs(contained) + "),#" + storey + ")");
+            AddSpatialGroups(contained, options.GroupByStorey, result);
             WriteFile(path);
-            return new AnalysisIfcModelSummary { WallCount = wallNo, SlabCount = slabNo, PlateCount = plateNo, OpeningCount = openingNo, BoltCount = boltNo };
+            result.WallCount = wallNo;
+            result.SlabCount = slabNo;
+            result.PlateCount = plateNo;
+            result.OpeningCount = openingNo;
+            result.BoltCount = boltNo;
+            return result;
         }
 
         private void BuildHeader()
@@ -148,19 +188,19 @@ namespace Axisnetextr
             context = Add("IFCGEOMETRICREPRESENTATIONCONTEXT('Model','Model',3,1.E-05,#" + axis + ",$)");
             int unit = Add("IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)");
             int units = Add("IFCUNITASSIGNMENT((#" + unit + "))");
-            int project = Add("IFCPROJECT(" + Q(Gid("project")) + ",#" + ownerHistory + ",'EasyBIM Structural Analysis',$,$,$,$,(#" + context + "),#" + units + ")");
+            int project = Add("IFCPROJECT(" + Q(SpatialId("project")) + ",#" + ownerHistory + ",'EasyBIM Structural Analysis',$,$,$,$,(#" + context + "),#" + units + ")");
             originPlacement = AddPlacement();
-            int site = Add("IFCSITE(" + Q(Gid("site")) + ",#" + ownerHistory + ",'Site',$,$,#" + originPlacement + ",$,$,.ELEMENT.,$,$,$,$,$)");
-            int building = Add("IFCBUILDING(" + Q(Gid("building")) + ",#" + ownerHistory + ",'Building',$,$,#" + originPlacement + ",$,$,.ELEMENT.,$,$,$)");
-            storey = Add("IFCBUILDINGSTOREY(" + Q(Gid("storey")) + ",#" + ownerHistory + ",'Structural Model',$,$,#" + originPlacement + ",$,$,.ELEMENT.,0.)");
-            Add("IFCRELAGGREGATES(" + Q(Gid("agg:site")) + ",#" + ownerHistory + ",$,$,#" + project + ",(#" + site + "))");
-            Add("IFCRELAGGREGATES(" + Q(Gid("agg:building")) + ",#" + ownerHistory + ",$,$,#" + site + ",(#" + building + "))");
-            Add("IFCRELAGGREGATES(" + Q(Gid("agg:storey")) + ",#" + ownerHistory + ",$,$,#" + building + ",(#" + storey + "))");
+            int site = Add("IFCSITE(" + Q(SpatialId("site")) + ",#" + ownerHistory + ",'Site',$,$,#" + originPlacement + ",$,$,.ELEMENT.,$,$,$,$,$)");
+            building = Add("IFCBUILDING(" + Q(SpatialId("building")) + ",#" + ownerHistory + ",'Building',$,$,#" + originPlacement + ",$,$,.ELEMENT.,$,$,$)");
+            Add("IFCRELAGGREGATES(" + Q(SpatialId("agg:site")) + ",#" + ownerHistory + ",$,$,#" + project + ",(#" + site + "))");
+            Add("IFCRELAGGREGATES(" + Q(SpatialId("agg:building")) + ",#" + ownerHistory + ",$,$,#" + site + ",(#" + building + "))");
         }
 
         private int AddProduct(string entity, string key, string name, string objectType, int shape, string predefined)
         {
-            return Add(entity + "(" + Q(Gid(key)) + ",#" + ownerHistory + "," + Q(name) + ",$," + Q(objectType) + ",#" + originPlacement + ",#" + shape + ",$," + predefined + ")");
+            int product = Add(entity + "(" + Q(Gid(key)) + ",#" + ownerHistory + "," + Q(name) + ",$," + Q(objectType) + ",#" + originPlacement + ",#" + shape + ",$," + predefined + ")");
+            productKeys[product] = key;
+            return product;
         }
 
         private int AddFastenerProduct(string key, string name, BoltRecord bolt)
@@ -170,12 +210,99 @@ namespace Axisnetextr
             // render an IFC point as a small cube, which looked like an unknown object
             // in the middle of slab connection plates.
             int placement = AddPlacement(bolt.Position, bolt.Axis);
-            return Add("IFCMECHANICALFASTENER(" + Q(Gid(key)) + ",#" + ownerHistory + "," + Q(name) + ",$," + Q(bolt.Type) + ",#" + placement + ",$,$,$,$,.BOLT.)");
+            int product = Add("IFCMECHANICALFASTENER(" + Q(Gid(key)) + ",#" + ownerHistory + "," + Q(name) + ",$," + Q(bolt.Type) + ",#" + placement + ",$,$,$,$,.BOLT.)");
+            productKeys[product] = key;
+            return product;
         }
 
         private int AddBrepShape(P[] pts)
         {
             return AddMultiBrepShape(new[] { pts });
+        }
+
+        // Read the same post-boolean solid that EasyBIM displays. No box fallback:
+        // doing so would silently erase laps, rabbets, parapets and recesses.
+        internal static IEnumerable<List<List<DbPt>>> NativeFaceLoops(DbElement element)
+        {
+            var solid = element.GetSoftSolid();
+            if (solid == null || solid.IsEmpty())
+            {
+                element.CalSolid();
+                solid = element.GetSoftSolid();
+            }
+            if (solid == null || solid.IsEmpty())
+                throw new InvalidOperationException("构件没有可导出的最终实体：" + element.UniqueId);
+            var nativeFaces = solid.GetAllTriFace();
+            if (nativeFaces == null || nativeFaces.Count == 0)
+                throw new InvalidOperationException("无法读取构件实体边界面：" + element.UniqueId);
+
+            foreach (var face in nativeFaces)
+            {
+                var loops = face.Loops;
+                if (loops == null || loops.Count == 0)
+                    loops = new List<List<DbPt>> { face.Loop };
+                yield return loops;
+            }
+        }
+
+        private int AddNativeSolidShape(DbElement element)
+        {
+            var points = new Dictionary<string,int>(StringComparer.Ordinal);
+            var faceIds = new List<int>();
+            var faceVertices = new List<HashSet<int>>();
+            foreach (var loops in NativeFaceLoops(element))
+            {
+                var bounds = new List<int>();
+                var used = new HashSet<int>();
+                foreach (var loop in loops)
+                {
+                    if (loop == null) throw new InvalidOperationException("实体面边界为空：" + element.UniqueId);
+                    var ids = new List<int>();
+                    foreach (var point in loop)
+                    {
+                        if (point == null || double.IsNaN(point.X) || double.IsNaN(point.Y) || double.IsNaN(point.Z)
+                            || double.IsInfinity(point.X) || double.IsInfinity(point.Y) || double.IsInfinity(point.Z))
+                            throw new InvalidOperationException("实体面坐标无效：" + element.UniqueId);
+                        string key = F(point.X) + "," + F(point.Y) + "," + F(point.Z);
+                        int id;
+                        if (!points.TryGetValue(key, out id)) { id = AddPoint(Pt(point)); points.Add(key,id); }
+                        if (ids.Count == 0 || ids[ids.Count-1] != id) ids.Add(id);
+                    }
+                    if (ids.Count > 1 && ids[0] == ids[ids.Count-1]) ids.RemoveAt(ids.Count-1);
+                    if (ids.Distinct().Count() < 3)
+                        throw new InvalidOperationException("实体面边界退化：" + element.UniqueId);
+                    used.UnionWith(ids);
+                    int polygon = Add("IFCPOLYLOOP((" + Refs(ids) + "))");
+                    bounds.Add(Add((bounds.Count == 0 ? "IFCFACEOUTERBOUND" : "IFCFACEBOUND") + "(#" + polygon + ",.T.)"));
+                }
+                faceIds.Add(Add("IFCFACE((" + Refs(bounds) + "))"));
+                faceVertices.Add(used);
+            }
+            // Boolean results may have multiple disconnected pieces. Each connected
+            // boundary gets its own closed shell, all under the original IFC product.
+            var owners = new Dictionary<int,List<int>>();
+            for (int i=0;i<faceVertices.Count;i++) foreach (int point in faceVertices[i])
+            {
+                List<int> rows;
+                if (!owners.TryGetValue(point,out rows)) { rows=new List<int>(); owners.Add(point,rows); }
+                rows.Add(i);
+            }
+            var seen = new HashSet<int>(); var breps = new List<int>();
+            for (int seed=0;seed<faceIds.Count;seed++)
+            {
+                if (!seen.Add(seed)) continue;
+                var pending=new Queue<int>(); pending.Enqueue(seed); var group=new List<int>();
+                while (pending.Count>0)
+                {
+                    int index=pending.Dequeue(); group.Add(faceIds[index]);
+                    foreach (int point in faceVertices[index]) foreach (int neighbour in owners[point])
+                        if (seen.Add(neighbour)) pending.Enqueue(neighbour);
+                }
+                int shell=Add("IFCCLOSEDSHELL(("+Refs(group)+"))");
+                breps.Add(Add("IFCFACETEDBREP(#"+shell+")"));
+            }
+            int representation=Add("IFCSHAPEREPRESENTATION(#"+context+",'Body','Brep',("+Refs(breps)+"))");
+            return Add("IFCPRODUCTDEFINITIONSHAPE($,$,(#"+representation+"))");
         }
 
         private int AddMultiBrepShape(IEnumerable<P[]> solids)
@@ -222,7 +349,7 @@ namespace Axisnetextr
             return Add("IFCPRODUCTDEFINITIONSHAPE($,$,(#" + rep + "))");
         }
 
-        private void AddProperties(int product, string name, Dictionary<string, object> values)
+        private void AddProperties(int product, string name, Dictionary<string, object> values, string propertySetName = "Pset_EasyBIM_StructuralAnalysis")
         {
             var props = new List<int>();
             foreach (var pair in values)
@@ -234,15 +361,16 @@ namespace Axisnetextr
                 else value = "IFCLABEL(" + Q(Convert.ToString(pair.Value, CultureInfo.InvariantCulture)) + ")";
                 props.Add(Add("IFCPROPERTYSINGLEVALUE(" + Q(pair.Key) + ",$," + value + ",$)"));
             }
-            int pset = Add("IFCPROPERTYSET(" + Q(Gid("pset:" + name)) + ",#" + ownerHistory + ",'Pset_EasyBIM_StructuralAnalysis',$,(" + Refs(props) + "))");
-            Add("IFCRELDEFINESBYPROPERTIES(" + Q(Gid("props:" + name)) + ",#" + ownerHistory + ",$,$,(#" + product + "),#" + pset + ")");
+            string identity = productKeys[product] + "|" + propertySetName;
+            int pset = Add("IFCPROPERTYSET(" + Q(SpatialId("pset:" + identity)) + ",#" + ownerHistory + "," + Q(propertySetName) + ",$,(" + Refs(props) + "))");
+            Add("IFCRELDEFINESBYPROPERTIES(" + Q(SpatialId("props:" + identity)) + ",#" + ownerHistory + ",$,$,(#" + product + "),#" + pset + ")");
         }
 
         private void AssociateMaterial(int product, string material)
         {
             int id;
             if (!materialIds.TryGetValue(material, out id)) { id = Add("IFCMATERIAL(" + Q(material) + ",$,$)"); materialIds[material] = id; }
-            Add("IFCRELASSOCIATESMATERIAL(" + Q(Gid("mat:" + product)) + ",#" + ownerHistory + ",$,$,(#" + product + "),#" + id + ")");
+            Add("IFCRELASSOCIATESMATERIAL(" + Q(SpatialId("mat:" + productKeys[product])) + ",#" + ownerHistory + ",$,$,(#" + product + "),#" + id + ")");
         }
 
         private List<P[]> WallBoxes(EbWallPanel w, IList<EbWallHole> hostedHoles)
@@ -287,7 +415,7 @@ namespace Axisnetextr
             var a = h.ConPts[0]; var b = h.ConPts[1]; double dx = b.X - a.X, dy = b.Y - a.Y, l = Math.Sqrt(dx * dx + dy * dy); if (l < 1) return null;
             double nx = -dy / l * (w.Thickness / 2.0 + 1), ny = dx / l * (w.Thickness / 2.0 + 1);
             double zb = h.ConPts[0].Z + (h.IsDoor ? 0.0 : h.SillHeight);
-            return Prism(new[] { new P(a.X + nx, a.Y + ny, 0), new P(b.X + nx, b.Y + ny, 0), new P(b.X - nx, b.Y - ny, 0), new P(a.X - nx, a.Y - ny, 0) }, zb, Math.Min(w.TopBaseElev, zb + h.OpeningHeight));
+            return Prism(new[] { new P(a.X + nx, a.Y + ny, 0), new P(b.X + nx, b.Y + ny, 0), new P(b.X - nx, b.Y - ny, 0), new P(a.X - nx, a.Y - ny, 0) }, zb, zb + h.OpeningHeight);
         }
 
         private List<P[]> PlateShapes(DbElement e)
@@ -355,14 +483,17 @@ namespace Axisnetextr
             result.Add(OrientedBox(new P(genericCenter.X, genericCenter.Y, genericCenter.Z), genericU, genericV, genericN, width, height, thick)); return result;
         }
 
-        private IEnumerable<BoltRecord> GetBoltRecords(DbElement e)
+        private static IEnumerable<BoltRecord> GetBoltRecords(DbElement e)
         {
             if (e.ConPts == null || e.ConPts.Count == 0) yield break;
             if (e is EbStraightPlate && e.ConPts.Count >= 3)
             {
                 var sp=(EbStraightPlate)e; P c=Pt(e.ConPts[0]),d=UnitXY(Dir(e.ConPts[0],e.ConPts[1])),n=UnitXY(Dir(e.ConPts[0],e.ConPts[2])); double off=sp.GrooveDepth-sp.PlateThickness/2.0;
-                double[] zs=sp.CustomZOffsets!=null&&sp.CustomZOffsets.Count>0?sp.CustomZOffsets.ToArray():new[]{-sp.PlateHeight*.25,sp.PlateHeight*.25};
-                foreach(double x in new[]{-sp.LeftBolt,sp.RightBolt})foreach(double z in zs)yield return Bolt(Add(Add(c,Mul(d,x)),Add(Mul(n,off),new P(0,0,z))),n,400,"StraightPlateBolt");
+                double length = sp.ThroughWallThickness > 0 ? sp.ThroughWallThickness : 400;
+                foreach (double z in sp.GetBoltZOffsets(false))
+                    yield return Bolt(Add(Add(c, Mul(d, -sp.LeftBolt)), Add(Mul(n, off), new P(0, 0, z))), n, length, "StraightPlateBolt");
+                foreach (double z in sp.GetBoltZOffsets(true))
+                    yield return Bolt(Add(Add(c, Mul(d, sp.RightBolt)), Add(Mul(n, off), new P(0, 0, z))), n, length, "StraightPlateBolt");
                 yield break;
             }
             if (e is EbLShapedPlate && e.ConPts.Count >= 5)
@@ -371,7 +502,7 @@ namespace Axisnetextr
                 P p3=Intersect2D(Add(c,Mul(n1,lp.GrooveDepth)),d1,Add(c,Mul(n2,lp.GrooveDepth)),d2,c.Z);
                 double end1=Dot(Sub(p3,c),d1)+lp.Leg1Length,end2=Dot(Sub(p3,c),d2)+lp.Leg2Length;
                 foreach(var pair in new[]{new[]{d1,n1,new P(end1,0,0)},new[]{d2,n2,new P(end2,0,0)}})
-                { P bc=Add(Add(c,Mul(pair[0],pair[2].X-40)),Mul(pair[1],off)); yield return Bolt(Add(bc,new P(0,0,-lp.PlateHeight*.25)),pair[1],400,"CornerLPlateBolt"); yield return Bolt(Add(bc,new P(0,0,lp.PlateHeight*.25)),pair[1],400,"CornerLPlateBolt"); }
+                { P bc=Add(Add(c,Mul(pair[0],pair[2].X-EbLShapedPlate.BoltEndDistance)),Mul(pair[1],off)); yield return Bolt(Add(bc,new P(0,0,-lp.PlateHeight*.25)),pair[1],400,"CornerLPlateBolt"); yield return Bolt(Add(bc,new P(0,0,lp.PlateHeight*.25)),pair[1],400,"CornerLPlateBolt"); }
                 yield break;
             }
             if (e is EbSlabPlate && e.ConPts.Count >= 3)
@@ -399,27 +530,221 @@ namespace Axisnetextr
             }
         }
 
-        private int BoltPointsForPlate(DbElement e)
+        internal static int BoltPointsForPlate(DbElement e)
         {
             return GetBoltRecords(e).Count();
         }
 
-        private EbWallPanel FindHost(EbWallHole h)
+        // The two centres of a through bolt are different points on one 3-D axis.
+        // The tolerance here is for numerical coincidence, not a fabrication allowance.
+        private static bool OppositeHoles(BoltRecord a, BoltRecord b)
         {
-            if (h == null || h.ConPts == null || h.ConPts.Count < 2) return null;
-            double hz=h.ConPts[0].Z, mx=(h.ConPts[0].X+h.ConPts[1].X)/2.0, my=(h.ConPts[0].Y+h.ConPts[1].Y)/2.0;
-            double hdx=h.ConPts[1].X-h.ConPts[0].X,hdy=h.ConPts[1].Y-h.ConPts[0].Y,hl=Math.Sqrt(hdx*hdx+hdy*hdy);
-            EbWallPanel best=null; double bestScore=double.MaxValue;
-            foreach(var w in walls)
-            {
-                if(w.ConPts==null||w.ConPts.Count<2||hz<w.BotBaseElev-100||hz>w.TopBaseElev+100)continue;
-                var a=w.ConPts[0];var b=w.ConPts[1];double dx=b.X-a.X,dy=b.Y-a.Y,l2=dx*dx+dy*dy;if(l2<1)continue;
-                double t=((mx-a.X)*dx+(my-a.Y)*dy)/l2,tc=Math.Max(0,Math.Min(1,t));double px=a.X+tc*dx,py=a.Y+tc*dy;double dist=Math.Sqrt((mx-px)*(mx-px)+(my-py)*(my-py));
-                double wl=Math.Sqrt(l2),parallel=hl<1?1:Math.Abs(hdx*dy-hdy*dx)/(hl*wl); double score=Math.Abs(w.BotBaseElev-hz)*10+dist+parallel*10000+(t<0||t>1?5000:0);
-                if(score<bestScore){bestScore=score;best=w;}
-            }
-            return bestScore <= 6500 ? best : null;
+            if (Math.Abs(Dot(a.Axis, b.Axis) + 1) > 1e-8) return false;
+            P delta = Sub(b.Position, a.Position);
+            double length = Dot(delta, a.Axis);
+            if (length <= 0.0001) return false;
+            P offset = Sub(delta, Mul(a.Axis, length));
+            return Dot(offset, offset) <= 0.001 * 0.001;
         }
+
+        // For a tee, only the holes in the backing plate belong to this comparison.
+        // The other two legs are paired across the branch of the same tee.
+        // 用板面到孔底的真实切削长度核对对穿。两板的孔心重合在一条线上仍可能留下混凝土夹层。
+        private static double Reach(DbElement part)
+        {
+            if (part is EbCoverPlate c) return c.BoltHoleDepth-c.GrooveDepth+c.PlateThickness/2;
+            if (part is EbVerticalLPlate l) return l.BoltHoleDepth-l.GrooveDepth+l.PlateThickness/2;
+            if (part is EbStraightPlate s)
+                return (s.ThroughWallThickness>s.GrooveDepth?s.ThroughWallThickness-s.GrooveDepth+1:400)+s.PlateThickness/2;
+            if (part is EbLShapedPlate corner) return 400+corner.PlateThickness/2;
+            // 楼板拼缝板按被切楼板实厚生成贯通切体。
+            return double.PositiveInfinity;
+        }
+        internal static void CheckSection(double thickness, double depth, double diameter, double extension)
+        {
+            if (!(thickness>0 && depth>=thickness && diameter>0 && extension>=0) ||
+                new[]{thickness,depth,diameter,extension}.Any(double.IsInfinity))
+                throw new InvalidOperationException("请核对板厚、槽深、孔径和槽边距。槽深不能小于钢板厚度。");
+        }
+
+        internal static void CheckWallSeat(DbElement plate,EbWallPanel wall)
+        {
+            if (wall==null || wall.ConPts.Count<2) throw new InvalidOperationException("找不到连接对应的墙板。");
+            var a=Pt(wall.ConPts[0]);
+            var b=Pt(wall.ConPts[wall.ConPts.Count-2]);
+            var direction=UnitXY(Sub(b,a));
+            double length=Dot(Sub(b,a),direction);
+            var normal=new P(-direction.Y,direction.X,0);
+            double radius=GetDouble(plate,"BoltDiameter",0)/2;
+            double depth=GetDouble(plate,"GrooveDepth",0);
+            double offset=depth-GetDouble(plate,"PlateThickness",0)/2;
+            double bottom=wall.BotBaseElev+wall.BotStartOffset;
+            double top=wall.TopBaseElev+wall.TopStartOffset;
+            if(plate is EbCoverPlate cap)
+            {
+                double z=plate.ConPts[0].Z;
+                if(z-cap.LegLength/2<bottom-.01 || z+cap.LegLength/2>top+(wall.HasParapetWall?wall.ParapetWallHeight:0)+.01)
+                    throw new InvalidOperationException($"外侧盖板越过墙板顶面或底面。盖板中心标高 {z:0.##} mm。");
+            }
+            foreach (var h in GetBoltRecords(plate).Where(h=>Math.Abs(h.Axis.Z)<.001))
+            {
+                var p=Sub(h.Position,Mul(h.Axis,offset));
+                double along=Dot(Sub(p,a),direction), distance=Dot(Sub(p,a),normal);
+                double sign=Dot(h.Axis,normal);
+                double half=wall.Thickness/2;
+                if(wall.HasNotch && p.Z+radius>top-wall.LapDepth+.001 &&
+                    ((sign<0)==(wall.NotchSide==NotchSideType.左侧))) half-=wall.LapWidth;
+                double margin=radius;
+                if(plate is EbCoverPlate c) margin=Math.Max(margin,c.EdgeDist);
+                if(plate is EbVerticalLPlate l) margin=Math.Max(margin,l.EdgeDist);
+                if (Math.Abs(Math.Abs(sign)-1)>.000001 || Math.Abs(distance+sign*half)>.01 ||
+                    along<margin-.01 || along>length-margin+.01 || p.Z-radius<bottom-.01 ||
+                    p.Z+radius>top+(wall.HasParapetWall?wall.ParapetWallHeight:0)+.01)
+                    throw new InvalidOperationException($"孔位（{p.X:0.##}, {p.Y:0.##}, {p.Z:0.##}）mm 超出墙板或钢板未贴合墙面。请核对墙厚、墙端和支承标高。");
+            }
+        }
+
+        // 旧模型里普通角板和楼板拼缝板不一定保存了构件编号。每个孔单独还原至
+        // 未切削的板面，避免同一轴线穿过多道墙、多个楼层时连到另一组孔。
+        private static string BoreHost(DbElement part, BoltRecord hole, HashSet<string> known,
+            IEnumerable<EbWallPanel> walls, IEnumerable<EbSlab> slabs)
+        {
+            if (walls == null || slabs == null) return null;
+            const double tol = .01;
+            double offset = GetDouble(part, "GrooveDepth", 0) - GetDouble(part, "PlateThickness", 0) / 2;
+            var face = Sub(hole.Position, Mul(hole.Axis, offset));
+            bool Eligible(string id) => known == null || known.Count == 0 || known.Contains(id);
+            bool OnWall(EbWallPanel wall)
+            {
+                if (!Eligible(wall.UniqueId) || wall.ConPts.Count < 3) return false;
+                var a = Pt(wall.ConPts[0]);
+                var edge = Sub(Pt(wall.ConPts[wall.ConPts.Count-2]), a);
+                var line = UnitXY(edge);
+                var normal = new P(-line.Y, line.X, 0);
+                double sign = Dot(hole.Axis, normal);
+                double along = Dot(Sub(face, a), line);
+                double top = wall.TopBaseElev + wall.TopStartOffset;
+                if (Math.Abs(Math.Abs(sign)-1) > .000001 || along < -tol || along > Dot(edge, line) + tol ||
+                    face.Z < wall.BotBaseElev + wall.BotStartOffset - tol ||
+                    face.Z > top + (wall.HasParapetWall ? wall.ParapetWallHeight : 0) + tol) return false;
+                double half = wall.Thickness / 2;
+                if (wall.HasNotch && face.Z > top-wall.LapDepth+tol &&
+                    ((sign < 0) == (wall.NotchSide == NotchSideType.左侧))) half -= wall.LapWidth;
+                return Math.Abs(Dot(Sub(face, a), normal) + sign * half) <= tol;
+            }
+            bool OnSlab(EbSlab slab)
+            {
+                if (!Eligible(slab.UniqueId) || slab.ConPts.Count < 4) return false;
+                double z = slab.Elevation - (hole.Axis.Z > 0 ? slab.Thickness : 0);
+                if (Math.Abs(face.Z-z) > tol) return false;
+                bool inside = false;
+                for (int i = 0; i < 4; ++i)
+                {
+                    var a = slab.ConPts[i];
+                    var b = slab.ConPts[(i+1)%4];
+                    if ((a.Y > face.Y) != (b.Y > face.Y) &&
+                        face.X < a.X + (b.X-a.X) * (face.Y-a.Y) / (b.Y-a.Y)) inside = !inside;
+                }
+                return inside;
+            }
+            var hosts = Math.Abs(hole.Axis.Z) > .999999
+                ? slabs.Where(OnSlab).Select(s => s.UniqueId)
+                : walls.Where(OnWall).Select(w => w.UniqueId);
+            var ids = hosts.Take(2).ToArray();
+            if (ids.Length != 1)
+                throw new InvalidOperationException($"孔位（{face.X:0.###}, {face.Y:0.###}, {face.Z:0.###}）mm " +
+                    (ids.Length == 0 ? "未贴合墙板或楼板表面。" : "对应多块重叠构件。"));
+            return ids[0];
+        }
+
+        internal static void RequirePairs(IEnumerable<DbElement> elements, DbElement requiredPlate = null,
+            bool slabSideOnly = false)
+        {
+            CheckPairs(elements, requiredPlate, slabSideOnly, null);
+        }
+
+        internal static int CheckPairs(IEnumerable<DbElement> elements, DbElement requiredPlate,
+            bool slabSideOnly, Func<DbElement,HashSet<string>> ownerOf,
+            IEnumerable<EbWallPanel> walls = null, IEnumerable<EbSlab> slabs = null)
+        {
+            var parts=elements.ToArray();
+            var owners=ownerOf==null ? null : parts.ToDictionary(p=>p.UniqueId,ownerOf);
+            bool SameHost(DbElement a,DbElement b)
+            {
+                if(owners==null)return true;
+                var left=owners[a.UniqueId];
+                var right=owners[b.UniqueId];
+                return left.Count==0 || right.Count==0 || left.Overlaps(right);
+            }
+            var holes = parts.SelectMany(part => GetBoltRecords(part).Select(h => new
+            {
+                Part = part, Hole = h, Diameter = GetDouble(part, "BoltDiameter", double.NaN),
+                Host = BoreHost(part, h, owners?[part.UniqueId], walls, slabs)
+            })).Where(h => !slabSideOnly || Math.Abs(h.Hole.Axis.Z) > 0.999999).ToList();
+            if (holes.Count == 0) throw new InvalidOperationException("连接组缺少孔位。");
+            foreach (var a in holes)
+            {
+                if (requiredPlate != null && requiredPlate != a.Part) continue;
+                var paired = holes.Where(b => a.Part != b.Part && a.Diameter == b.Diameter && a.Host == b.Host &&
+                    OppositeHoles(a.Hole, b.Hole) && SameHost(a.Part,b.Part)).ToList();
+                int matches = paired.Count;
+                if (matches == 1)
+                {
+                    var b=paired[0];
+                    double gap=Length(Sub(b.Hole.Position,a.Hole.Position))-Reach(a.Part)-Reach(b.Part);
+                    if (double.IsNaN(gap) || gap>.001)
+                        throw new InvalidOperationException($"孔位（{a.Hole.Position.X:0.##}, {a.Hole.Position.Y:0.##}, {a.Hole.Position.Z:0.##}）mm 两端孔深不足，尚差 {gap:0.###} mm 才能贯通。");
+                    continue;
+                }
+                var p = a.Hole.Position;
+                throw new InvalidOperationException(string.Format(
+                    "孔心（{0:0.###}, {1:0.###}, {2:0.###}）mm {3}。请核对配对钢板、孔径和孔距。",
+                    p.X, p.Y, p.Z, matches == 0 ? "没有同轴对孔" : "重复配对"));
+            }
+            return requiredPlate==null?holes.Count/2:holes.Count(h=>h.Part==requiredPlate);
+        }
+
+        internal static bool BackingAlreadyPaired(EbStraightPlate plate, IEnumerable<EbLShapedPlate> nearby)
+        {
+            if (CompleteConnectionOwnership.Owners(plate)==null || !string.IsNullOrEmpty(plate.LayoutAssemblyId) ||
+                plate.Suppress2D || plate.ThroughWallThickness <= 0 || plate.CustomRightZOffsets?.Count != 2 ||
+                plate.CustomZOffsets?.Count != 2 || plate.ConPts.Count < 3) return false;
+            var angles = nearby.Where(a => a.ConPts.Count >= 5 && a.BoltDiameter == plate.BoltDiameter &&
+                Math.Abs(a.PlateThickness-plate.PlateThickness)<.001 && Math.Abs(a.GrooveDepth-plate.GrooveDepth)<.001 &&
+                Math.Abs(a.ConPts[0].Z - plate.ConPts[0].Z) < (a.PlateHeight + plate.PlateHeight) / 2)
+                .SelectMany(GetBoltRecords).ToArray();
+            var holes = GetBoltRecords(plate).ToArray();
+            return holes.Length == 4 && holes.All(h => angles.Any(front =>
+                OppositeHoles(h, front) && Length(Sub(front.Position,h.Position)) <= plate.ThroughWallThickness + 0.01 &&
+                angles.Any(back => OppositeHoles(front, back) && Length(Sub(h.Position,back.Position)) < 0.01)));
+        }
+
+        internal static int ThroughBoltPairCount(IEnumerable<DbElement> plates,
+            IReadOnlyDictionary<string, string[]> owners)
+        {
+            var holes = plates.SelectMany(plate => GetBoltRecords(plate).Select(hole => new
+            {
+                PlateId = plate.UniqueId, Group = Convert.ToString(plate.GetType().GetProperty("LayoutAssemblyId")?.GetValue(plate,null)), Hole = hole, Diameter = GetDouble(plate, "BoltDiameter", double.NaN),
+                Owners = owners[plate.UniqueId]
+            })).ToArray();
+            var paired = new bool[holes.Length];
+            int count = 0;
+            for (int i = 0; i < holes.Length; i++)
+            for (int j = i + 1; j < holes.Length; j++)
+            {
+                var a = holes[i];
+                var b = holes[j];
+                if (a.PlateId == b.PlateId || a.Diameter != b.Diameter ||
+                    (!string.IsNullOrEmpty(a.Group) && !string.IsNullOrEmpty(b.Group) && a.Group != b.Group) ||
+                    !a.Owners.Intersect(b.Owners).Any() || !OppositeHoles(a.Hole, b.Hole)) continue;
+                if (paired[i] || paired[j])
+                    throw new InvalidOperationException("同一钢板孔位存在多个对穿匹配，无法确定螺栓工程量。");
+                paired[i] = paired[j] = true;
+                count++;
+            }
+            return count;
+        }
+
 
         private static bool IsPlate(DbElement e) { return e is EbStraightPlate || e is EbLShapedPlate || e is EbSlabPlate || e is EbCoverPlate || e is EbVerticalLPlate; }
         private static Dictionary<string, object> PlateProperties(DbElement e)
@@ -439,13 +764,30 @@ namespace Axisnetextr
         private int AddPlacement() { int p = AddPoint(new P(0, 0, 0)); int a = Add("IFCAXIS2PLACEMENT3D(#" + p + ",$,$)"); return Add("IFCLOCALPLACEMENT($,#" + a + ")"); }
         private int AddPlacement(P location, P axis)
         {
-            int p=AddPoint(location); P a=Unit(axis); int d=Add("IFCDIRECTION(("+F(a.X)+","+F(a.Y)+","+F(a.Z)+"))");
-            int placement=Add("IFCAXIS2PLACEMENT3D(#"+p+",#"+d+",$)"); return Add("IFCLOCALPLACEMENT($,#"+placement+")");
+            int p=AddPoint(location);
+            P a=Unit(axis);
+            // IFC requires Axis and RefDirection together. Pick a perpendicular reference
+            // even for a horizontal bolt, or a right-handed default for the building axes.
+            if (a.X == 0 && a.Y == 0 && a.Z == 1)
+            {
+                int aligned=Add("IFCAXIS2PLACEMENT3D(#"+p+",$,$)");
+                return Add("IFCLOCALPLACEMENT($,#"+aligned+")");
+            }
+            P x=Unit(Cross(Math.Abs(a.Z)<0.9 ? new P(0,0,1) : new P(0,1,0),a));
+            int Direction(P v)=>Add("IFCDIRECTION(("+F(v.X)+","+F(v.Y)+","+F(v.Z)+"))");
+            int placement=Add("IFCAXIS2PLACEMENT3D(#"+p+",#"+Direction(a)+",#"+Direction(x)+")");
+            return Add("IFCLOCALPLACEMENT($,#"+placement+")");
         }
         private int AddPoint(P p) { return Add("IFCCARTESIANPOINT((" + F(p.X) + "," + F(p.Y) + "," + F(p.Z) + "))"); }
         private int Add(string body) { int id = nextId++; data.Add("#" + id + "=" + body + ";"); return id; }
         private static string Refs(IEnumerable<int> ids) { return string.Join(",", ids.Select(i => "#" + i)); }
-        private static string F(double d) { return d.ToString("0.########", CultureInfo.InvariantCulture); }
+        private static string F(double d)
+        {
+            if (double.IsNaN(d) || double.IsInfinity(d)) throw new InvalidOperationException("IFC 坐标或尺寸不是有限数值。");
+            string value = d.ToString("0.########", CultureInfo.InvariantCulture);
+            // STEP REAL requires a decimal point even for integral millimetres.
+            return value.IndexOf('.') < 0 ? value + "." : value;
+        }
         private static string Q(string s) { return "'" + Escape(s ?? "") + "'"; }
         private static string Escape(string s)
         {
@@ -495,37 +837,37 @@ namespace Axisnetextr
         private struct BoltRecord { public P Position,Axis; public double Length; public string Type; }
     }
 
-    internal sealed class Cmd_13_AnalysisIfcExport
+    [CommandType("Complex", "结构模型 IFC 导出")]
+    public sealed class Cmd_13_AnalysisIfcExport : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData)
         {
             try
             {
-                var exporter = new AnalysisIfcExporter(commandData.Document);
-                var summary = exporter.Inspect();
-                AnalysisIfcExportOptions options = null;
-                string filePath = null;
-                bool confirmed = false;
-
-                // EasyBIM may invoke external commands from an MTA worker.  Every WPF
-                // object, including SaveFileDialog, must therefore be created and used
-                // on the host UI thread.
+                AnalysisIfcModelSummary result = null;
                 commandData.UI.RunInMainThread(() =>
                 {
-                    var dialog = new AnalysisIfcExportWindow(summary);
+                    var exporter = new AnalysisIfcExporter(commandData.Document);
+                    var dialog = new AnalysisIfcExportWindow(exporter.Inspect());
                     if (System.Windows.Application.Current != null)
                         dialog.Owner = System.Windows.Application.Current.MainWindow;
                     commandData.UI.ShowWindow(dialog, true);
-                    confirmed = dialog.IsConfirmed;
-                    if (confirmed) { options = dialog.Options; filePath = dialog.FilePath; }
+                    if (!dialog.IsConfirmed || dialog.Options == null || string.IsNullOrWhiteSpace(dialog.FilePath)) return;
+                    result = exporter.Export(dialog.FilePath, dialog.Options);
+                    string note = result.OrphanOpeningCount == 0 ? "" : "，未关联洞口 " + result.OrphanOpeningCount;
+                    if (result.UnassignedCount > 0) note += "，楼层待核 " + result.UnassignedCount;
+                    commandData.UI.WriteCmdLine("结构分析 IFC 已导出 " + dialog.FilePath + "。墙板 " + result.WallCount +
+                        "，楼板 " + result.SlabCount + "，钢板 " + result.PlateCount + "，洞口 " + result.OpeningCount +
+                        "，螺栓点 " + result.BoltCount + note + "。", null, null, false);
                 });
-
-                if (!confirmed || options == null || string.IsNullOrWhiteSpace(filePath)) return Result.Cancelled;
-                var result = exporter.Export(filePath, options);
-                commandData.UI.WriteCmdLine("结构分析 IFC 已导出：" + filePath + "；墙板 " + result.WallCount + "，楼板 " + result.SlabCount + "，钢板 " + result.PlateCount + "，洞口 " + result.OpeningCount + "，螺栓点 " + result.BoltCount + "。", null, null, false);
+                if (result == null) return Result.Cancelled;
                 return Result.Succeeded;
             }
-            catch (Exception ex) { commandData.UI.ShowMessageDialog("结构分析 IFC 导出失败：\n" + ex.Message); return Result.Failed; }
+            catch (Exception ex)
+            {
+                commandData.UI.RunInMainThread(() => commandData.UI.ShowMessageDialog("结构分析 IFC 导出失败。\n" + ex.Message));
+                return Result.Failed;
+            }
         }
     }
 }

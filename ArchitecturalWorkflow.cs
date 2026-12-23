@@ -15,13 +15,42 @@ namespace Axisnetextr
     {
         public double X { get; set; } public double Y { get; set; }
         public string Text { get; set; }
+        public double Height { get; set; }
+        public double Width { get; set; }
+    }
+    public sealed class DrawingImportProblem
+    {
+        public double[] Bounds {get;set;}
+        public string Layer {get;set;}
+        public string Message {get;set;}
+        public double X {get;set;}
+        public double Y {get;set;}
+        public bool HasLocation {get;set;}
+        public bool BlocksRecognition {get;set;}
     }
     public sealed class DrawingSheet
     {
+        public List<DrawingImportProblem> ImportProblems {get;set;}=new List<DrawingImportProblem>();
+        public List<DrawingImportProblem> OriginalImportProblems {get;set;}
+        public double UnitScale {get;set;}=1;
+        public double RotationDegrees {get;set;}
+        public double CalibrationOriginX {get;set;}
+        public double CalibrationOriginY {get;set;}
+        public List<DrawingStroke> OriginalLines {get;set;}
+        public List<DrawingLabel> OriginalLabels {get;set;}
+        public string Discipline {get;set;}="待核定";
+        public string DrawingRole {get;set;}="参考图";
+        public string RevisionLabel {get;set;}
         public string Path { get; set; } public string FileHash { get; set; }
         public bool MillimetresConfirmed { get; set; }
         public List<DrawingStroke> Lines { get; set; } = new List<DrawingStroke>();
         public List<DrawingLabel> Labels { get; set; } = new List<DrawingLabel>();
+    }
+    public sealed class FloorInventoryEntry
+    {
+        public string Category { get; set; }
+        public string State { get; set; } = "待核对";
+        public string Note { get; set; }
     }
     public sealed class DrawingSource
     {
@@ -39,12 +68,23 @@ namespace Axisnetextr
         public string AxisLayer { get; set; }
         public string WallLayer { get; set; }
         public string SelectionIds { get; set; }
+        public string CalibrationIdentity {get;set;}
         public bool MappingReviewed { get; set; }
         public bool InventoryReviewed { get; set; }
+        public List<FloorInventoryEntry> Inventory { get; set; } = new List<FloorInventoryEntry>();
         public string Evidence { get; set; }
     }
     public sealed class ArchitecturalItem
     {
+        internal ArchitecturalItem AtOffset(double[] offset)
+        {
+            if(offset==null||offset.Length!=2||!offset.All(StructuralLayoutWorkflow.Finite))
+                throw new InvalidOperationException("洞口偏移无效。");
+            var points=ArchitecturalWorkflow.Points(Coordinates);
+            var moved=(ArchitecturalItem)MemberwiseClone();
+            moved.Coordinates=string.Join(",",points.Select((n,i)=>(n+offset[i%2]).ToString("R",CultureInfo.InvariantCulture)));
+            return moved;
+        }
         public string OpeningType { get; set; }
         public List<string> SolidSegments { get; set; } = new List<string>();
         public string RecognitionIssue { get; set; }
@@ -59,6 +99,7 @@ namespace Axisnetextr
         public string ParentId { get; set; }
         public double? Height { get; set; }
         public double? Sill { get; set; }
+        public double OpeningBaseOffset {get;set;}
         public double? Thickness { get; set; }
         public bool Reviewed { get; set; }
         public bool Excluded { get; set; }
@@ -78,6 +119,7 @@ namespace Axisnetextr
         public ArrangementWorkspace Structure { get; set; } = new ArrangementWorkspace();
         public int Version { get; set; } = 1;
         public DrawingSource WizardDraft { get; set; }
+        public DrawingInteractionState WizardSession {get;set;}
         public List<DrawingSheet> Drawings { get; set; } = new List<DrawingSheet>();
         public List<DrawingSource> Sources { get; set; } = new List<DrawingSource>();
         public List<ArchitecturalItem> Items { get; set; } = new List<ArchitecturalItem>();
@@ -89,6 +131,12 @@ namespace Axisnetextr
     }
     public static class ArchitecturalWorkflow
     {
+        public static readonly string[] InventoryCategories = { "墙体与墙体交接", "门窗及无编号洞口", "板区与楼板洞口", "楼梯、屋面与平台", "空间用途与设备位置", "标高差异与特殊构造", "净空与不可调整区域" };
+        public static bool InventoryComplete(IEnumerable<FloorInventoryEntry> entries)
+        {
+            var rows = (entries ?? Enumerable.Empty<FloorInventoryEntry>()).ToList();
+            return rows.Count == InventoryCategories.Length && InventoryCategories.All(c => rows.Count(x => x != null && x.Category == c && (x.State == "已核对" || x.State == "不适用") && !string.IsNullOrWhiteSpace(x.Note)) == 1);
+        }
         public static readonly string[] Kinds = { "轴网", "墙体", "待核墙线", "门窗洞口", "楼板区域", "楼板洞口", "空间", "楼梯", "屋面区域", "平台区域", "辅助区域" };
         private static string Fields(params object[] values)
         {
@@ -96,15 +144,18 @@ namespace Axisnetextr
         }
         public static string SourceRevision(DrawingSource s)
         {
-            return Fields(s.Id,s.Path,s.FileHash,s.FloorName,s.DrawingRole,s.MillimetresPerUnit,s.Bottom,s.Top,s.BaseX,s.BaseY,s.SelectionIds,s.AxisLayer,s.WallLayer,Fields((s.Scope??new double[0]).Cast<object>().ToArray()));
+            return Fields(s.Id,s.Path,s.FileHash,s.FloorName,s.DrawingRole,s.MillimetresPerUnit,s.Bottom,s.Top,s.BaseX,s.BaseY,s.SelectionIds,s.AxisLayer,s.WallLayer,Fields((s.Scope??new double[0]).Cast<object>().ToArray()))+(string.IsNullOrEmpty(s.CalibrationIdentity)?"":Fields("calibration",s.CalibrationIdentity));
         }
         public static string Stamp(ArchitecturalProject p, bool choices=false)
         {
             var list=new List<LayoutInputElement>();
             foreach(var s in p.Sources) list.Add(new LayoutInputElement {Id="source:"+s.Id,Content=Fields(SourceRevision(s),s.MappingReviewed,s.InventoryReviewed,s.Evidence)});
+            foreach(var s in p.Sources.Where(s=>s.Inventory!=null&&s.Inventory.Count>0))
+                list.Add(new LayoutInputElement {Id="inventory:"+s.Id,Content=Fields(s.Inventory.Select(x=>x==null?"":Fields(x.Category,x.State,x.Note)).Cast<object>().ToArray())});
             foreach(var x in p.Items) list.Add(new LayoutInputElement {Id="item:"+x.Id,Content=Fields(x.SourceId,x.SourceRevision,x.Kind,x.Coordinates,x.Label,x.Evidence,x.ParentId,x.Height,x.Sill,x.Thickness,x.Reviewed,x.Excluded)});
             foreach(var x in p.Items.Where(x=>!string.IsNullOrWhiteSpace(x.RecognitionIssue)||(x.SolidSegments!=null&&x.SolidSegments.Count>0)))list.Add(new LayoutInputElement{Id="topology:"+x.Id,Content=Fields(x.RecognitionIssue,Fields((x.SolidSegments??new List<string>()).Cast<object>().ToArray()))});
             foreach(var x in p.Items.Where(x=>!string.IsNullOrEmpty(x.OpeningType)))list.Add(new LayoutInputElement{Id="opening-type:"+x.Id,Content=x.OpeningType});
+            foreach(var x in p.Items.Where(x=>x.OpeningBaseOffset!=0))list.Add(new LayoutInputElement{Id="opening-base:"+x.Id,Content=Fields(x.OpeningBaseOffset)});
             if(choices)
             {
                 list.Add(new LayoutInputElement {Id="review",Content=p.EngineeringReview});
@@ -167,7 +218,7 @@ namespace Axisnetextr
                 if(!Kinds.Contains(x.Kind)) e.Add(x.Id+"：未知要素类别。");
                 if(x.Excluded) continue;
                 if(!string.IsNullOrWhiteSpace(x.RecognitionIssue))e.Add(x.Id+"：识别疑点待核对。"+x.RecognitionIssue);
-                if(x.Kind=="待核墙线")e.Add(x.Id+"：须核定为建筑墙体或排除，不能直接进入结构布置。");
+                if(x.Kind=="待核墙线")e.Add(x.Id+"：请对照原图核定。确认是墙时可保留为墙体，确认是辅助线时可排除。");
                 if(s.DrawingRole!="平面")e.Add(x.Id+"：建筑几何须归属于平面来源；其他图纸作为核对依据。");
                 try
                 {
@@ -178,12 +229,15 @@ namespace Axisnetextr
                     if(min==4&&g.Length==4&&g[0]==g[2]&&g[1]==g[3]) e.Add(x.Id+"：端点重合。");
                 }
                 catch(Exception ex) {e.Add(x.Id+"："+ex.Message);}
-                foreach(var n in new[]{x.Height,x.Sill,x.Thickness})
+                foreach(var n in new[]{x.Height,x.Sill,x.Thickness,(double?)x.OpeningBaseOffset})
                     if(n.HasValue&&!StructuralLayoutWorkflow.Finite(n.Value)) e.Add(x.Id+"：尺寸不是有限数值。");
-                if((x.Height.HasValue&&x.Height<=0)||(x.Thickness.HasValue&&x.Thickness<=0)||(x.Sill.HasValue&&x.Sill<0))
+                if((x.Height.HasValue&&x.Height<=0)||(x.Thickness.HasValue&&x.Thickness<=0)||(x.Sill.HasValue&&x.Sill<0)||x.OpeningBaseOffset<0)
                     e.Add(x.Id+"：已填写的尺寸无效。");
-                if(x.Kind=="门窗洞口"&&!p.Items.Any(w=>w.Id==x.ParentId&&w.SourceId==x.SourceId&&w.Kind=="墙体"&&!w.Excluded))
-                    e.Add(x.Id+"：洞口所属建筑墙尚未关联。");
+                if(x.Kind=="门窗洞口")
+                {
+                    var issue=ArchitecturalTopology.OpeningHostIssue(x,p.Items);
+                    if(issue!=null)e.Add(x.Id+"："+issue);
+                }
             }
             return e;
         }

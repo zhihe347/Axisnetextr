@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -6,16 +6,19 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace Axisnetextr
 {
     /// <summary>Latest frozen whole-building Agent applied to the current audited EasyBIM graph.</summary>
-    public sealed class P5C3OnlineAgentAlgorithm : Cmd_06_ModularSlicing.ISlicingAlgorithm
+    public sealed partial class P5C3OnlineAgentAlgorithm : Cmd_06_ModularSlicing.ISlicingAlgorithm
     {
-        public const string ModeLabel = "P5-C3 latest whole-building Agent + exact vertical-seam guard";
+        public const string ModeLabel = "整栋协同优化划分";
         public const string ExpectedConnectorGuard = "wall-slab-bolt-layout-compatible-v2-exact-seams";
         public const string ExpectedSlabRefinement = "selected-wall-conditioned-900hard-1200preferred-compact-plus1-v2";
-        private const string Endpoint = "http://127.0.0.1:18083/api/p5c3/predict_live_graph";
+        private const string Endpoint = SlicingCancelableService.BaseUrl+"/api/p5c3/predict_live_graph";
+        public CancellationToken Cancellation {get;set;}
+        public string ActiveRequestId {get;private set;}
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         private readonly Dictionary<string, List<double>> _wallCuts = new Dictionary<string, List<double>>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<double>> _slabCuts = new Dictionary<string, List<double>>(StringComparer.Ordinal);
@@ -24,7 +27,7 @@ namespace Axisnetextr
         private readonly List<Tuple<string, string>> _verticalPairs = new List<Tuple<string, string>>();
         public string CorrelationId { get; private set; }
         public IReadOnlyList<double> Objective { get; private set; }
-        public string ModelSha256 { get { return P5C3AgentClient.ExpectedModelSha256; } }
+        public string ModelSha256 { get { return IsMilp ? ((string)MilpReceipt?["solver_sha256"] ?? "MILP awaiting solve") : P5C3AgentClient.ExpectedModelSha256; } }
         public bool IsPrepared { get; private set; }
         public IReadOnlyList<Tuple<string, string>> VerticalPairs { get { return _verticalPairs; } }
         public int WallSlabProjectionCount { get; private set; }
@@ -50,16 +53,21 @@ namespace Axisnetextr
             if (CandidateSeed.HasValue) request["candidate_seed"] = CandidateSeed.Value;
             JObject payload;
             string requestId = Guid.NewGuid().ToString("N");
+            request["request_id"]=requestId;
+            await SlicingCancelableService.Ensure(Cancellation).ConfigureAwait(false);
+            Cancellation.ThrowIfCancellationRequested();
+            ActiveRequestId=requestId;
             Action<string> trace = message => TraceRequest(requestId, message);
             trace("开始请求；graph=" + (string)graph["graph_sha256"] + "; seed=" + CandidateSeed + "; path=" + graphPath);
             try
             {
             using (var content = new StringContent(request.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json"))
-            using (var response = await Http.PostAsync(Endpoint, content).ConfigureAwait(false))
+            using (var response = await Http.PostAsync(Endpoint, content,Cancellation).ConfigureAwait(false))
             {
                 trace("收到响应；HTTP=" + (int)response.StatusCode);
                 var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 payload = JObject.Parse(text);
+                Cancellation.ThrowIfCancellationRequested();
                 if (!response.IsSuccessStatusCode)
                 {
                     string detail=(string)payload["detail"] ?? "";
@@ -69,13 +77,15 @@ namespace Axisnetextr
             }
             catch (TaskCanceledException ex)
             {
+                if(Cancellation.IsCancellationRequested){await SlicingCancelableService.Cancel(requestId).ConfigureAwait(false);throw new OperationCanceledException(Cancellation);}
+                bool stopped = await SlicingCancelableService.Cancel(requestId).ConfigureAwait(false);
                 trace("请求超时：" + ex);
-                throw new SlicingServiceUnavailableException("整栋推理服务在 10 分钟内未返回，已停止本批候选等待。后台计算可能仍在进行，请勿连续重试。请求编号：" + requestId, ex);
+                throw new SlicingServiceUnavailableException("整栋推理服务在 10 分钟内未返回。" + (stopped ? "本次后台计算已停止。" : "尚未确认后台停止，请勿连续重试。") + "请求编号：" + requestId, ex);
             }
             catch (HttpRequestException ex)
             {
                 trace("连接异常：" + ex);
-                throw new SlicingServiceUnavailableException("无法完成与本机推理服务（127.0.0.1:18083）的通信。请检查服务窗口是否已关闭或报错。请求编号：" + requestId, ex);
+                throw new SlicingServiceUnavailableException("无法完成与本机推理服务（127.0.0.1:18084）的通信。请检查服务是否正常运行。请求编号：" + requestId, ex);
             }
             catch (Exception ex) { trace("响应读取失败：" + ex); throw; }
             trace("开始校验响应；服务编号=" + (string)payload["inference"]?["correlation_id"]);
@@ -166,6 +176,7 @@ namespace Axisnetextr
 
         internal double[] GetWallCutsForNodePlanning(string uid)
         {
+            if(IsMilp && !IsPrepared)return new double[0];
             if(!IsPrepared || !_wallCuts.TryGetValue(uid,out var cuts))
                 throw new InvalidOperationException("节点方向规划缺少已准备的墙体切点："+uid);
             return cuts.ToArray();
@@ -189,7 +200,7 @@ namespace Axisnetextr
         public List<double> GetSlabCuts(string uid, double actualLength)
         {
             if (!_slabCuts.TryGetValue(uid, out var cuts)) throw new InvalidDataException("Current slab is absent from the live P5-C3 solution: " + uid);
-            if (Math.Abs(_slabLengths[uid] - actualLength) > 1.0) throw new InvalidDataException("Live P5-C3 slab length mismatch: " + uid);
+            if (Math.Abs(_slabLengths[uid] - actualLength) > (IsMilp ? 0.00001 : 1.0)) throw new InvalidDataException("Live P5-C3 slab length mismatch: " + uid);
             var result = new List<double> { 0.0 }; result.AddRange(cuts); result.Add(actualLength); return result;
         }
     }

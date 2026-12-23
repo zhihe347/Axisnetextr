@@ -17,6 +17,7 @@ namespace Axisnetextr
     [DbElementAttribute("装配式墙洞", MajorType.Str, "默认", true)]
     public class EbWallHole : ApiElement
     {
+        public const double VerticalCutAllowanceMm=50.0;
         public override string GetElementTypeUid()
         {
             return "";
@@ -195,7 +196,7 @@ namespace Axisnetextr
             double wL = WallThickness / 2.0 + 100.0;
             double wR = -(WallThickness / 2.0 + 100.0);
 
-            double actualZ = ConPts[0].Z + SillHeight - 50.0;
+            double actualZ = ConPts[0].Z + SillHeight - VerticalCutAllowanceMm;
 
             List<DbPt> profilePts = new List<DbPt>();
             profilePts.Add(new DbPt(p1.X + norm.X * wR, p1.Y + norm.Y * wR, actualZ));
@@ -203,7 +204,7 @@ namespace Axisnetextr
             profilePts.Add(new DbPt(p1.X + dir.X * len + norm.X * wL, p1.Y + dir.Y * len + norm.Y * wL, actualZ));
             profilePts.Add(new DbPt(p1.X + norm.X * wL, p1.Y + norm.Y * wL, actualZ));
 
-            return new Solid(profilePts, OpeningHeight + 100.0, new DbPt(0, 0, 1));
+            return new Solid(profilePts, OpeningHeight + 2*VerticalCutAllowanceMm, new DbPt(0, 0, 1));
         }
 
         public override void Activate()

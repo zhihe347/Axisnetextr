@@ -371,17 +371,13 @@ namespace Axisnetextr
                         ? sd.layoutAssemblyId : sd.connectionUid)
                     .Distinct(StringComparer.Ordinal)
                     .Count();
-                double stationWidth = Math.Max(190.0, 2.0 * 50.0 + 20.0);
-                // 普通层间墙底只要能容纳两块互不重叠的钢板就要求两组；
-                // 求解前审计不得继续沿用旧的额外100mm净距而把“两组”降为“一组”。
-                double twoStationMinimum = 2.0 * stationWidth;
                 return new StructuralConnectionAuditWallInput
                 {
                     WallUid = w.UniqueId,
                     IsFoundationWall = Math.Abs(w.BotBaseElev - foundationElevation) <= 10.0,
                     HasVerticalBearing = wallVerticalContacts.Any(c => c.UpperWallUid == w.UniqueId),
                     BaseLateralConnectionCount = baseConnections,
-                    RecommendedBaseConnectionCount = w.WallLength >= twoStationMinimum ? 2 : 1,
+                    RecommendedBaseConnectionCount = StructuralConnectionAudit.MinimumWallBaseConnectionCount(w.WallLength),
                     MarkerX = 0.5 * (a.X + b.X), MarkerY = 0.5 * (a.Y + b.Y), MarkerZ = w.BotBaseElev + 150.0
                 };
             }).ToList();
@@ -420,14 +416,15 @@ namespace Axisnetextr
                 var uppers = g.Select(p => p.upper).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
                 int separator = g.Key.IndexOf(':');
                 string assemblyType = separator > 0 ? g.Key.Substring(0, separator) : "legacy_single_interstory";
-                bool roofAssembly = assemblyType == "single_side_roof" || assemblyType == "double_side_roof";
+                bool oneWallAssembly = assemblyType == "single_side_roof" || assemblyType == "double_side_roof"
+                    || assemblyType == StructuralConnectionAudit.UpperWallSlabAssemblyType;
                 return new StructuralConnectionAuditAssemblyInput
                 {
                     AssemblyId = g.Key,
                     AssemblyType = assemblyType,
                     SourceWallUid = sources.Count == 1 ? sources[0] : "",
                     UpperWallUid = uppers.Count == 1 ? uppers[0] : "",
-                    MetadataConsistent = sources.Count == 1 && (roofAssembly ? uppers.Count == 0 : uppers.Count == 1),
+                    MetadataConsistent = sources.Count == 1 && (oneWallAssembly ? uppers.Count == 0 : uppers.Count == 1),
                     SourceLPlateCount = g.Count(p => p.type == "l"),
                     SourceStraightPlateCount = g.Count(p => p.type == "straight"),
                     SourceCoverPlateCount = g.Count(p => p.type == "cover"),
@@ -886,7 +883,7 @@ namespace Axisnetextr
                     if (ele is EbVerticalLPlate lp && lp.ConPts.Count >= 4) lPlates.Add(lp);
                     if (ele is EbCoverPlate cp && cp.ConPts.Count >= 3) coverPlates.Add(cp);
                     if (ele is EbSlabPlate sp && sp.ConPts.Count >= 3) slabPlates.Add(sp);
-                    if (ele is EbStraightPlate stp && stp.ConPts.Count >= 3) straightPlates.Add(stp);
+                    if (ele is EbStraightPlate stp && stp.ConPts.Count >= 3 && !stp.IsContinuousWallBackingPlate) straightPlates.Add(stp);
                     if (ele is EbLShapedPlate lsp && lsp.ConPts.Count >= 5) lShapedPlates.Add(lsp);
                     if (ele is EbWallHole hole && hole.ConPts.Count >= 2) wallHoles.Add(hole);
                 }
@@ -1061,6 +1058,8 @@ namespace Axisnetextr
             {
                 if (lp.ConPts.Count < 4) continue;
                 bool isRoofCover = IsRoofCoverPlate(lp);
+                bool isUpperWallSlab = Cmd_10_WallSlabJoint.IsUpperWallSlabAssembly(lp.LayoutAssemblyId);
+                var declaredOwners = isUpperWallSlab ? CompleteConnectionOwnership.Owners(lp) : null;
                 string connectionType = isRoofCover ? "wall_slab_cover" : "wall_slab_lplate";
                 double cx=lp.ConPts[0].X,cy=lp.ConPts[0].Y,cz=lp.ConPts[0].Z;
                 double intoWallX=lp.ConPts[2].X-cx, intoWallY=lp.ConPts[2].Y-cy;
@@ -1073,6 +1072,7 @@ namespace Axisnetextr
                 int[] sNodes=null; EbSlab matchedSlab=null; double bestSD=double.MaxValue;
                 foreach(var sl in slabs){
                     if(sl.ConPts.Count<4)continue;
+                    if(isUpperWallSlab && (declaredOwners == null || !declaredOwners.Contains(sl.UniqueId)))continue;
                     if(Math.Abs(sl.Elevation-cz)>800)continue;
                     double dz=distanceToPoly(slabProbeX,slabProbeY,sl.ConPts);
                     if(dz<bestSD){bestSD=dz; sNodes=slabNodes[sl.UniqueId]; matchedSlab=sl;}
@@ -1135,7 +1135,7 @@ namespace Axisnetextr
                 var bb=CalcTensileBackbone(tpL,pwL,bdL,nbL,npL,lpDL,fc2,ft2);
                 double Fa=bb[0],Da=bb[1],Fc=bb[3],Dc=bb[4],Fd=bb[5],Dd=bb[6];
                 double Vu=CalcShearCapacity(tpL,pwL,bdL,nbL,npL,lpDL,ft2,100,140);
-                var lData = new SpringData{connectionUid=lp.UniqueId,connectionType=connectionType,layoutAssemblyId=lp.LayoutAssemblyId,declaredSourceWallUid=lp.LayoutSourceWallUid,declaredUpperWallUid=lp.LayoutUpperWallUid,matchingRule=isRoofCover?"declared_wall_and_roof_slab":(hasUpperCandidate?"slab_top_to_upper_wall_base":"3d_nearest_wall_surface"),sideAUid=matchedWall.UniqueId,sideAType="wall",sideBUid=matchedSlab.UniqueId,sideBType="slab",sideADistanceMm=bestWD,sideBDistanceMm=bestSD,n1=n1,n2=n2,elem1Nodes=wNodes,elem2Nodes=sNodes,Fa=Fa,Da=Da,Fc=Fc,Dc=Dc,Fd=Fd,Dd=Dd,Vu=Vu,isShearOnly=false,axialDirection=1,
+                var lData = new SpringData{connectionUid=lp.UniqueId,connectionType=connectionType,layoutAssemblyId=lp.LayoutAssemblyId,declaredSourceWallUid=lp.LayoutSourceWallUid,declaredUpperWallUid=lp.LayoutUpperWallUid,matchingRule=isUpperWallSlab?"declared_upper_wall_and_slab_through_bolt":(isRoofCover?"declared_wall_and_roof_slab":(hasUpperCandidate?"slab_top_to_upper_wall_base":"3d_nearest_wall_surface")),sideAUid=matchedWall.UniqueId,sideAType="wall",sideBUid=matchedSlab.UniqueId,sideBType="slab",sideADistanceMm=bestWD,sideBDistanceMm=bestSD,n1=n1,n2=n2,elem1Nodes=wNodes,elem2Nodes=sNodes,Fa=Fa,Da=Da,Fc=Fc,Dc=Dc,Fd=Fd,Dd=Dd,Vu=Vu,isShearOnly=false,axialDirection=1,
                     useOrient=true, ox1=nwx,oy1=nwy,oz1=0, ox2=dwx,oy2=dwy,oz2=0, bx=nwx,by=nwy,bz=0,
                     ax1=nwx,ay1=nwy,az1=0, ax2=dwx,ay2=dwy,az2=0, ax3=0,ay3=0,az3=1};
                 ApplyBoltGroupRotationalStiffness(lData,
@@ -1146,6 +1146,7 @@ namespace Axisnetextr
             }
             foreach (var cp in coverPlates)
             {
+                if (Cmd_10_WallSlabJoint.IsUpperWallSlabAssembly(cp.LayoutAssemblyId)) continue;
                 if (cp.ConPts.Count < 3) continue;
                 double cx=cp.ConPts[0].X,cy=cp.ConPts[0].Y,cz=cp.ConPts[0].Z;
 

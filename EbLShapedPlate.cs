@@ -15,9 +15,17 @@ namespace Axisnetextr
     [DbElementAttribute("竖缝—L型钢板", MajorType.Str, "默认", true)]
     public class EbLShapedPlate : ApiElement
     {
+        internal const double BoltEndDistance = 40.0;
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 21; } }
+        public override int Version { get { return 23; } }
+        [Browsable(false)] public string LayoutSignature {get;set;}="";
+        private double grooveAxialOvercutMm=10;
+        [Browsable(false)] public double GrooveAxialOvercutMm
+        {
+            get{return grooveAxialOvercutMm;}
+            set{if(double.IsNaN(value)||double.IsInfinity(value)||value<0)throw new ArgumentOutOfRangeException(nameof(value));grooveAxialOvercutMm=value;NotifyRefresh();}
+        }
 
         [Browsable(false)]
         public bool IsInitializing { get; set; } = false;
@@ -115,6 +123,15 @@ namespace Axisnetextr
             return new List<DbPt> { g0, g1, g2, g3, g4, g5 };
         }
 
+        internal double GetLegEndDistance(int leg)
+        {
+            DbPt corner = ConPts[0];
+            DbPt along = ConPts[leg == 1 ? 1 : 3];
+            DbPt direction = NormalizeVec(new DbPt(along.X - corner.X, along.Y - corner.Y, 0));
+            DbPt grooveEnd = GetCutPts2D(corner.Z)[leg == 1 ? 2 : 4];
+            return (grooveEnd.X - corner.X) * direction.X + (grooveEnd.Y - corner.Y) * direction.Y - GrooveExtension;
+        }
+
         // 核心修改：生成包含凹槽与穿透螺栓孔的集合
         public List<Solid> GetCutSolids3D()
         {
@@ -129,11 +146,11 @@ namespace Axisnetextr
 
             // 1. 生成原本的浅凹槽
             double E = GrooveExtension; double gHeight = PlateHeight + 2 * E;
-            double botZ = ConPts[0].Z - gHeight / 2.0 - 10.0;
+            double botZ = ConPts[0].Z - gHeight / 2.0 - GrooveAxialOvercutMm;
             List<DbPt> profilePts = GetCutPts2D(botZ);
             if (profilePts.Count > 0)
             {
-                solids.Add(new Solid(profilePts, gHeight + 20.0, new DbPt(0, 0, 1)));
+                solids.Add(new Solid(profilePts, gHeight + 2*GrooveAxialOvercutMm, new DbPt(0, 0, 1)));
             }
 
             // 2. 生成向两堵墙内部穿透的螺栓孔 (深度固定为 400.0)
@@ -147,7 +164,7 @@ namespace Axisnetextr
             double end_d2 = proj3_d2 + Leg2Length;
 
             Action<double, DbPt, DbPt> subVerticalHoles = (end_d, dir, norm) => {
-                double activeCenter = end_d - 40.0;
+                double activeCenter = end_d - BoltEndDistance;
                 foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
                 {
                     DbPt hc = new DbPt(C.X + dir.X * activeCenter + norm.X * G, C.Y + dir.Y * activeCenter + norm.Y * G, C.Z + zOff);
@@ -238,7 +255,7 @@ namespace Axisnetextr
             double bRad = BoltDiameter / 2.0;
 
             Action<double, DbPt, DbPt> drawBolts = (end_d, dir, norm) => {
-                double activeCenter = end_d - 40.0;
+                double activeCenter = end_d - BoltEndDistance;
                 DbPt bc = new DbPt(C.X + dir.X * activeCenter + norm.X * (G - T / 2.0), C.Y + dir.Y * activeCenter + norm.Y * (G - T / 2.0), z);
 
                 Circles.Add(new DbCircle(bc, bRad) { ColorIndex = 1 });
@@ -274,9 +291,10 @@ namespace Axisnetextr
             DbPt p4 = new DbPt(C.X + d2.X * end_d2 + n2.X * G, C.Y + d2.Y * end_d2 + n2.Y * G, botZ);
 
             Solid plateSolid = new Solid(new List<DbPt> { p0, p1, p2, p3, p4, p5 }, PlateHeight, new DbPt(0, 0, 1));
+            var drillTools = new List<Solid>();
 
             Action<double, DbPt, DbPt> subVerticalHoles = (end_d, dir, norm) => {
-                double activeCenter = end_d - 40.0;
+                double activeCenter = end_d - BoltEndDistance;
 
                 foreach (double zOff in new[] { -PlateHeight * 0.25, PlateHeight * 0.25 })
                 {
@@ -290,21 +308,18 @@ namespace Axisnetextr
                     }
 
                     Solid holeSolid = new Solid(hProf, T + 20, norm);
-                    if (plateSolid != null && holeSolid != null)
-                    {
-                        try { Solid res = TDMath.GetSubSolid(plateSolid, holeSolid); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
-                    }
+                    drillTools.Add(holeSolid);
                 }
             };
             subVerticalHoles(end_d1, d1, n1);
             subVerticalHoles(end_d2, d2, n2);
 
-            _solid = plateSolid;
+            _solid = CompleteNativeQuantityEvaluator.DrillPlate(plateSolid, drillTools, UniqueId);
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
         #region 基础序列化
-        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(Leg1Length); bw.Write(Leg2Length); bw.Write(CornerOffset1); bw.Write(CornerOffset2); bw.Write(Gap1Start); bw.Write(Gap1End); bw.Write(Gap2Start); bw.Write(Gap2End); bw.Write(PlateHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(GrooveExtension); bw.Write(GrooveDepth); }
+        public override void DataSave(BinaryWriter bw) { bw.Write(Version); bw.Write(Leg1Length); bw.Write(Leg2Length); bw.Write(CornerOffset1); bw.Write(CornerOffset2); bw.Write(Gap1Start); bw.Write(Gap1End); bw.Write(Gap2Start); bw.Write(Gap2End); bw.Write(PlateHeight); bw.Write(PlateThickness); bw.Write(BoltDiameter); bw.Write(GrooveExtension); bw.Write(GrooveDepth); bw.Write(GrooveAxialOvercutMm); bw.Write(LayoutSignature??""); }
         public override void DataLoad(BinaryReader br)
         {
             IsInitializing = true;
@@ -318,6 +333,9 @@ namespace Axisnetextr
                 Leg1Length = br.ReadDouble(); Leg2Length = br.ReadDouble(); CornerOffset1 = br.ReadDouble(); CornerOffset2 = br.ReadDouble(); Gap1End = br.ReadDouble(); Gap2End = br.ReadDouble(); PlateHeight = br.ReadDouble(); PlateThickness = br.ReadDouble(); BoltDiameter = br.ReadDouble(); GrooveExtension = br.ReadDouble(); GrooveDepth = br.ReadDouble(); Gap1Start = 0; Gap2Start = 0;
             }
 
+            grooveAxialOvercutMm=ver>=22?br.ReadDouble():10;
+            LayoutSignature=ver>=23?br.ReadString():"";
+            if(double.IsNaN(grooveAxialOvercutMm)||double.IsInfinity(grooveAxialOvercutMm)||grooveAxialOvercutMm<0)throw new InvalidDataException("Invalid groove axial overcut");
             _if3D = true;
             if (ConPts != null && ConPts.Count >= 5)
             {
@@ -346,10 +364,11 @@ namespace Axisnetextr
             catch { }
         }
 
-        public override DbElement EleCopy(bool cUid = false) { var e = new EbLShapedPlate(); PubCopy(e); e.Leg1Length = Leg1Length; e.Leg2Length = Leg2Length; e.CornerOffset1 = CornerOffset1; e.CornerOffset2 = CornerOffset2; e.Gap1Start = Gap1Start; e.Gap1End = Gap1End; e.Gap2Start = Gap2Start; e.Gap2End = Gap2End; e.PlateHeight = PlateHeight; e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.GrooveExtension = GrooveExtension; e.GrooveDepth = GrooveDepth; if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e; }
+        public override DbElement EleCopy(bool cUid = false) { var e = new EbLShapedPlate{LayoutSignature=LayoutSignature}; PubCopy(e); e.Leg1Length = Leg1Length; e.Leg2Length = Leg2Length; e.CornerOffset1 = CornerOffset1; e.CornerOffset2 = CornerOffset2; e.Gap1Start = Gap1Start; e.Gap1End = Gap1End; e.Gap2Start = Gap2Start; e.Gap2End = Gap2End; e.PlateHeight = PlateHeight; e.PlateThickness = PlateThickness; e.BoltDiameter = BoltDiameter; e.GrooveExtension = GrooveExtension; e.GrooveDepth = GrooveDepth; e.grooveAxialOvercutMm=grooveAxialOvercutMm; if (cUid) e.UniqueId = Guid.NewGuid().ToString(); return e; }
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
             if (doc == null) return;
@@ -374,6 +393,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;
             try

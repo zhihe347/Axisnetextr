@@ -50,6 +50,14 @@ namespace Axisnetextr
             {
                 TransManager.TransClose = true;
                 var engine = new Cmd_08_LBoltLayout.LBoltEngine(doc);
+                    engine.Progress = (percent, message) =>
+                    {
+                        txtProgress.Text = message;
+                        layoutProgress.IsIndeterminate = false;
+                        layoutProgress.Value = percent;
+                        ConnectionPlacementUi.Render();
+                    };
+                    engine.Progress(1, "计算钢板位置");
                 result = engine.ExecuteLayout(baseLeg, pHeight, pThick, bDia, gExt, gDepth);
                 TransManager.TransClose = false;
                 ui.RedrawAllViews();

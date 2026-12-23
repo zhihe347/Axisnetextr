@@ -15,7 +15,13 @@ namespace Axisnetextr
     public sealed class Cmd_RebarWorkbench : IExternalCommand
     {
         public Result Execute(ExternalCommandData data)
-        { RebarWorkbenchHost.Open(data); return Result.Succeeded; }
+        { RebarWorkbenchHost.Open(data,1); return Result.Succeeded; }
+    }
+    [CommandType("Complex", "结构出图")]
+    public sealed class Cmd_StructuralDrawings : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data)
+        { RebarWorkbenchHost.Open(data,3); return Result.Succeeded; }
     }
     public static class RebarWorkbenchHost
     {
@@ -27,21 +33,28 @@ namespace Axisnetextr
             public string FilePath;
         }
         private static readonly ConditionalWeakTable<Document, State> States = new ConditionalWeakTable<Document, State>();
-        public static void Open(ExternalCommandData data)
+        public static void Open(ExternalCommandData data) => Open(data,1);
+        internal static void Open(ExternalCommandData data,int tab)
         {
             data.UI.RunInMainThread(() =>
             {
                 try
                 {
                     var state = States.GetOrCreateValue(data.Document);
-                    if (state.Window != null) { state.Window.Activate(); return; }
+                    if (state.Window != null) { state.Window.Activate(); state.Window.OpenPage(tab); return; }
                     var snapshot = Capture(data.Document);
                     if (state.Project == null) state.Project = new RebarProject { Model = snapshot };
                     else RebarWorkflow.Refresh(state.Project, snapshot);
                     var window = new RebarWorkbenchWindow(state.Project, () => Capture(data.Document),
                         () => ConnectionLayoutWindow.Open(data, 0), state.FilePath,
-                        (project,floor)=>RebarNativeDrawings.Generate(data,project,floor));
+                        (project,floor)=>RebarNativeDrawings.Generate(data,project,floor),
+                        (project,floor,progress)=>RebarNativeDrawings.GenerateAsync(data,project,floor,progress));
                     state.Window = window;
+                    window.WritePreview = (prepared, progress) =>
+                        RebarNativeDrawings.WriteCheckedAsync(data, window.Project, prepared.Project, prepared.Sheets, prepared.Scales, progress);
+                    window.PreviewScales=()=>window.Project.Model.Members.Select(m=>m.FloorId).Distinct()
+                        .ToDictionary(id=>id,id=>data.Document.GetViewByUniqueId(id)?.ViewScale??100);
+                    window.OpenPage(tab);
                     window.Closed += (s, e) => { state.Project = window.Project; state.FilePath = window.ProjectPath; state.Window = null; };
                     if (System.Windows.Application.Current != null) window.Owner = System.Windows.Application.Current.MainWindow;
                     window.Show();
@@ -58,7 +71,7 @@ namespace Axisnetextr
             {
                 if (!prop.CanRead || prop.GetIndexParameters().Length != 0) continue;
                 var t = prop.PropertyType;
-                if (t.IsPrimitive || t.IsEnum || t == typeof(string) || t == typeof(decimal) || prop.Name=="CustomZOffsets")
+                if (t.IsPrimitive || t.IsEnum || t == typeof(string) || t == typeof(decimal) || prop.Name=="CustomZOffsets" || prop.Name=="CustomRightZOffsets")
                 {
                     var value = prop.GetValue(e, null);
                     if (value is double && !RebarWorkflow.Finite((double)value)) throw new InvalidOperationException("模型参数无效：" + e.UniqueId + " / " + prop.Name);
@@ -74,7 +87,7 @@ namespace Axisnetextr
             var snapshot = new RebarModelSnapshot();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var stamps = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            var modelHoles=new List<EbWallHole>();
+            var modelHoles=new Dictionary<string,List<EbWallHole>>();
             var floors = doc.GetViews(ViewFilter.FloorView);
             var views = floors == null ? new List<View>() : floors.Select(v => doc.GetViewByUniqueId(v.UniqueId)).Where(v => v != null).ToList();
             if (views.Count == 0 && doc.ActiveView2D != null) views.Add(doc.ActiveView2D);
@@ -89,18 +102,23 @@ namespace Axisnetextr
                     var pts = element.ConPts == null ? new double[0] : element.ConPts.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray();
                     if (pts.Any(n => !RebarWorkflow.Finite(n))) throw new InvalidOperationException("模型坐标无效：" + element.UniqueId);
                     string scalars = ScalarContent(element);
-                    if(element is EbWallHole opening)modelHoles.Add(opening);
+                    if(element is EbWallHole opening)
+                    {
+                        if(!modelHoles.TryGetValue(view.UniqueId,out var byFloor))
+                            modelHoles[view.UniqueId]=byFloor=new List<EbWallHole>();
+                        byFloor.Add(opening);
+                    }
                     stamps[element.UniqueId] = JsonConvert.SerializeObject(new { type = element.GetType().Name, points = pts, scalar = scalars, floor = view.UniqueId, bottom = view.BotLevel, top = view.TopLevel });
                     if (connection)
                     {
-                        snapshot.Connections.Add(new RebarConnection { Uid = element.UniqueId, Floor = view.ViewName, FloorId=view.UniqueId, Geometry=pts, Type = ConnectionName(element), Parameters = scalars });
+                        snapshot.Connections.Add(new RebarConnection { Uid = element.UniqueId, Floor = view.ViewName, FloorId=view.UniqueId, Geometry=pts, Type = ConnectionName(element), Parameters = scalars, GrooveTriangles=RebarNativeDrawings.CaptureGrooveTriangles(element),SurfaceTriangles=RebarNativeDrawings.ReadSurfaceTriangles(element.GetSoftSolid()) });
                         continue;
                     }
                     if (wall == null && slab == null) continue;
                     if (pts.Length < (wall != null ? 6 : 12)) throw new InvalidOperationException("构件控制点不足：" + element.UniqueId);
                     string code = element.UniqueId.Length > 8 ? element.UniqueId.Substring(0, 8) : element.UniqueId;
                     var member = new RebarMember { Uid = element.UniqueId, Name = (wall != null ? "墙板 " : "楼板 ") + code,
-                        Floor = view.ViewName, FloorId = view.UniqueId, Kind = wall != null ? "wall" : "slab", Geometry = pts, DetailParameters=scalars };
+                        Floor = view.ViewName, FloorId = view.UniqueId, Kind = wall != null ? "wall" : "slab", Geometry = pts, DetailParameters=scalars,SurfaceTriangles=RebarNativeDrawings.ReadSurfaceTriangles(element.GetSoftSolid()) };
                     if (wall != null)
                     {
                         member.Width = wall.WallLength; member.Height = wall.TopBaseElev - wall.BotBaseElev; member.Thickness = wall.Thickness; member.Material = wall.MaterialStrength.ToString();
@@ -126,16 +144,19 @@ namespace Axisnetextr
             {
                 var g=m.Geometry;double dx=g[3]-g[0],dy=g[4]-g[1],len=Math.Sqrt(dx*dx+dy*dy);if(len<0.001)continue;
                 dx/=len;dy/=len;
-                foreach(var hole in modelHoles.Where(h=>h.ConPts!=null&&h.ConPts.Count>=2))
+                if(!modelHoles.TryGetValue(m.FloorId,out var floorOpenings))continue;
+                foreach(var hole in floorOpenings.Where(h=>h.ConPts!=null&&h.ConPts.Count>=2))
                 {
                     var a=hole.ConPts[0];var b=hole.ConPts[1];
                     if(Math.Abs(a.Z-g[2])>1||Math.Abs((a.X-g[0])*dy-(a.Y-g[1])*dx)>m.Thickness/2+1||Math.Abs((b.X-g[0])*dy-(b.Y-g[1])*dx)>m.Thickness/2+1)continue;
                     double center=((a.X+b.X)/2-g[0])*dx+((a.Y+b.Y)/2-g[1])*dy;
                     double left=Math.Max(0,center-hole.OpeningWidth/2),right=Math.Min(m.Width,center+hole.OpeningWidth/2);
-                    double bottom=Math.Max(0,hole.SillHeight),top=Math.Min(m.Height,hole.SillHeight+hole.OpeningHeight);
+                    double sill=hole.IsDoor?0:hole.SillHeight;
+                    double bottom=Math.Max(0,sill),top=Math.Min(m.Height,sill+hole.OpeningHeight);
                     if(right>left&&top>bottom)m.Openings.Add(new[]{left,bottom,right,top});
                 }
             }
+            RebarWorkflow.ClassifyMemberSides(snapshot);
             snapshot.Members = snapshot.Members.OrderBy(m => m.Floor, StringComparer.Ordinal).ThenBy(m => m.Uid, StringComparer.Ordinal).ToList();
             snapshot.Connections = snapshot.Connections.OrderBy(c => c.Uid, StringComparer.Ordinal).ToList();
             snapshot.Fingerprint = RebarWorkflow.Hash(JsonConvert.SerializeObject(stamps));

@@ -27,7 +27,7 @@ namespace Axisnetextr
         [Browsable(false)] public string ArchitecturalSourceIds { get; set; } = "";
         public override string GetElementTypeUid() { return ""; }
         public override DbElementType LinkElementType() { return null; }
-        public override int Version { get { return 5; } }
+        public override int Version { get { return 6; } }
 
         public static List<DbElement> CommandTempCutters = new List<DbElement>();
         public static bool FastRefreshMode = false;
@@ -201,6 +201,7 @@ namespace Axisnetextr
 
         #region 8. 划分追踪审计
         [Category("8. 划分追踪审计"), DisplayName("划分方案ID"), ReadOnly(true)] public string SlicingSchemeId { get; set; } = "";
+        [Category("8. 划分追踪审计"), DisplayName("校核状态"), ReadOnly(true)] public string SlicingReviewStatus { get; set; } = "";
         [Category("8. 划分追踪审计"), DisplayName("父构件UID"), ReadOnly(true)] public string ParentElementUid { get; set; } = "";
         [Category("8. 划分追踪审计"), DisplayName("分段ID"), ReadOnly(true)] public string SegmentId { get; set; } = "";
         [Category("8. 划分追踪审计"), DisplayName("内容SHA-256"), ReadOnly(true)] public string ContentFingerprint { get; set; } = "";
@@ -359,14 +360,33 @@ namespace Axisnetextr
             if (doc != null) { try { CalSolid(); EleCut(); } catch { } }
         }
 
-        public override void CalSolid()
+        // 批量布置时先算出整批实体，宿主接受连接后再替换，失败时恢复原引用。
+        internal Solid PlacementBody
         {
-            if (ConPts.Count < 2) return;
-            DbPt p1 = ConPts[0]; DbPt p2 = ConPts[ConPts.Count - 2];
-            double dx = p2.X - p1.X; double dy = p2.Y - p1.Y; double len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 1.0) return;
+            get => _solid;
+            set
+            {
+                _solid = value;
+                if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
+            }
+        }
 
-            DbPt dir = new DbPt(dx / len, dy / len, 0); DbPt norm = new DbPt(-dy / len, dx / len, 0);
+        public Solid BuildUncutSolid()
+        {
+            double length;DbPt direction;
+            var profile=BuildUncutProfile(out length,out direction);
+            return profile==null?null:new Solid(profile,length,direction);
+        }
+
+        internal List<DbPt> BuildUncutProfile(out double len,out DbPt dir)
+        {
+            len=0;dir=null;
+            if (ConPts.Count < 2) return null;
+            DbPt p1 = ConPts[0]; DbPt p2 = ConPts[ConPts.Count - 2];
+            double dx = p2.X - p1.X; double dy = p2.Y - p1.Y; len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1.0) return null;
+
+            dir = new DbPt(dx / len, dy / len, 0); DbPt norm = new DbPt(-dy / len, dx / len, 0);
             double wL = Thickness / 2.0; double wR = -Thickness / 2.0;
             double actualZ_Bot = BotBaseElev + BotStartOffset; double actualZ_Top = TopBaseElev + TopStartOffset;
             double topZ = actualZ_Top; if (HasParapetWall) topZ += ParapetWallHeight;
@@ -387,7 +407,18 @@ namespace Axisnetextr
                 profilePts.Add(CPt(p1, norm, wL, actualZ_Bot, dir, 0));
             }
 
-            Solid tempSolid = new Solid(profilePts, len, dir);
+            // A rabbet and a lap can meet at the same top vertex. Passing a
+            // duplicated adjacent vertex to the native extruder can produce
+            // an empty solid although the profile has positive area.
+            var clean=new List<DbPt>();
+            foreach(var p in profilePts)if(clean.Count==0||p.X!=clean[clean.Count-1].X||p.Y!=clean[clean.Count-1].Y||p.Z!=clean[clean.Count-1].Z)clean.Add(p);
+            return clean;
+        }
+
+        public override void CalSolid()
+        {
+            Solid tempSolid=BuildUncutSolid();
+            if(tempSolid==null)return;
             Document doc = this.GetDocument();
 
             if (doc != null)
@@ -395,8 +426,8 @@ namespace Axisnetextr
                 if (this.EleArea == null) this.Activate();
 
                 List<DbElement> globalCutters = new List<DbElement>();
-                globalCutters.AddRange(doc.GetElements(this._view));
                 globalCutters.AddRange(CommandTempCutters);
+                globalCutters.AddRange(doc.GetElements(this._view));
 
                 if (!FastRefreshMode)
                 {
@@ -412,7 +443,7 @@ namespace Axisnetextr
                             {
                                 foreach (DbElement ele in doc.GetElements(actualView))
                                 {
-                                    if (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate || ele is EbCoverPlate)
+                                    if (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate || ele is EbCoverPlate || ele is EbSlabPlate&&CompleteConnectionOwnership.Owners(ele)!=null)
                                     {
                                         if (ele.ConPts != null && ele.ConPts.Count > 0)
                                         {
@@ -432,52 +463,7 @@ namespace Axisnetextr
                 }
                 } // FastRefreshMode
 
-                double safeDist = this.WallLength + 2000.0;
-
-                foreach (DbElement ele in globalCutters)
-                {
-                    try
-                    {
-                        if (ele.ConPts == null || ele.ConPts.Count == 0) continue;
-                        if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) > safeDist) continue;
-
-                        if (ele.EleArea == null) ele.Activate();
-
-                        bool isCross = false;
-                        if (this.EleArea != null && ele.EleArea != null)
-                        {
-                            isCross = this.EleArea.IfCross(ele.EleArea);
-                            if (!isCross && (ele is EbStraightPlate || ele is EbVerticalLPlate || ele is EbLShapedPlate || ele is EbCoverPlate))
-                            {
-                                if (GMath.Distance2D(this.ConPts[0], ele.ConPts[0]) < safeDist)
-                                    isCross = true;
-                            }
-                        }
-
-                        if (isCross)
-                        {
-                            List<Solid> cutters = new List<Solid>();
-                            if (ele is EbWallHole hole) { Solid hSolid = hole.GetCutSolid3D(); if (hSolid != null) cutters.Add(hSolid); }
-                            else if (ele is EbStraightPlate plate) cutters.AddRange(plate.GetCutSolids3D());
-                            else if (ele is EbLShapedPlate lPlate) cutters.AddRange(lPlate.GetCutSolids3D());
-                            else if (ele is EbVerticalLPlate vlp) cutters.AddRange(vlp.GetCutSolids3D());
-                            else if (ele is EbCoverPlate cp) cutters.AddRange(cp.GetCutSolids3D());
-
-                            if (cutters.Count > 0 && tempSolid != null)
-                            {
-                                foreach (Solid cutter in cutters)
-                                {
-                                    if (cutter != null && !cutter.IsEmpty())
-                                    {
-                                        Solid res = TDMath.GetSubSolid(tempSolid, cutter);  
-                                        if (res != null && !res.IsEmpty()) tempSolid = res;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch { }
-                }
+                tempSolid = CompleteNativeQuantityEvaluator.CutModelPanel(this, tempSolid, globalCutters);
             }
             _solid = tempSolid;
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
@@ -485,7 +471,7 @@ namespace Axisnetextr
 
         private DbPt CPt(DbPt basePt, DbPt norm, double normOffset, double z, DbPt dir, double dirOffset) { return new DbPt(basePt.X + dir.X * dirOffset + norm.X * normOffset, basePt.Y + dir.Y * dirOffset + norm.Y * normOffset, z); }
 
-        #region 基础交互操作保留 (完整无省略)
+        #region 基础交互操作保留 
         public override void EleMove_s(double X, double Y) { if (ConPts[ConPts.Count - 1].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y); } if (ConPts[ConPts.Count - 2].Status == 1) { ConPts[ConPts.Count - 2].MoveSelf(X, Y); } ConPts[ConPts.Count - 1].X = (ConPts[0].X + ConPts[ConPts.Count - 2].X) / 2; ConPts[ConPts.Count - 1].Y = (ConPts[0].Y + ConPts[ConPts.Count - 2].Y) / 2; } Activate(); }
         public override void EleMove_s3D(List<DbPt> ConPts3D, double X, double Y, double Z) { if (ConPts[ConPts.Count - 1].Status == 1) { foreach (DbPt pt in ConPts) { pt.MoveSelf(X, Y, Z); } } else { if (ConPts[0].Status == 1) { ConPts[0].MoveSelf(X, Y, Z); } if (ConPts[ConPts.Count - 2].Status == 1) { ConPts[ConPts.Count - 2].MoveSelf(X, Y, Z); } ConPts[ConPts.Count - 1].X = (ConPts[0].X + ConPts[ConPts.Count - 2].X) / 2; ConPts[ConPts.Count - 1].Y = (ConPts[0].Y + ConPts[ConPts.Count - 2].Y) / 2; ConPts[ConPts.Count - 1].Z = (ConPts[0].Z + ConPts[ConPts.Count - 2].Z) / 2; } Activate(); }
         public override Db IfCrossRec(DbRec rec) { Db db = base.IfCrossRec(rec); if (db == null && ConPts.Count >= 2) { DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); if (GMath.IfCross(rec, cline)) { db = cline; } } return db; }
@@ -499,12 +485,12 @@ namespace Axisnetextr
         public override bool EleMergeWithEle(DbElement ele) { if (!(ele is EbWallPanel) || ConPts.Count < 2 || ele.ConPts.Count < 2) return false; List<DbLine> lines = new List<DbLine>(); lines.Add(new DbLine(ConPts[0], ConPts[ConPts.Count - 2])); lines.Add(new DbLine(ele.ConPts[0], ele.ConPts[ele.ConPts.Count - 2])); GMath.LineMergeAll(lines); if (lines.Count == 1) { this.SetConPtAt(0, lines[0].PtSt); this.SetConPtAt(1, lines[0].PtEnd); this.SetConPtAt(2, GMath.GetMidPt(lines[0].PtSt, lines[0].PtEnd)); GetDocument().RemoveElement(ele); return true; } return false; }
         public override bool EleBreakWithPt(DbPt pt1, DbPt pt2) { if (ConPts.Count < 2) return false; DbLine cline = new DbLine(ConPts[0], ConPts[ConPts.Count - 2]); DbPt ft1 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt1); DbPt ft2 = GMath.FootPt(cline.PtSt, cline.PtEnd, pt2); DbPt ptEnd = ConPts[ConPts.Count - 2].EleCopy(); if (GMath.Distance2D(ConPts[0], ft1) <= GMath.Distance2D(ConPts[0], ft2)) { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft1); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft1)); EbWallPanel wallPanel = new EbWallPanel(ft2, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } else { this.SetConPtAt(0, ConPts[0]); this.SetConPtAt(1, ft2); this.SetConPtAt(2, GMath.GetMidPt(ConPts[0], ft2)); EbWallPanel wallPanel = new EbWallPanel(ft1, ptEnd, this.BotBaseElev, this.TopBaseElev, this.HasNotch); wallPanel.Thickness = this.Thickness; GetDocument().AddElement(wallPanel, this._view); } return true; }
 
-        public override DbElement EleCopy(bool changeUid = false) { EbWallPanel ele = new EbWallPanel(); PubCopy(ele); ele.ForceHiddenLine = this.ForceHiddenLine; ele.HideHatch = this.HideHatch; ele.IsPrefab = this.IsPrefab; ele.MaterialStrength = this.MaterialStrength; ele.WallCategory = this.WallCategory; ele.TopBaseElev = this.TopBaseElev; ele.TopStartOffset = this.TopStartOffset; ele.TopEndOffset = this.TopEndOffset; ele.BotBaseElev = this.BotBaseElev; ele.BotStartOffset = this.BotStartOffset; ele.BotEndOffset = this.BotEndOffset; ele.SeismicGrade = this.SeismicGrade; ele.Thickness = this.Thickness; ele.EditBoundary = this.EditBoundary; ele.Transparency = this.Transparency; ele.HasNotch = this.HasNotch; ele.NotchSide = this.NotchSide; ele.LapWidth = this.LapWidth; ele.LapDepth = this.LapDepth; ele.HasParapetWall = this.HasParapetWall; ele.ParapetWallHeight = this.ParapetWallHeight; ele.HasRabbet = this.HasRabbet; ele.RabbetTopWidth = this.RabbetTopWidth; ele.RabbetBottomWidth = this.RabbetBottomWidth; ele.RabbetDepth = this.RabbetDepth; ele.HasBottomRabbet = this.HasBottomRabbet; ele.BottomRabbetTopWidth = this.BottomRabbetTopWidth; ele.BottomRabbetBottomWidth = this.BottomRabbetBottomWidth; ele.BottomRabbetDepth = this.BottomRabbetDepth; ele.VerticalRebarDia = this.VerticalRebarDia; ele.VerticalRebarSpacing = this.VerticalRebarSpacing; ele.HorizontalRebarDia = this.HorizontalRebarDia; ele.HorizontalRebarSpacing = this.HorizontalRebarSpacing; ele.BoundaryRebarDia = this.BoundaryRebarDia; ele.BoundaryRebarCount = this.BoundaryRebarCount; ele.StirrupDia = this.StirrupDia; ele.StirrupSpacing = this.StirrupSpacing; ele.SlicingSchemeId = this.SlicingSchemeId; ele.ParentElementUid = this.ParentElementUid; ele.SegmentId = this.SegmentId; ele.ContentFingerprint = this.ContentFingerprint; ele.ArrangementSchemeId = this.ArrangementSchemeId; ele.ArrangementMemberId = this.ArrangementMemberId; ele.ArchitecturalSourceIds = this.ArchitecturalSourceIds;  if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
+        public override DbElement EleCopy(bool changeUid = false) { EbWallPanel ele = new EbWallPanel(); PubCopy(ele); ele.ForceHiddenLine = this.ForceHiddenLine; ele.HideHatch = this.HideHatch; ele.IsPrefab = this.IsPrefab; ele.MaterialStrength = this.MaterialStrength; ele.WallCategory = this.WallCategory; ele.TopBaseElev = this.TopBaseElev; ele.TopStartOffset = this.TopStartOffset; ele.TopEndOffset = this.TopEndOffset; ele.BotBaseElev = this.BotBaseElev; ele.BotStartOffset = this.BotStartOffset; ele.BotEndOffset = this.BotEndOffset; ele.SeismicGrade = this.SeismicGrade; ele.Thickness = this.Thickness; ele.EditBoundary = this.EditBoundary; ele.Transparency = this.Transparency; ele.HasNotch = this.HasNotch; ele.NotchSide = this.NotchSide; ele.LapWidth = this.LapWidth; ele.LapDepth = this.LapDepth; ele.HasParapetWall = this.HasParapetWall; ele.ParapetWallHeight = this.ParapetWallHeight; ele.HasRabbet = this.HasRabbet; ele.RabbetTopWidth = this.RabbetTopWidth; ele.RabbetBottomWidth = this.RabbetBottomWidth; ele.RabbetDepth = this.RabbetDepth; ele.HasBottomRabbet = this.HasBottomRabbet; ele.BottomRabbetTopWidth = this.BottomRabbetTopWidth; ele.BottomRabbetBottomWidth = this.BottomRabbetBottomWidth; ele.BottomRabbetDepth = this.BottomRabbetDepth; ele.VerticalRebarDia = this.VerticalRebarDia; ele.VerticalRebarSpacing = this.VerticalRebarSpacing; ele.HorizontalRebarDia = this.HorizontalRebarDia; ele.HorizontalRebarSpacing = this.HorizontalRebarSpacing; ele.BoundaryRebarDia = this.BoundaryRebarDia; ele.BoundaryRebarCount = this.BoundaryRebarCount; ele.StirrupDia = this.StirrupDia; ele.StirrupSpacing = this.StirrupSpacing; ele.SlicingSchemeId = this.SlicingSchemeId; ele.SlicingReviewStatus = this.SlicingReviewStatus; ele.ParentElementUid = this.ParentElementUid; ele.SegmentId = this.SegmentId; ele.ContentFingerprint = this.ContentFingerprint; ele.ArrangementSchemeId = this.ArrangementSchemeId; ele.ArrangementMemberId = this.ArrangementMemberId; ele.ArchitecturalSourceIds = this.ArchitecturalSourceIds;  if (changeUid) ele.UniqueId = Guid.NewGuid().ToString(); return ele; }
         public override void EleTips(out string str1, out string str2) { str1 = "装配式墙板"; str2 = $"L:{Math.Round(WallLength)} H:{WallHeight} 厚:{Thickness}"; }
         #endregion
 
         // 完美恢复您的序列化
-        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); binaryWriter.Write(VerticalRebarDia); binaryWriter.Write(VerticalRebarSpacing); binaryWriter.Write(HorizontalRebarDia); binaryWriter.Write(HorizontalRebarSpacing); binaryWriter.Write(BoundaryRebarDia); binaryWriter.Write(BoundaryRebarCount); binaryWriter.Write(StirrupDia); binaryWriter.Write(StirrupSpacing); binaryWriter.Write(SlicingSchemeId ?? ""); binaryWriter.Write(ParentElementUid ?? ""); binaryWriter.Write(SegmentId ?? ""); binaryWriter.Write(ContentFingerprint ?? ""); binaryWriter.Write(ArrangementSchemeId ?? ""); binaryWriter.Write(ArrangementMemberId ?? ""); binaryWriter.Write(ArchitecturalSourceIds ?? ""); }
+        public override void DataSave(BinaryWriter binaryWriter) { binaryWriter.Write(Version); binaryWriter.Write(ForceHiddenLine); binaryWriter.Write(HideHatch); binaryWriter.Write(IsPrefab); binaryWriter.Write((int)MaterialStrength); binaryWriter.Write((int)WallCategory); binaryWriter.Write(TopBaseElev); binaryWriter.Write(TopStartOffset); binaryWriter.Write(TopEndOffset); binaryWriter.Write(BotBaseElev); binaryWriter.Write(BotStartOffset); binaryWriter.Write(BotEndOffset); binaryWriter.Write(SeismicGrade); binaryWriter.Write(Thickness); binaryWriter.Write(EditBoundary); binaryWriter.Write(Transparency); binaryWriter.Write(HasNotch); binaryWriter.Write((int)NotchSide); binaryWriter.Write(LapWidth); binaryWriter.Write(LapDepth); binaryWriter.Write(HasParapetWall); binaryWriter.Write(ParapetWallHeight); binaryWriter.Write(HasRabbet); binaryWriter.Write(RabbetTopWidth); binaryWriter.Write(RabbetBottomWidth); binaryWriter.Write(RabbetDepth); binaryWriter.Write(HasBottomRabbet); binaryWriter.Write(BottomRabbetTopWidth); binaryWriter.Write(BottomRabbetBottomWidth); binaryWriter.Write(BottomRabbetDepth); binaryWriter.Write(VerticalRebarDia); binaryWriter.Write(VerticalRebarSpacing); binaryWriter.Write(HorizontalRebarDia); binaryWriter.Write(HorizontalRebarSpacing); binaryWriter.Write(BoundaryRebarDia); binaryWriter.Write(BoundaryRebarCount); binaryWriter.Write(StirrupDia); binaryWriter.Write(StirrupSpacing); binaryWriter.Write(SlicingSchemeId ?? ""); binaryWriter.Write(ParentElementUid ?? ""); binaryWriter.Write(SegmentId ?? ""); binaryWriter.Write(ContentFingerprint ?? ""); binaryWriter.Write(ArrangementSchemeId ?? ""); binaryWriter.Write(ArrangementMemberId ?? ""); binaryWriter.Write(ArchitecturalSourceIds ?? ""); binaryWriter.Write(SlicingReviewStatus ?? ""); }
         public override void DataLoad(BinaryReader binaryReader)
         {
             int verNum = binaryReader.ReadInt32();
@@ -512,6 +498,7 @@ namespace Axisnetextr
             if (verNum >= 3) { _vertRebarDia = binaryReader.ReadDouble(); _vertRebarSpacing = binaryReader.ReadDouble(); _horizRebarDia = binaryReader.ReadDouble(); _horizRebarSpacing = binaryReader.ReadDouble(); _boundaryRebarDia = binaryReader.ReadDouble(); _boundaryRebarCount = binaryReader.ReadInt32(); _stirrupDia = binaryReader.ReadDouble(); _stirrupSpacing = binaryReader.ReadDouble(); }
             if (verNum >= 4) { SlicingSchemeId = binaryReader.ReadString(); ParentElementUid = binaryReader.ReadString(); SegmentId = binaryReader.ReadString(); ContentFingerprint = binaryReader.ReadString(); }
             if (verNum >= 5) { ArrangementSchemeId = binaryReader.ReadString(); ArrangementMemberId = binaryReader.ReadString(); ArchitecturalSourceIds = binaryReader.ReadString(); }
+            SlicingReviewStatus = verNum >= 6 ? binaryReader.ReadString() : "";
             _if3D = true;
         }
     }

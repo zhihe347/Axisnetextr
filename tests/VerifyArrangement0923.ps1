@@ -16,7 +16,7 @@ public static class ArrangementResolver {
 [ArrangementResolver]::Install()
 $taskSdk='D:\EasyBIM\CSWADI EasyBIM'
 [Reflection.Assembly]::LoadFrom((Join-Path $taskSdk 'Newtonsoft.Json.dll')) | Out-Null
-$taskDll='F:\EasyBIM\Axisnetextr\bin\repair0923\Axisnetextr.dll'
+$taskDll=if($env:EASYBIM_TEST_PLUGIN_DLL){$env:EASYBIM_TEST_PLUGIN_DLL}else{'F:\EasyBIM\Axisnetextr\bin\repair0923\Axisnetextr.dll'}
 [Reflection.Assembly]::LoadFrom($taskDll) | Out-Null
 $taskProject=[Axisnetextr.ArchitecturalProject]::new()
 foreach($taskFloorNo in @(1,2)) {
@@ -63,12 +63,13 @@ $taskConditions.Close()
 $taskMemberList=$taskWindow.GetType().GetField('members',$taskFlags).GetValue($taskWindow)
 $taskMemberList.SelectedItem=$taskScheme.Members[0]
 $taskEditor=$taskWindow.GetType().GetField('editor',$taskFlags).GetValue($taskWindow)
-$taskConstruction=@($taskEditor.Children | Where-Object {$_ -is [Windows.Controls.Expander] -and $_.Header -like '墙板构造*'})[0]
-if(-not $taskConstruction.IsExpanded){throw 'Construction controls are not visible by default'}
-$taskLap=@($taskConstruction.Content.Children | Where-Object {$_ -is [Windows.Controls.TextBox]})[0]
-$taskLap.Text='65'
+# Construction is intentionally configured by floor in the slicing step.
+if(@($taskEditor.Children | Where-Object {$_ -is [Windows.Controls.Expander] -and $_.Header -like '墙板构造*'}).Count){throw 'Duplicate construction editor returned'}
+if(-not @($taskEditor.Children | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -like '*构件划分*按层*'}).Count){throw 'Construction handoff missing'}
+$taskWindow.GetType().GetField('thickness',$taskFlags).GetValue($taskWindow).Text='220'
 $taskWindow.GetType().GetMethod('SaveEditor',$taskFlags).Invoke($taskWindow,@()) | Out-Null
-if($taskScheme.Members[0].LapWidth -ne 65 -or $taskScheme.ConfirmedStamp){throw 'Construction save or confirmation invalidation failed'}
+if($taskScheme.Members[0].Thickness -ne 220 -or $taskScheme.ConfirmedStamp){throw 'Design edit did not invalidate confirmation'}
+'PASS construction handoff avoids duplicate input; thickness change invalidates confirmation'
 $taskRoot=$taskWindow.Content
 $taskRoot.Measure([Windows.Size]::new(1390,840));$taskRoot.Arrange([Windows.Rect]::new(0,0,1390,840));$taskRoot.UpdateLayout()
 $taskBmp=[Windows.Media.Imaging.RenderTargetBitmap]::new(1390,840,96,96,[Windows.Media.PixelFormats]::Pbgra32);$taskBmp.Render($taskRoot)
@@ -137,11 +138,11 @@ foreach($taskKind in @('wall','slab')) {
  if($taskLoaded.ArrangementSchemeId -ne 'scheme' -or $taskLoaded.ArrangementMemberId -ne 'member' -or $taskLoaded.ArchitecturalSourceIds -ne 'a;b'){throw 'Native identity roundtrip failed'}
  if($taskKind -eq 'slab' -and $taskLoaded.LayoutSpanDirection -ne 'Y'){throw 'Native span direction roundtrip failed'}
  $taskStream.Dispose()
- Write-Output ('PASS '+$taskKind+' v5 binary roundtrip')
+ Write-Output ('PASS '+$taskKind+' v'+$taskObject.Version+' binary roundtrip')
  $taskObject.ArrangementSchemeId='';$taskObject.ArrangementMemberId='';$taskObject.ArchitecturalSourceIds='';if($taskKind -eq 'slab'){$taskObject.LayoutSpanDirection=''}
  $taskStream=[IO.MemoryStream]::new();$taskWriter=[IO.BinaryWriter]::new($taskStream);$taskObject.DataSave($taskWriter);$taskWriter.Flush()
  # Empty strings use one byte each. Strip the new tail to produce an actual v4 record.
- $taskTail=if($taskKind -eq 'wall'){3}else{4};$taskStream.SetLength($taskStream.Length-$taskTail);$taskStream.Position=0;$taskWriter.Write([int]4);$taskWriter.Flush();$taskStream.Position=0
+ $taskTail=if($taskKind -eq 'wall'){3}else{4};if($taskObject.Version -ge 6){$taskTail++};if($taskKind -eq "slab" -and $taskObject.Version -ge 7){$taskTail++};$taskStream.SetLength($taskStream.Length-$taskTail);$taskStream.Position=0;$taskWriter.Write([int]4);$taskWriter.Flush();$taskStream.Position=0
  $taskOld=if($taskKind -eq 'wall'){[Axisnetextr.EbWallPanel]::new()}else{[Axisnetextr.EbSlab]::new()}
  $taskOld.DataLoad([IO.BinaryReader]::new($taskStream));if($taskOld.ArrangementSchemeId -ne ''){throw 'Legacy record incorrectly gained arrangement identity'}
  if($taskStream.Position -ne $taskStream.Length){throw 'Legacy record did not consume correct field count'}

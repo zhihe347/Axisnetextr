@@ -43,6 +43,7 @@ namespace Axisnetextr
 
         public StructuralLayoutWindow(Document document)
         {
+            WorkflowUi.Apply(this);
             doc=document;FontFamily=new FontFamily("Microsoft YaHei");FontSize=14;Background=Brushes.White;Title="结构布置 · 首版流程工作台";Width=1240;Height=840;MinWidth=980;MinHeight=680;
             WindowStartupLocation=WindowStartupLocation.CenterOwner;
             if(Application.Current!=null) Owner=Application.Current.MainWindow;

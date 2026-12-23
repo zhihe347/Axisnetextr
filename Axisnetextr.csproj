@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -104,6 +104,7 @@
     <Reference Include="System.Core" />
     <Reference Include="System.Windows.Controls.Ribbon" />
     <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
     <Reference Include="System.Xaml" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
@@ -125,6 +126,8 @@
     <Compile Include="BEVExtractor.cs" />
     <Compile Include="BimModelExporter.cs" />
     <Compile Include="AnalysisIfcExport.cs" />
+    <Compile Include="ConnectionBores.cs" />
+    <Compile Include="AnalysisIfcSpatial.cs" />
     <Compile Include="AnalysisIfcExportWindow.cs" />
     <Compile Include="BuildingSkeletonCmd.cs" />
     <Compile Include="BuildingCoordinationGraphAudit.cs" />
@@ -140,9 +143,19 @@
     <Compile Include="EbWallHole.cs" />
     <Compile Include="EbWallPanel.cs" />
     <Compile Include="F-ModularSlicing.cs" />
+    <Compile Include="RuleSlabPartition.cs" />
+    <Compile Include="ExperimentReplay1.cs" />
     <Compile Include="SlicingEconomics.cs" />
     <Compile Include="ConnectionModelAccess.cs" />
+    <Compile Include="ConnectionPlacement.cs" />
     <Compile Include="SlicingCostProfile.cs" />
+    <Compile Include="SlicingCostBreakdown.cs" />
+    <Compile Include="SlicingProjectCostTable.cs" />
+    <Compile Include="DrawingMeasureWindow.cs" />
+    <Compile Include="SlicingComparison3D.cs" />
+    <Compile Include="SlicingUserGuide.cs" />
+    <Compile Include="SlicingCancelableService.cs" />
+    <Compile Include="SlicingResourceChoices.cs" />
     <Compile Include="SlicingReferencePrices.cs" />
     <Compile Include="SlicingResourceEstimator.cs" />
     <Compile Include="SlicingNodeDirections.cs" />
@@ -151,6 +164,9 @@
     <Compile Include="SlicingQuantityCollector.cs" />
     <Compile Include="SlicingCostSettingsWindow.cs" />
     <Compile Include="SlicingEconomicsUi.cs" />
+    <Compile Include="SlicingPanelWidths.cs" />
+    <Compile Include="SlicingCostDetailsUi.cs" />
+    <Compile Include="SlicingReviewUi.cs" />
     <Compile Include="SlicingConstructionWindow.cs" />
     <Compile Include="SlicingEconomicApplication.cs" />
     <Page Include="EconomicsTheme.xaml"><Generator>MSBuild:Compile</Generator><SubType>Designer</SubType></Page>
@@ -159,6 +175,26 @@
     <Compile Include="P5C3PrescribedAlgorithm.cs" />
     <Compile Include="P5C3AgentClient.cs" />
     <Compile Include="P5C3OnlineAgentAlgorithm.cs" />
+    <Compile Include="MilpSlicingIntegration.cs" />
+    <Compile Include="PhaseTwoModelAdapter.cs" />
+    <Compile Include="PhaseTwoSourceCapture.cs" />
+    <Compile Include="CompleteConstraintSourceCapture.cs" />
+    <Compile Include="CompleteConnectionTemplateFactory.cs" />
+    <Compile Include="CompleteNativeQuantityEvaluator.cs" />
+    <Compile Include="CompleteNativeDetailGateway.cs" />
+    <Compile Include="CompleteConstraintRunner.cs" />
+    <Compile Include="SlicingIntegerWorkflow.cs" />
+    <Compile Include="SlicingPostReview.cs" />
+    <Compile Include="CompleteProjectConditions.cs" />
+    <Compile Include="CompleteLiftingResources.cs" />
+    <Compile Include="CompleteTransportResources.cs" />
+    <Compile Include="SlicingCompleteSettingsUi.cs" />
+    <Compile Include="SlicingCompleteTransportUi.cs" />
+    <Compile Include="CompleteConnectionOwnership.cs" />
+    <Compile Include="ConstraintOptimizationWorkbench.cs" />
+    <Compile Include="ConstraintCompleteWorkbench.cs" />
+    <Compile Include="ConstraintModelApplication.cs" />
+    <Compile Include="ConstraintSupportContext.cs" />
     <Compile Include="FloorManagerCmd.cs" />
     <Compile Include="FloorManagerWindow.xaml.cs">
       <DependentUpon>FloorManagerWindow.xaml</DependentUpon>
@@ -174,12 +210,29 @@
     <Compile Include="ConnectionPlatePreview.cs" />
     <Compile Include="RebarWorkflow.cs" />
     <Compile Include="RebarUsability.cs" />
+    <Compile Include="RebarWorkbenchEnhancements.cs" />
+    <Compile Include="RebarTypeDrawings.cs" />
+    <Compile Include="DrawingSurfaceIdentity.cs" />
+    <Compile Include="RebarPocketDrawings.cs" />
+    <Compile Include="RebarGrooveDrawings.cs" />
+    <Compile Include="RebarProjectionDrawings.cs" />
+    <Compile Include="RebarProjectionIndex.cs" />
+    <Compile Include="RebarContourLines.cs" />
+    <Compile Include="RebarEditableGeometry.cs" />
     <Compile Include="RebarNativeDrawings.cs" />
+    <Compile Include="DrawingCatalog.cs" />
+    <Compile Include="RebarDiagramSchedule.cs" />
+    <Compile Include="RebarJointSections.cs" />
+    <Compile Include="DrawingPreviewWindow.cs" />
+    <Compile Include="DrawingUpdateWindow.cs" />
     <Compile Include="RebarWorkbenchHost.cs" />
     <Compile Include="RebarWorkbenchWindow.cs" />
     <Compile Include="J-WallSlabJoint.cs" />
+    <Compile Include="J-WallSlabSupportLayout.cs" />
+    <Compile Include="J-WallSlabWallBaseLayout.cs" />
     <Compile Include="K-OpenSeesExport.cs" />
     <Compile Include="MyDemoAxis.cs" />
+    <Compile Include="ArrangementGrid.cs" />
     <Compile Include="OpenSeesRunGate.cs" />
     <Compile Include="PlugIn_BuildingSkeleton.xaml.cs">
       <DependentUpon>PlugIn_BuildingSkeleton.xaml</DependentUpon>
@@ -205,6 +258,8 @@
     <Compile Include="PlugIn_SlabLayout.xaml.cs">
       <DependentUpon>PlugIn_SlabLayout.xaml</DependentUpon>
     </Compile>
+    <Compile Include="ScanDistance.cs" />
+    <Compile Include="SurfacePolygon.cs" />
     <Compile Include="PlugIn_ScanCompare.cs">
       <DependentUpon>PlugIn_ScanCompare.xaml</DependentUpon>
     </Compile>
@@ -229,9 +284,40 @@
     </Compile>
     <Compile Include="StructuralElementIdentity.cs" />
     <Compile Include="StructuralModelGate.cs" />
+    <Compile Include="WorkflowUi.cs" />
+    <Compile Include="ElevationRecognition.cs" />
+    <Compile Include="ElevationReviewWindow.cs" />
+    <Compile Include="DrawingAnnotations.cs" />
+    <Compile Include="DrawingTextVisual.cs" />
+    <Compile Include="DrawingAnnotationWindow.cs" />
+    <Compile Include="ArchitecturalDrawingInteraction.cs" />
+    <Compile Include="ArchitecturalFloorReview.cs" />
     <Compile Include="ArchitecturalWorkflow.cs" />
     <Compile Include="ArchitecturalTopology.cs" />
+    <Compile Include="ArrangementEngineeringUi.cs" />
+    <Compile Include="ArchitecturalHistory.cs" />
+    <Compile Include="DrawingCalibration.cs" />
+    <Compile Include="DrawingInteractionState.cs" />
+    <Compile Include="PlanRegionRecognition.cs" />
+    <Compile Include="ArchitecturalProductivity.cs" />
+    <Compile Include="ArrangementEngineering.cs" />
     <Compile Include="ArrangementModel.cs" />
+    <Compile Include="ArrangementFeedback.cs" />
+    <Compile Include="PartitionDiagnostics.cs" />
+    <Compile Include="LayoutFeedbackSource.cs" />
+    <Compile Include="OpeningPlacement.cs" />
+    <Compile Include="OpeningPlacementWindow.cs" />
+    <EmbeddedResource Include="..\development\complete-constraints\services\opening_placement_review.py">
+      <Link>Services\opening_placement_review.py</Link>
+      <LogicalName>Axisnetextr.opening_placement_review.py</LogicalName>
+    </EmbeddedResource>
+    <Compile Include="LayoutFeedbackIntegration.cs" />
+    <Compile Include="LayoutPartitionReview.cs" />
+    <Compile Include="WorkflowControls.cs" />
+    <Compile Include="WorkflowWindows.cs" />
+    <Compile Include="LayoutFeedbackWindow.cs" />
+    <Compile Include="LayoutPlanView.cs" />
+    <Compile Include="LayoutTrialPlan.cs" />
     <Compile Include="ArrangementModelHost.cs" />
     <Compile Include="ArrangementWorkbench.cs" />
     <Compile Include="ArchitecturalWorkflowWindow.cs" />
@@ -248,6 +334,9 @@
     <Content Include="Contracts\P1\ruleset-wall-p1-cn-v1.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="CompareTemplate.html">
+      <LogicalName>Axisnetextr.CompareTemplate.html</LogicalName>
+    </EmbeddedResource>
     <Content Include="CompareTemplate.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

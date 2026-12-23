@@ -5,6 +5,7 @@ using GuiMath;
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace Axisnetextr
@@ -12,7 +13,7 @@ namespace Axisnetextr
     [Serializable]
       public class MyDemoAxis : ApiElement
     {
-        public override int Version { get { return 0; } }
+        public override int Version { get { return 2; } }
 
         #region 通用参数
         private string _axisName = "";
@@ -47,20 +48,20 @@ namespace Axisnetextr
         [Category("几何数据"), DisplayName("是否弧形")]
         public bool IsArc { get { return _isArc; } set { TransManager.Instance().Push(a => IsArc = a, _isArc); _isArc = value; ActCutCal2D3D(); } }
 
-        private double _bubbleDia = 3000.0;
-        [Category("几何数据"), DisplayName("圆直径")]
+        private double _bubbleDia = 8.0;
+        [Category("几何数据"), DisplayName("轴号圆直径"), Description("新轴线采用图上毫米，旧轴线保留原模型单位")]
         public double BubbleDia { get { return _bubbleDia; } set { TransManager.Instance().Push(a => BubbleDia = a, _bubbleDia); _bubbleDia = value; ActCutCal2D3D(); } }
 
-        private double _textHeight = 3.0;
-        [Category("几何数据"), DisplayName("文字高度")]
+        private double _textHeight = 3.5;
+        [Category("几何数据"), DisplayName("轴号字高"), Description("新轴线采用图上毫米，旧轴线保留原模型单位")]
         public double TextHeight { get { return _textHeight; } set { TransManager.Instance().Push(a => TextHeight = a, _textHeight); _textHeight = value; ActCutCal2D3D(); } }
 
-        private double _startExt = 4000.0;
-        [Category("几何数据"), DisplayName("起始点延伸线长")]
+        private double _startExt = 12.0;
+        [Category("几何数据"), DisplayName("起点引线长度"), Description("新轴线采用图上毫米，旧轴线保留原模型单位")]
         public double StartExt { get { return _startExt; } set { TransManager.Instance().Push(a => StartExt = a, _startExt); _startExt = value; ActCutCal2D3D(); } }
 
-        private double _endExt = 4000.0;
-        [Category("几何数据"), DisplayName("终点延伸线长")]
+        private double _endExt = 12.0;
+        [Category("几何数据"), DisplayName("终点引线长度"), Description("新轴线采用图上毫米，旧轴线保留原模型单位")]
         public double EndExt { get { return _endExt; } set { TransManager.Instance().Push(a => EndExt = a, _endExt); _endExt = value; ActCutCal2D3D(); } }
         #endregion
 
@@ -74,11 +75,10 @@ namespace Axisnetextr
             _axisName = name ?? "";
         }
 
-        // === 严格按照官方标准重写保存 ===
         public override void DataSave(BinaryWriter bw)
         {
             bw.Write(Version);
-            bw.Write(_axisName ?? ""); // 防御性防止null
+            bw.Write(_axisName ?? "");
             bw.Write(_showCenter);
             bw.Write(_showStart);
             bw.Write(_showEnd);
@@ -88,13 +88,18 @@ namespace Axisnetextr
             bw.Write(_textHeight);
             bw.Write(_startExt);
             bw.Write(_endExt);
+            bw.Write(GridKey ?? "");
+            bw.Write(paper);
+            bw.Write(vertical);
+            bw.Write(neighbours.Length);
+            foreach (double station in neighbours) bw.Write(station);
+            bw.Write(initialGrid ?? "");
         }
 
-        // === 严格按照官方标准重写装载 ===
         public override void DataLoad(BinaryReader br)
         {
             int verNum = br.ReadInt32();
-            if (verNum == 0)
+            if (verNum >= 0)
             {
                 _axisName = br.ReadString();
                 _showCenter = br.ReadBoolean();
@@ -106,6 +111,21 @@ namespace Axisnetextr
                 _textHeight = br.ReadDouble();
                 _startExt = br.ReadDouble();
                 _endExt = br.ReadDouble();
+                paper = false;
+                initialGrid = "";
+                neighbours = new double[0];
+                GridKey = "";
+                if (verNum >= 1)
+                {
+                    GridKey = br.ReadString();
+                    paper = br.ReadBoolean();
+                    vertical = br.ReadBoolean();
+                    int count = br.ReadInt32();
+                    if (count < 0 || count > 100000) throw new InvalidDataException("轴线数量无效。");
+                    neighbours = new double[count];
+                    for (int i = 0; i < count; i++) neighbours[i] = br.ReadDouble();
+                    if (verNum >= 2) initialGrid = br.ReadString();
+                }
             }
         }
 
@@ -123,82 +143,100 @@ namespace Axisnetextr
             ele._textHeight = this._textHeight;
             ele._startExt = this._startExt;
             ele._endExt = this._endExt;
+            ele.paper = paper;
+            ele.neighbours = (double[])neighbours.Clone();
+            ele.vertical = vertical;
+            ele.GridKey = GridKey;
+            ele.initialGrid = initialGrid;
 
             if (changeUid) ele.UniqueId = Guid.NewGuid().ToString();
             return ele;
         }
 
-        public override void Activate()
+        // All new grid annotations are sized in paper millimetres. Version 0
+        // drawings kept their lengths in model units. Preserve user overrides.
+        [Browsable(false)] internal string GridKey { get; private set; } = "";
+        private bool paper = true;
+        private string initialGrid = "";
+        private string Signature()
+        {
+            var g=ConPts.Take(2).SelectMany(p=>new[]{p.X,p.Y,p.Z});
+            return _axisName+"|"+string.Join("|",g.Select(x=>x.ToString("0.###",System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        internal bool UserEdited => !string.IsNullOrEmpty(GridKey) && (
+            !_showCenter || !_showStart || _showEnd || !_viewScaling || _isArc ||
+            _bubbleDia!=8 || _textHeight!=3.5 || _startExt!=12 || _endExt!=12 ||
+            (!string.IsNullOrEmpty(initialGrid) && initialGrid!=Signature()));
+        private bool vertical;
+        private double[] neighbours = new double[0];
+        internal bool LegacyDefaults => !paper && _showCenter && _showStart && _showEnd && _viewScaling &&
+            !_isArc && _bubbleDia == 3000 && _startExt == 4000 && _endExt == 4000 && _textHeight == 3;
+        internal void SetGrid(string key, double[] offsets, bool isVertical)
+        {
+            GridKey = key;
+            neighbours = offsets;
+            vertical = isVertical;
+            _showEnd = false;
+            initialGrid = Signature();
+        }
+        internal bool SameGrid(MyDemoAxis other) => GridKey==other.GridKey && AxisName==other.AxisName &&
+            vertical==other.vertical && neighbours.SequenceEqual(other.neighbours);
+
+        public override void Activate() => DrawGrid(true);
+        internal void DrawGrid(bool withFont)
         {
             Lines.Clear();
             Circles.Clear();
             Texts.Clear();
-
-            int colorWhiteGray = 7;
-            int colorGreen = 3;
-            int styleSolid = 0;
-            int styleDotDash = 2;
-
-            DbPt center0 = ConPts[0];
-            DbPt center1 = ConPts[1];
-
-            double dx = center1.X - center0.X;
-            double dy = center1.Y - center0.Y;
-            double len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 1.0) { Lines.Add(new DbLine(center0, new DbPt(center0.X + 10, center0.Y + 10, center0.Z))); EleArea = new DbEleArea(Lines); return; }
-
-            DbPt dir = new DbPt(dx / len, dy / len);
-            double radius = _bubbleDia / 2.0;
-
-            if (_showCenter)
+            if (ConPts == null || ConPts.Count < 2) return;
+            var a=ConPts[0];
+            var b=ConPts[1];
+            double dx=b.X-a.X, dy=b.Y-a.Y;
+            double length=Math.Sqrt(dx*dx+dy*dy);
+            if(length<1) return;
+            double ux=dx/length, uy=dy/length;
+            int scale=ViewSc>0?ViewSc:100;
+            double unit=paper && _viewScaling ? scale : 1;
+            double diameter=paper ? Math.Max(8,Math.Min(10,_bubbleDia))*unit : _bubbleDia/2;
+            double shift=ArrangementGrid.LabelShift(neighbours,unit);
+            // The 0.7 mm pen series uses 0.18 mm for the thin line (0.25b).
+            const int thin=(int)WidthIndexType.Width0_18;
+            DbPt Displace(DbPt p, double distance, double side=0) =>
+                new DbPt(p.X+ux*distance+(vertical?side:0),p.Y+uy*distance+(vertical?0:side),p.Z);
+            void Line(DbPt p,DbPt q,int style)
             {
-                DbLine centerLine = new DbLine(center0, center1);
-                centerLine.ColorIndex = colorWhiteGray;
-                centerLine.StyleIndex = styleDotDash;
-                Lines.Add(centerLine);
+                if(Math.Abs(p.X-q.X)+Math.Abs(p.Y-q.Y)<1e-5)return;
+                Lines.Add(new DbLine(p,q){ColorIndex=7,StyleIndex=style,WidthIndex=thin});
             }
-
-            string displayText = string.IsNullOrWhiteSpace(_axisName) ? "?" : _axisName;
-
-            if (_showStart)
+            double clear = string.IsNullOrEmpty(GridKey) ? 0 : 4*unit;
+            DbPt start=Displace(a,-clear), end=Displace(b,clear);
+            if (_showCenter) Line(start,end,2);
+            void Bubble(DbPt p, int sign, double extension)
             {
-                DbPt outerSt = new DbPt(center0.X - dir.X * _startExt, center0.Y - dir.Y * _startExt);
-                DbPt edgeSt = new DbPt(outerSt.X + dir.X * radius / 2, outerSt.Y + dir.Y * radius / 2);
-
-                DbLine extLine1 = new DbLine(center0, edgeSt);
-                extLine1.ColorIndex = colorGreen;
-                extLine1.StyleIndex = styleSolid;
-                Lines.Add(extLine1);
-
-                DbCircle bubbleSt = new DbCircle(outerSt, radius);
-                bubbleSt.ColorIndex = colorGreen;
-                Circles.Add(bubbleSt);
-
-                DbText textSt = new DbText(outerSt, 0, colorGreen, displayText, 0, 0);
-                textSt.CalOutRec(this.ViewSc);
-                Texts.Add(textSt);
+                double reach=Math.Max(extension*unit,diameter/2+2*unit);
+                var centre=Displace(p,sign*reach,shift);
+                var tangent=Displace(centre,-sign*diameter/2);
+                if (Math.Abs(shift)>1e-5)
+                {
+                    var shoulder=Displace(p,sign*(reach-diameter/2-2*unit),shift);
+                    Line(p,shoulder,0);
+                    Line(shoulder,tangent,0);
+                }
+                else Line(p,tangent,0);
+                // DbCircle takes a diameter. The third argument of DbText is
+                // a font-style index, independent of the line colour.
+                Circles.Add(new DbCircle(centre,diameter){ColorIndex=7,StyleIndex=0,WidthIndex=thin});
+                string name=string.IsNullOrWhiteSpace(_axisName)?"?":_axisName;
+                double height=Math.Max(1.8,Math.Min(_textHeight,7.0/Math.Max(1,name.Length)*1.45));
+                int font=height<3.0?0:height<4.2?1:height<6?2:3;
+                if(!withFont)return;
+                var caption=new DbText(centre,0,font,name,0,0);
+                caption.CalOutRec(scale);
+                Texts.Add(caption);
             }
-
-            if (_showEnd)
-            {
-                DbPt outerEnd = new DbPt(center1.X + dir.X * _endExt, center1.Y + dir.Y * _endExt);
-                DbPt edgeEnd = new DbPt(outerEnd.X - dir.X * radius / 2, outerEnd.Y - dir.Y * radius / 2);
-
-                DbLine extLine2 = new DbLine(center1, edgeEnd);
-                extLine2.ColorIndex = colorGreen;
-                extLine2.StyleIndex = styleSolid;
-                Lines.Add(extLine2);
-
-                DbCircle bubbleEnd = new DbCircle(outerEnd, radius);
-                bubbleEnd.ColorIndex = colorGreen;
-                Circles.Add(bubbleEnd);
-
-                DbText textEnd = new DbText(outerEnd, 0, colorGreen, displayText, 0, 0);
-                textEnd.CalOutRec(this.ViewSc);
-                Texts.Add(textEnd);
-            }
-
-            EleArea = new DbEleArea(this);
+            if(_showStart) Bubble(start,-1,_startExt);
+            if(_showEnd) Bubble(end,1,_endExt);
+            if(withFont) EleArea = new DbEleArea(this);
         }
 
         public override void EleTips(out string str1, out string str2)

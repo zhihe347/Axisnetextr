@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -55,7 +55,7 @@ namespace Axisnetextr
         private readonly Dictionary<string,TextBox> rabbetFields=new Dictionary<string,TextBox>();
         private readonly TextBlock error = new TextBlock { Foreground=Brushes.Firebrick, TextWrapping=TextWrapping.Wrap };
         private readonly TextBlock rules = new TextBlock { TextWrapping=TextWrapping.Wrap, LineHeight=23 };
-        private readonly ComboBox kind = new ComboBox { ItemsSource=new[]{"外墙 · 有上层墙","外墙 · 屋面收口","内墙"}, SelectedIndex=0 };
+        private readonly ComboBox kind = new ComboBox { ItemsSource=new[]{"外墙（有上层墙）","外墙（屋面收口）","内墙"}, SelectedIndex=0 };
         private readonly ConstructionSectionPreview preview = new ConstructionSectionPreview();
         private SlicingFloorConstruction current;
         private bool loading;
@@ -66,10 +66,11 @@ namespace Axisnetextr
             WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(241,245,249));
             FontFamily=new FontFamily("Microsoft YaHei");FontSize=13;
             Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Axisnetextr;component/EconomicsTheme.xaml",UriKind.Relative)});
-            var root=new Grid{Margin=new Thickness(20),Background=Background};Content=root;
+            WorkflowUi.Apply(this);
+            var root=new Grid{Margin=new Thickness(16),Background=Background};Content=root;
             root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition());root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             var title=new StackPanel{Margin=new Thickness(0,0,0,16)};
-            title.Children.Add(new TextBlock{Text="逐层构造",FontSize=23,FontWeight=FontWeights.SemiBold});
+            title.Children.Add(new TextBlock{Text="逐层构造",FontSize=25,FontWeight=FontWeights.SemiBold});
             title.Children.Add(new TextBlock{Text="选择楼层，调整尺寸；构造按实际上下层关系自动启用。",Foreground=Brushes.SlateGray,Margin=new Thickness(0,6,0,0)});root.Children.Add(title);
             var body=new Grid();Grid.SetRow(body,1);root.Children.Add(body);
             body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(165)});body.ColumnDefinitions.Add(new ColumnDefinition());body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(225)});
@@ -79,30 +80,31 @@ namespace Axisnetextr
             var controls=new StackPanel{Orientation=Orientation.Horizontal};
             foreach(var label in new[]{"等轴测","正视","放大","缩小"}){var b=new Button{Content=label,Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,6,4,0)};b.Click+=(s,e)=>preview.ChangeView((string)((Button)s).Content);controls.Children.Add(b);}
             Grid.SetRow(controls,2);visual.Children.Add(controls);body.Children.Add(Card(visual,1));
-            var edit=new StackPanel();edit.Children.Add(new TextBlock{Text="本层尺寸 · mm",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,16)});
+            var edit=new StackPanel();edit.Children.Add(new TextBlock{Text="本层尺寸（mm）",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,16)});
             AddField(edit,"内侧搭接宽度",width);AddField(edit,"搭接深度 / 内墙降高",depth);AddField(edit,"屋面女儿墙高度",parapet);
             edit.Children.Add(new TextBlock{Text="女儿墙高度仅用于本层无上层墙的外墙。",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray,Margin=new Thickness(0,4,0,12)});
             var rabbets=new StackPanel();rabbets.Children.Add(overrideRabbets);
             string[] keys={"RabbetTopWidth","RabbetBottomWidth","RabbetDepth","BottomRabbetTopWidth","BottomRabbetBottomWidth","BottomRabbetDepth"};
-            string[] labels={"顶部企口 · 上宽","顶部企口 · 下宽","顶部企口 · 深度","底部企口 · 上宽","底部企口 · 下宽","底部企口 · 高度"};
-            for(int i=0;i<keys.Length;i++){var box=new TextBox();rabbetFields.Add(keys[i],box);AddField(rabbets,labels[i],box);box.TextChanged+=(s,e)=>{if(!loading&&ReadCurrent())Draw();};}
-            rabbets.Children.Add(new TextBlock{Text="未勾选时保留原墙尺寸。首层不设底企口；屋面不设顶企口。",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray});
-            edit.Children.Add(new Expander{Header="外侧企口尺寸 · mm",Content=rabbets,Margin=new Thickness(0,0,0,12)});
-            overrideRabbets.Click+=(s,e)=>{foreach(var box in rabbetFields.Values)box.IsEnabled=overrideRabbets.IsChecked==true;if(ReadCurrent())Draw();};
+            string[] labels={"顶部梯形上宽","顶部梯形下宽","顶部梯形深度","底部梯形上宽","底部梯形下宽","底部梯形深度"};
+            for(int i=0;i<keys.Length;i++){var box=new TextBox();rabbetFields.Add(keys[i],box);AddField(rabbets,labels[i],box);box.TextChanged+=(s,e)=>{if(loading)return;overrideRabbets.IsChecked=true;if(ReadCurrent())Draw();};}
+            rabbets.Children.Add(new TextBlock{Text="修改即采用本层尺寸；取消勾选可保留原墙尺寸。",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray});
+            edit.Children.Add(new Expander{Header="外侧企口尺寸（mm）",Content=rabbets,Margin=new Thickness(0,0,0,12)});
+            overrideRabbets.Click+=(s,e)=>{if(ReadCurrent())Draw();};
             var copy=new Button{Content="复制尺寸到所有楼层",Margin=new Thickness(0,0,0,12)};copy.Click+=(s,e)=>{if(!ReadCurrent())return;foreach(var f in Floors){f.LapWidthMm=current.LapWidthMm;f.LapDepthMm=current.LapDepthMm;f.ParapetHeightMm=current.ParapetHeightMm;f.OverrideRabbets=current.OverrideRabbets;foreach(var key in rabbetFields.Keys)typeof(SlicingFloorConstruction).GetProperty(key).SetValue(f,typeof(SlicingFloorConstruction).GetProperty(key).GetValue(current));}error.Text="已复制；保存时将检查所有楼层。";};edit.Children.Add(copy);
             edit.Children.Add(rules);edit.Children.Add(error);body.Children.Add(Card(new ScrollViewer{Content=edit,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},2));
             var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,16,0,0)};Grid.SetRow(footer,2);root.Children.Add(footer);
-            var cancel=new Button{Content="取消",IsCancel=true};footer.Children.Add(cancel);
+            WorkflowWindows.ViewButton(footer,this);
+            var cancel=new Button{Content="取消"};cancel.Click+=(s,e)=>Close();footer.Children.Add(cancel);
             var save=new Button{Content="保存构造设置",Style=(Style)FindResource("EconomicsPrimary")};footer.Children.Add(save);
-            save.Click+=(s,e)=>{if(!ReadCurrent())return;try{foreach(var f in Floors)f.Validate();DialogResult=true;}catch(Exception ex){error.Text=ex.Message;}};
+            save.Click+=(s,e)=>{if(!ReadCurrent())return;try{foreach(var f in Floors)f.Validate();WorkflowWindows.Accept(this);}catch(Exception ex){error.Text=ex.Message;}};
             floorList.SelectionChanged+=(s,e)=>{if(loading)return;var next=floorList.SelectedItem as SlicingFloorConstruction;if(current!=null&&!ReadCurrent()){loading=true;floorList.SelectedItem=current;loading=false;return;}current=next;LoadCurrent();};
             foreach(var box in new[]{width,depth,parapet})box.TextChanged+=(s,e)=>{if(!loading&&ReadCurrent())Draw();};
             kind.SelectionChanged+=(s,e)=>Draw();
             floorList.SelectedIndex=0;
         }
-        private static Border Card(UIElement child,int column){var b=new Border{Child=child,Background=Brushes.White,CornerRadius=new CornerRadius(8),Padding=new Thickness(12),Margin=new Thickness(column==0?0:10,0,0,0)};Grid.SetColumn(b,column);return b;}
+        private static Border Card(UIElement child,int column){var b=new Border{Child=child,Background=Brushes.White,BorderBrush=new SolidColorBrush(Color.FromRgb(226,232,240)),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(6),Padding=new Thickness(12),Margin=new Thickness(column==0?0:10,0,0,0)};Grid.SetColumn(b,column);return b;}
         private static void AddField(Panel panel,string label,TextBox box){panel.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,0,0,5)});box.Margin=new Thickness(0,0,0,12);panel.Children.Add(box);}
-        private void LoadCurrent(){if(current==null)return;loading=true;width.Text=current.LapWidthMm.ToString(CultureInfo.CurrentCulture);depth.Text=current.LapDepthMm.ToString(CultureInfo.CurrentCulture);parapet.Text=current.ParapetHeightMm.ToString(CultureInfo.CurrentCulture);overrideRabbets.IsChecked=current.OverrideRabbets;foreach(var row in rabbetFields){row.Value.Text=Convert.ToString(typeof(SlicingFloorConstruction).GetProperty(row.Key).GetValue(current),CultureInfo.CurrentCulture);row.Value.IsEnabled=current.OverrideRabbets;}loading=false;error.Text="";Draw();}
+        private void LoadCurrent(){if(current==null)return;loading=true;width.Text=current.LapWidthMm.ToString(CultureInfo.CurrentCulture);depth.Text=current.LapDepthMm.ToString(CultureInfo.CurrentCulture);parapet.Text=current.ParapetHeightMm.ToString(CultureInfo.CurrentCulture);overrideRabbets.IsChecked=current.OverrideRabbets;foreach(var row in rabbetFields){row.Value.Text=Convert.ToString(typeof(SlicingFloorConstruction).GetProperty(row.Key).GetValue(current),CultureInfo.CurrentCulture);row.Value.IsEnabled=true;}loading=false;error.Text="";Draw();}
         private bool ReadCurrent()
         {
             if(current==null)return false;
@@ -152,16 +154,21 @@ namespace Axisnetextr
             // Ear clipping keeps concave notch end faces out of the removed material.
             Extrude(poly,len,Color.FromRgb(100,149,207));
             centerZ=top/2;scale=Math.Max(top*1.35,2200);
-            caption.Text="拖动旋转 / 滚轮缩放 · 墙身缩短示意\n"+(kind==2?"内墙降高 "+f.LapDepthMm+" mm":"内侧搭接 "+f.LapWidthMm+" × "+f.LapDepthMm+" mm"+(kind==1?"\n女儿墙 "+f.ParapetHeightMm+" mm":" · 外侧企口"))+"\n采用本层最小墙厚；实际逐墙校验。";Camera();
+            caption.Text="墙身缩短示意（拖动旋转，滚轮缩放）\n"+(kind==2?"内墙降高 "+f.LapDepthMm+" mm":"内侧搭接 "+f.LapWidthMm+" × "+f.LapDepthMm+" mm"+(kind==1?"\n女儿墙 "+f.ParapetHeightMm+" mm":"，外侧设企口"))+"\n采用本层最小墙厚；实际逐墙校验。";Camera();
         }
         private void Extrude(List<Point> poly,double length,Color color)
         {
+            var mesh=ExtrudedSectionMesh(poly,(p,end)=>new Point3D(end?length/2:-length/2,p.X,p.Y));
+            var mat=new DiffuseMaterial(new SolidColorBrush(color));scene.Children.Add(new GeometryModel3D(mesh,mat){BackMaterial=mat});
+        }
+        internal static MeshGeometry3D ExtrudedSectionMesh(List<Point> poly,Func<Point,bool,Point3D> position)
+        {
             var mesh=new MeshGeometry3D();int n=poly.Count;
-            foreach(double x in new[]{-length/2,length/2})foreach(var p in poly)mesh.Positions.Add(new Point3D(x,p.X,p.Y));
+            foreach(bool end in new[]{false,true})foreach(var p in poly)mesh.Positions.Add(position(p,end));
             for(int i=0;i<n;i++){int j=(i+1)%n;Tri(mesh,i,j,j+n);Tri(mesh,i,j+n,i+n);}
             var indices=Enumerable.Range(0,n).ToList();double area=0;for(int i=0;i<n;i++){var a=poly[i];var b=poly[(i+1)%n];area+=a.X*b.Y-b.X*a.Y;}double sign=area>=0?1:-1;
             while(indices.Count>2){bool found=false;for(int i=0;i<indices.Count;i++){int a=indices[(i+indices.Count-1)%indices.Count],b=indices[i],c=indices[(i+1)%indices.Count];if(Cross(poly[a],poly[b],poly[c])*sign<=1e-8)continue;if(indices.Any(k=>k!=a&&k!=b&&k!=c&&Inside(poly[k],poly[a],poly[b],poly[c],sign)))continue;Tri(mesh,a,b,c);Tri(mesh,c+n,b+n,a+n);indices.RemoveAt(i);found=true;break;}if(!found)break;}
-            var mat=new DiffuseMaterial(new SolidColorBrush(color));scene.Children.Add(new GeometryModel3D(mesh,mat){BackMaterial=mat});
+            mesh.Freeze();return mesh;
         }
         private static double Cross(Point a,Point b,Point c){return(b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);}
         private static bool Inside(Point p,Point a,Point b,Point c,double s){return Cross(a,b,p)*s>=-1e-8&&Cross(b,c,p)*s>=-1e-8&&Cross(c,a,p)*s>=-1e-8;}
@@ -195,9 +202,10 @@ namespace Axisnetextr
                 if(saved==null||!saved.OverrideRabbets){f.RabbetTopWidth=sample.RabbetTopWidth;f.RabbetBottomWidth=sample.RabbetBottomWidth;f.RabbetDepth=sample.RabbetDepth;f.BottomRabbetTopWidth=sample.BottomRabbetTopWidth;f.BottomRabbetBottomWidth=sample.BottomRabbetBottomWidth;f.BottomRabbetDepth=sample.BottomRabbetDepth;}return f;
             }).ToList();
             var window=new SlicingConstructionWindow(floors){Owner=this};
-            if(window.ShowDialog()!=true)return;
-            _floorConstruction=window.Floors.Select(f=>f.Copy()).ToList();InvalidateCandidates();
-            txtConstructionSummary.Text="已设置 "+_floorConstruction.Count+" 个楼层 · 生成候选时逐层应用。";
+            WorkflowWindows.ShowEditor(this,window,()=>{
+                _floorConstruction=window.Floors.Select(f=>f.Copy()).ToList();InvalidateCandidates();
+                txtConstructionSummary.Text="已设置 "+_floorConstruction.Count+" 个楼层，生成候选时逐层应用。";
+            });
         }
     }
 }

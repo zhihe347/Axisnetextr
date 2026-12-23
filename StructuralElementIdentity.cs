@@ -53,6 +53,7 @@ namespace Axisnetextr
             fields.Add("ty=" + StructuralModelGate.Number(slab.TopRebarDiaY) + "@" + StructuralModelGate.Number(slab.TopRebarSpacingY));
             fields.Add("bx=" + StructuralModelGate.Number(slab.BotRebarDiaX) + "@" + StructuralModelGate.Number(slab.BotRebarSpacingX));
             fields.Add("by=" + StructuralModelGate.Number(slab.BotRebarDiaY) + "@" + StructuralModelGate.Number(slab.BotRebarSpacingY));
+            if(!string.IsNullOrEmpty(slab.CantileverRootEdge))fields.Add("cantilever_root="+slab.CantileverRootEdge);
             return StructuralModelGate.ComputeContentFingerprint("slab", parentUid, segmentId, fields);
         }
 

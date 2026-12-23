@@ -1,11 +1,22 @@
 {
+  "GlobalSteelGrade": "",
+  "DrawingTypeNumbers": {
+    "GB430a19121cd7ccb1ac2880e955f170ea6297bcd6753addd7689bc292ba72ecc0": "GB-001"
+  },
+  "WallCover": null,
+  "SlabCover": null,
+  "WallOuterDirection": "",
+  "SlabTopOuterDirection": "",
+  "SlabBottomOuterDirection": "",
+  "RebarLayerGap": 0.0,
   "DrawingRuns": [],
   "DisplayNumbers": {
-    "slab": "B-001",
-    "wall": "Q-001"
+    "slab": "LB-001",
+    "wall": "Q-001",
+    "plate-1": "GB-001"
   },
   "SchemaVersion": "easybim-rebar-workspace/1.0",
-  "Id": "36356c5cc1774815b5cee30e31397d91",
+  "Id": "18af2aedb06c475d817f5e31702547f5",
   "Name": "墙板、楼板配筋方案",
   "DesignNotes": "",
   "Revision": 8,
@@ -13,10 +24,12 @@
     "Fingerprint": "model-v1",
     "Members": [
       {
+        "SurfaceTriangles": [],
+        "IsExterior": null,
         "DetailParameters": null,
         "Openings": [],
         "Uid": "slab",
-        "Name": "1F · B-001",
+        "Name": "1F · LB-001",
         "Floor": "1F",
         "FloorId": "floor-1",
         "Kind": "slab",
@@ -27,10 +40,16 @@
         "Geometry": [
           0.0,
           0.0,
-          0.0,
+          3000.0,
           3000.0,
           0.0,
-          0.0
+          3000.0,
+          3000.0,
+          2800.0,
+          3000.0,
+          0.0,
+          2800.0,
+          3000.0
         ],
         "ExistingGroups": [
           {
@@ -38,6 +57,7 @@
             "Direction": "X",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           },
           {
@@ -45,6 +65,7 @@
             "Direction": "Y",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           },
           {
@@ -52,6 +73,7 @@
             "Direction": "X",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           },
           {
@@ -59,11 +81,14 @@
             "Direction": "Y",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           }
         ]
       },
       {
+        "SurfaceTriangles": [],
+        "IsExterior": null,
         "DetailParameters": null,
         "Openings": [],
         "Uid": "wall",
@@ -89,6 +114,7 @@
             "Direction": "X",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           },
           {
@@ -96,6 +122,7 @@
             "Direction": "Y",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           },
           {
@@ -103,6 +130,7 @@
             "Direction": "X",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           },
           {
@@ -110,6 +138,7 @@
             "Direction": "Y",
             "Diameter": 10.0,
             "Spacing": 200.0,
+            "CentreDepth": null,
             "Locked": false
           }
         ]
@@ -117,6 +146,9 @@
     ],
     "Connections": [
       {
+        "SurfaceTriangles": [],
+        "Number": "GB-001",
+        "GrooveTriangles": [],
         "FloorId": null,
         "Geometry": [],
         "Uid": "plate-1",
@@ -128,10 +160,10 @@
   },
   "Batches": [
     {
-      "Id": "9274a33bf4554025b739b00f4068adb0",
+      "Id": "6890898643a04bac9cdb6778cd0929bb",
       "FileName": "test.json",
       "FileSha256": "0f904d82af5ac13e6f2eb58e928a127c8f820a06f4328b2f38cf5f12acc3dd62",
-      "ImportedUtc": "2026-10-11T10:34:48.3373572Z",
+      "ImportedUtc": "2026-10-14T17:13:11.2214705Z",
       "ObservedModelFingerprint": "model-v1",
       "SourceSchema": "easybim-external-forces/1.0",
       "SourceSoftware": "TEST ONLY",
@@ -455,7 +487,7 @@
       ]
     }
   ],
-  "SelectedBatchId": "9274a33bf4554025b739b00f4068adb0",
+  "SelectedBatchId": "6890898643a04bac9cdb6778cd0929bb",
   "Drafts": [
     {
       "MemberUid": "wall",
@@ -469,6 +501,7 @@
           "Direction": "X",
           "Diameter": 12.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         },
         {
@@ -476,6 +509,7 @@
           "Direction": "Y",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         },
         {
@@ -483,6 +517,7 @@
           "Direction": "X",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         },
         {
@@ -490,10 +525,11 @@
           "Direction": "Y",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         }
       ],
-      "UpdatedUtc": "2026-10-11T10:34:48.6351497Z"
+      "UpdatedUtc": "2026-10-14T17:13:11.5335949Z"
     },
     {
       "MemberUid": "slab",
@@ -507,6 +543,7 @@
           "Direction": "X",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         },
         {
@@ -514,6 +551,7 @@
           "Direction": "Y",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         },
         {
@@ -521,6 +559,7 @@
           "Direction": "X",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         },
         {
@@ -528,10 +567,11 @@
           "Direction": "Y",
           "Diameter": 10.0,
           "Spacing": 200.0,
+          "CentreDepth": null,
           "Locked": false
         }
       ],
-      "UpdatedUtc": "2026-10-11T10:34:50.1247368Z"
+      "UpdatedUtc": "2026-10-14T17:13:13.5472760Z"
     }
   ],
   "Sheets": [
@@ -548,16 +588,16 @@
       "Number": "R-0002",
       "Kind": "构件配筋三视图",
       "TargetUid": "wall",
-      "Title": "wall-TEST · 配筋三视图",
+      "Title": "1F · Q-001 · 配筋三视图",
       "ModelFingerprint": "model-v1",
-      "DraftFingerprint": "a790548cfb3f46109205be41dee344693f62f4c98eb97289ecafd2084b7d5066",
+      "DraftFingerprint": "bd0ae08c9e16134456ebc10f7c76dce7da7a30f0c71f88ac85c462e35697630e",
       "Note": ""
     },
     {
       "Number": "R-0003",
       "Kind": "构件配筋三视图",
       "TargetUid": "slab",
-      "Title": "slab-TEST · 配筋三视图",
+      "Title": "1F · LB-001 · 配筋三视图",
       "ModelFingerprint": "model-v1",
       "DraftFingerprint": "",
       "Note": ""
@@ -566,7 +606,7 @@
       "Number": "R-0004",
       "Kind": "节点大样图",
       "TargetUid": "plate-1",
-      "Title": "TEST plate · 节点大样",
+      "Title": "GB-001 · TEST plate · 节点大样",
       "ModelFingerprint": "model-v1",
       "DraftFingerprint": "",
       "Note": ""
@@ -575,7 +615,7 @@
       "Number": "R-0005",
       "Kind": "钢板尺寸图",
       "TargetUid": "plate-1",
-      "Title": "TEST plate · 钢板尺寸",
+      "Title": "GB-001 · TEST plate · 钢板尺寸",
       "ModelFingerprint": "model-v1",
       "DraftFingerprint": "",
       "Note": ""
@@ -583,12 +623,12 @@
   ],
   "NextSheetNumber": 6,
   "History": [
-    "2026-10-11T10:34:48.4661726Z 接入外部内力批次：test.json；构件对应待确认，未执行配筋设计。",
-    "2026-10-11T10:34:48.5831748Z 保存外部构件与模型对应：2 项（不代表结构校核通过）。",
-    "2026-10-11T10:34:48.6328548Z 保存构件配筋草案：wall-TEST（未完成规范验算，未写入承力模型）。",
-    "2026-10-11T10:34:48.6351497Z 保存构件配筋草案：wall-TEST（未完成规范验算，未写入承力模型）。",
-    "2026-10-11T10:34:48.6406608Z 更新四类图纸目录；保留既有图号，未生成 DWG。",
-    "2026-10-11T10:34:48.6466818Z 更新四类图纸目录；保留既有图号，未生成 DWG。",
-    "2026-10-11T10:34:50.1247368Z 保存构件配筋草案：1F · B-001（未完成规范验算，未写入承力模型）。"
+    "2026-10-14T17:13:11.3616263Z 接入外部内力批次：test.json；构件对应待确认，未执行配筋设计。",
+    "2026-10-14T17:13:11.4794310Z 保存外部构件与模型对应：2 项（不代表结构校核通过）。",
+    "2026-10-14T17:13:11.5300741Z 保存构件配筋草案：wall-TEST（未完成规范验算，未写入承力模型）。",
+    "2026-10-14T17:13:11.5335949Z 保存构件配筋草案：wall-TEST（未完成规范验算，未写入承力模型）。",
+    "2026-10-14T17:13:11.5511638Z 更新四类图纸目录；保留既有图号，未生成 DWG。",
+    "2026-10-14T17:13:11.5580481Z 更新四类图纸目录；保留既有图号，未生成 DWG。",
+    "2026-10-14T17:13:13.5472760Z 保存构件配筋草案：1F · LB-001（未完成规范验算，未写入承力模型）。"
   ]
 }

@@ -51,7 +51,6 @@ namespace Axisnetextr
                         {
                             slab.Activate();
                             slab.CalSolid();
-                            slab.ApplySlabPlateCut();
                         }
                     }
                     catch { }
@@ -154,10 +153,13 @@ namespace Axisnetextr
             return gLines;
         }
 
-        public List<Solid> GetCutSolids3D()
+        public List<Solid> GetCutSolids3D() { return BuildCutSolids3D(false); }
+        public List<Solid> GetDrawingCutSolids3D() { return BuildCutSolids3D(true); }
+        internal List<Solid> CutsIntoSlab(double thickness) { return BuildCutSolids3D(false, thickness); }
+        private List<Solid> BuildCutSolids3D(bool includeLightweight, double slabThickness = 0)
         {
             List<Solid> solids = new List<Solid>();
-            if (LightweightMode) return solids;
+            if (LightweightMode && !includeLightweight) return solids;
             if (ConPts.Count < 3) return solids;
 
             DbPt center = ConPts[0];
@@ -219,7 +221,7 @@ namespace Axisnetextr
                             hProf.Add(new DbPt(hc.X + dir.X * (BoltDiameter / 2.0) * Math.Cos(a) + crossDir.X * (BoltDiameter / 2.0) * Math.Sin(a),
                                                hc.Y + dir.Y * (BoltDiameter / 2.0) * Math.Cos(a) + crossDir.Y * (BoltDiameter / 2.0) * Math.Sin(a), hc.Z));
                         }
-                        Solid holeVoid = new Solid(hProf, 100.0, extDir);
+                        Solid holeVoid = new Solid(hProf, slabThickness > 0 ? slabThickness + 2.0 : 100.0, extDir);
                         solids.Add(holeVoid);
                     }
                 }
@@ -321,6 +323,7 @@ namespace Axisnetextr
             DbPt p4 = new DbPt(center.X + dir.X * heightHalf - crossDir.X * totalWidthHalf, center.Y + dir.Y * heightHalf - crossDir.Y * totalWidthHalf, plateBaseZ);
 
             Solid plateSolid = new Solid(new List<DbPt> { p1, p2, p3, p4 }, PlateThickness, extDir);
+            var drillTools = new List<Solid>();
 
             if (LightweightMode)
             {
@@ -371,12 +374,12 @@ namespace Axisnetextr
                         }
                         Solid holeSolid = new Solid(hProf, PlateThickness + 20, extDir);
 
-                        try { Solid res = TDMath.GetSubSolid(plateSolid, holeSolid); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
+                        drillTools.Add(holeSolid);
                     }
                 }
             }
 
-            _solid = plateSolid;
+            _solid = CompleteNativeQuantityEvaluator.DrillPlate(plateSolid, drillTools, UniqueId);
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
@@ -389,6 +392,7 @@ namespace Axisnetextr
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
@@ -414,6 +418,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;

@@ -41,10 +41,15 @@ namespace Axisnetextr
             catch(Exception ex){return "P1 校验失败："+ex.Message;}
             finally{slots.Release();}
         }
-        public async Task CompleteAsync()
+        public async Task CompleteAsync(CancellationToken cancellation=default(CancellationToken))
         {
             var tasks=pending.ToArray();pending.Clear();
-            var failures=(await Task.WhenAll(tasks).ConfigureAwait(false)).Where(s=>s!=null).ToList();
+            var all=Task.WhenAll(tasks);
+            var signal=new TaskCompletionSource<bool>();
+            using(cancellation.Register(()=>signal.TrySetResult(true)))
+            {if(await Task.WhenAny(all,signal.Task).ConfigureAwait(false)!=all)cancellation.ThrowIfCancellationRequested();}
+            cancellation.ThrowIfCancellationRequested();
+            var failures=(await all.ConfigureAwait(false)).Where(s=>s!=null).ToList();
             if(failures.Count>0)throw new InvalidOperationException(string.Join("\n",failures));
         }
     }
@@ -75,8 +80,9 @@ namespace Axisnetextr
         {
             public SlicingBatchPreparation BatchPreparation { get; set; }
             public SlicingPerformance Performance { get; set; }
+            public CancellationToken Cancellation {get;set;}
             public SlicingValidationQueue ValidationQueue { get; set; }
-            private void Stage(string name){Performance?.Begin(name);}
+            private void Stage(string name){Cancellation.ThrowIfCancellationRequested();Performance?.Begin(name);}
         }
     }
 }

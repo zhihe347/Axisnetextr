@@ -132,10 +132,12 @@ namespace Axisnetextr
             EleArea = new DbEleArea(this);
         }
 
-        public List<Solid> GetCutSolids3D()
+        public List<Solid> GetCutSolids3D() { return BuildCutSolids3D(false); }
+        public List<Solid> GetDrawingCutSolids3D() { return BuildCutSolids3D(true); }
+        private List<Solid> BuildCutSolids3D(bool includeLightweight)
         {
             List<Solid> solids = new List<Solid>();
-            if (LightweightMode) return solids;
+            if (LightweightMode && !includeLightweight) return solids;
             if (ConPts.Count < 3) return solids;
 
             GetLocalFrame(out DbPt C, out DbPt dir, out DbPt norm, out DbPt perp);
@@ -144,11 +146,14 @@ namespace Axisnetextr
             double hw = PlateWidth / 2.0 + E, hl = LegLength / 2.0 + E;
 
             // 凹槽切削体
-            DbPt pg1 = new DbPt(C.X + dir.X * hw + perp.X * hl, C.Y + dir.Y * hw + perp.Y * hl, C.Z + perp.Z * hl);
-            DbPt pg2 = new DbPt(C.X - dir.X * hw + perp.X * hl, C.Y - dir.Y * hw + perp.Y * hl, C.Z + perp.Z * hl);
-            DbPt pg3 = new DbPt(C.X - dir.X * hw - perp.X * hl, C.Y - dir.Y * hw - perp.Y * hl, C.Z - perp.Z * hl);
-            DbPt pg4 = new DbPt(C.X + dir.X * hw - perp.X * hl, C.Y + dir.Y * hw - perp.Y * hl, C.Z - perp.Z * hl);
-            solids.Add(new Solid(new List<DbPt>(16) { pg1, pg2, pg3, pg4 }, G, norm));
+            // Start the cutter in air. Its far plane stays at the specified recess depth.
+            const double lead = 1.0;
+            var entry = new DbPt(C.X - norm.X * lead, C.Y - norm.Y * lead, C.Z - norm.Z * lead);
+            DbPt pg1 = new DbPt(entry.X + dir.X * hw + perp.X * hl, entry.Y + dir.Y * hw + perp.Y * hl, entry.Z + perp.Z * hl);
+            DbPt pg2 = new DbPt(entry.X - dir.X * hw + perp.X * hl, entry.Y - dir.Y * hw + perp.Y * hl, entry.Z + perp.Z * hl);
+            DbPt pg3 = new DbPt(entry.X - dir.X * hw - perp.X * hl, entry.Y - dir.Y * hw - perp.Y * hl, entry.Z - perp.Z * hl);
+            DbPt pg4 = new DbPt(entry.X + dir.X * hw - perp.X * hl, entry.Y + dir.Y * hw - perp.Y * hl, entry.Z - perp.Z * hl);
+            solids.Add(new Solid(new List<DbPt>(16) { pg1, pg2, pg3, pg4 }, G + lead, norm));
 
             double[] xO = { -(PlateWidth / 2.0 - EdgeDist), (PlateWidth / 2.0 - EdgeDist) };
             double[] zO = EffectiveZOffsets;
@@ -186,6 +191,7 @@ namespace Axisnetextr
 
             List<DbPt> prof = new List<DbPt>(16) { p1, p2, p3, p4 };
             Solid plateSolid = new Solid(prof, T, norm);
+            var drillTools = new List<Solid>();
 
             if (LightweightMode)
             {
@@ -200,7 +206,7 @@ namespace Axisnetextr
             foreach (double x in xO)
                 foreach (double y in zO)
                 {
-                    DbPt hc = new DbPt(C.X + dir.X * x + perp.X * y + norm.X * recess, C.Y + dir.Y * x + perp.Y * y + norm.Y * recess, C.Z + perp.Z * y + norm.Z * recess);
+                    DbPt hc = new DbPt(C.X + dir.X * x + perp.X * y + norm.X * (recess - 1.0), C.Y + dir.Y * x + perp.Y * y + norm.Y * (recess - 1.0), C.Z + perp.Z * y + norm.Z * (recess - 1.0));
                     List<DbPt> hProf = new List<DbPt>(16);
                     for (int i = 0; i < 16; i++)
                     {
@@ -208,11 +214,11 @@ namespace Axisnetextr
                         hProf.Add(new DbPt(hc.X + dir.X * r * Math.Cos(a) + perp.X * r * Math.Sin(a),
                                            hc.Y + dir.Y * r * Math.Cos(a) + perp.Y * r * Math.Sin(a), hc.Z + perp.Z * r * Math.Sin(a)));
                     }
-                    Solid hole = new Solid(hProf, BoltHoleDepth, norm);
-                    try { Solid res = TDMath.GetSubSolid(plateSolid, hole); if (res != null && !res.IsEmpty()) plateSolid = res; } catch { }
+                    Solid hole = new Solid(hProf, T + 2.0, norm);
+                    drillTools.Add(hole);
                 }
 
-            _solid = plateSolid;
+            _solid = CompleteNativeQuantityEvaluator.DrillPlate(plateSolid, drillTools, UniqueId);
             if (_solid != null) { _solid.id = UniqueId; _solid.ele = this; }
         }
 
@@ -275,6 +281,7 @@ namespace Axisnetextr
 
         public override void FindCutReleEle(List<DbElement> cutReleEles, DbEleArea oldArea, View view = null)
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (LightweightMode) return;
             if (ConPts == null || ConPts.Count < 2) return;
             Document doc = this.GetDocument();
@@ -300,6 +307,7 @@ namespace Axisnetextr
 
         public override void EleBeDel()
         {
+            if (CompleteConnectionOwnership.IsCutRefreshDeferred(this)) return;
             if (LightweightMode) return;
             Document doc = this.GetDocument();
             if (doc == null || this._view == null || ConPts == null || ConPts.Count < 2 || EleArea == null) return;

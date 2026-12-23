@@ -1,3 +1,4 @@
+﻿param([string]$BackendPath='F:\EasyBIM\Axisnetextr\bin\x64\Debug\Axisnetextr.dll',[string]$FrontendPath='F:\EasyBIM\AxisnetextrUI\bin\x64\Debug\AxisnetextrUI.dll')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 Add-Type -TypeDefinition @"
@@ -10,8 +11,8 @@ public static class InstalledSdkResolver {
 }
 "@
 [InstalledSdkResolver]::Install()
-$backend=[Reflection.Assembly]::LoadFrom('F:\EasyBIM\Axisnetextr\bin\x64\Debug\Axisnetextr.dll')
-$frontend=[Reflection.Assembly]::LoadFrom('F:\EasyBIM\AxisnetextrUI\bin\x64\Debug\AxisnetextrUI.dll')
+$backend=[Reflection.Assembly]::LoadFrom($BackendPath)
+$frontend=[Reflection.Assembly]::LoadFrom($FrontendPath)
 try{$backendTypes=$backend.GetTypes();$frontendTypes=$frontend.GetTypes()}catch [Reflection.ReflectionTypeLoadException]{
  $_.Exception.LoaderExceptions | ForEach-Object {Write-Output $_.Message};throw
 }

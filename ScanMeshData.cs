@@ -1,13 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows.Media.Media3D;
 
 namespace Axisnetextr
 {
-    /// <summary>
-    /// 3D 扫描数据 — 支持 PJ3（扫描仪原始格式）和 STL
-    /// PJ3 格式: 128B头 + 0xBF AF 6F 5F标记 + 28B/点(XYZ+NxNyNz+标记)
-    /// </summary>
+    // All coordinates remain in the source units until the comparison is run.
     public class ScanMeshData
     {
         public List<float> Vertices = new List<float>();
@@ -17,201 +19,222 @@ namespace Axisnetextr
         public double BBoxMinX, BBoxMaxX, BBoxMinY, BBoxMaxY, BBoxMinZ, BBoxMaxZ;
 
         public bool LoadFile(string filePath, int maxPoints = 100000)
-        {
-            string ext = Path.GetExtension(filePath).ToLower();
-            if (ext == ".pj3")
-                return LoadPj3(filePath, maxPoints);
-            else if (ext == ".stl")
-                return LoadStl(filePath, maxPoints);
-            return false;
-        }
+            => LoadFile(filePath, maxPoints, CancellationToken.None);
 
-        // ================================================================
-        //  PJ3 解析 — 扫描仪原始格式
-        // ================================================================
-        private bool LoadPj3(string filePath, int maxPoints)
+        public bool LoadFile(string filePath, int maxPoints, CancellationToken token)
         {
+            Reset();
+            if(maxPoints<1) throw new ArgumentOutOfRangeException(nameof(maxPoints));
+            token.ThrowIfCancellationRequested();
             try
             {
-                byte[] data = File.ReadAllBytes(filePath);
-                if (data.Length < 200) return false;
-
-                // 查找数据段标记 0xBF 0xAF 0x6F 0x5F
-                int dataStart = -1;
-                for (int i = 0; i < data.Length - 4; i++)
+                switch(Path.GetExtension(filePath).ToLowerInvariant())
                 {
-                    if (data[i] == 0xBF && data[i + 1] == 0xAF &&
-                        data[i + 2] == 0x6F && data[i + 3] == 0x5F)
+                    case ".pj3": LoadPj3(filePath,maxPoints,token); break;
+                    case ".stl": LoadStl(filePath,maxPoints,token); break;
+                    case ".obj": LoadObj(filePath,maxPoints,token); break;
+                    default: return false;
+                }
+                SimplifiedPointCount=Triangles.Count==0 ? Vertices.Count/3 : Triangles.Count/3;
+                return SimplifiedPointCount>0;
+            }
+            catch { Reset(); throw; }
+        }
+
+        private void Reset()
+        {
+            Vertices.Clear(); Triangles.Clear();
+            OriginalPointCount=SimplifiedPointCount=0;
+            BBoxMinX=BBoxMaxX=BBoxMinY=BBoxMaxY=BBoxMinZ=BBoxMaxZ=0;
+        }
+
+        // Uniform by record number, including the last record where possible.
+        private static IEnumerable<int> Samples(int count,int maximum)
+        {
+            int n=Math.Min(count,maximum);
+            if(n==1){yield return 0;yield break;}
+            for(int i=0;i<n;i++)yield return (int)((long)i*(count-1)/(n-1));
+        }
+        private static bool Finite(float x)=>!float.IsInfinity(x)&&!float.IsNaN(x);
+        private void AddPoint(float x,float y,float z,bool index=false)
+        {
+            if(!Finite(x)||!Finite(y)||!Finite(z))throw new InvalidDataException("文件包含无效的顶点坐标。");
+            if(Vertices.Count==0)
+            { BBoxMinX=BBoxMaxX=x; BBoxMinY=BBoxMaxY=y; BBoxMinZ=BBoxMaxZ=z; }
+            else
+            {
+                BBoxMinX=Math.Min(BBoxMinX,x); BBoxMaxX=Math.Max(BBoxMaxX,x);
+                BBoxMinY=Math.Min(BBoxMinY,y); BBoxMaxY=Math.Max(BBoxMaxY,y);
+                BBoxMinZ=Math.Min(BBoxMinZ,z); BBoxMaxZ=Math.Max(BBoxMaxZ,z);
+            }
+            if(index)Triangles.Add(Vertices.Count/3);
+            Vertices.Add(x); Vertices.Add(y); Vertices.Add(z);
+        }
+
+        private void LoadPj3(string filePath,int maximum,CancellationToken token)
+        {
+            using(var stream=File.OpenRead(filePath))
+            using(var reader=new BinaryReader(stream))
+            {
+                // The two scanner layouts used here have a BF AF 6F 5F marker,
+                // little-endian record count and 28 or 40 bytes per record.
+                uint marker=0;
+                while(stream.Position<stream.Length)
+                {
+                    if((stream.Position&65535)==0)token.ThrowIfCancellationRequested();
+                    marker=(marker<<8)|reader.ReadByte();
+                    if(marker==0xBFAF6F5F)break;
+                }
+                if(marker!=0xBFAF6F5F || stream.Length-stream.Position<4)return;
+                int count=reader.ReadInt32();
+                long start=stream.Position,length=stream.Length-start;
+                int stride;
+                if(count>0 && (length==28L*count || length==40L*count))stride=(int)(length/count);
+                else if((length%28==0)!=(length%40==0))stride=length%28==0?28:40;
+                else if(count>0 && length>=28L*count && length<28L*count+28)stride=28;
+                else if(count>0 && length>=40L*count && length<40L*count+40)stride=40;
+                else throw new InvalidDataException("无法识别 PJ3 记录长度，请导出 STL 或 OBJ。");
+                OriginalPointCount=checked((int)(length/stride));
+                foreach(int i in Samples(OriginalPointCount,maximum))
+                {
+                    token.ThrowIfCancellationRequested();
+                    stream.Position=start+(long)i*stride;
+                    float x=reader.ReadSingle(),y=reader.ReadSingle(),z=reader.ReadSingle();
+                    if(Finite(x)&&Finite(y)&&Finite(z))AddPoint(x,y,z);
+                }
+            }
+        }
+
+        private static float Number(string value)
+        {
+            if(!float.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out float n)||!Finite(n))
+                throw new InvalidDataException("顶点坐标无法识别。");
+            return n;
+        }
+        private static string[] Fields(string line)=>line.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
+        private void LoadStl(string filePath,int maximum,CancellationToken token)
+        {
+            using(var stream=File.OpenRead(filePath))
+            using(var reader=new BinaryReader(stream))
+            {
+                if(stream.Length>=84)
+                {
+                    stream.Position=80;
+                    int count=reader.ReadInt32();
+                    // Binary headers are free text and may also begin with "solid".
+                    if(count>0 && stream.Length==84+50L*count)
                     {
-                        // 跳过标记后的4字节计数，数据从 +8 开始
-                        dataStart = i + 8;
-                        break;
-                    }
-                }
-                if (dataStart < 0) return false;
-
-                // 判断记录大小：大文件(>500KB)=28B点云，小文件=40B站点
-                int recSize = data.Length > 500000 ? 28 : 40;
-                int totalRecords = (data.Length - dataStart) / recSize;
-                if (totalRecords <= 0) return false;
-                OriginalPointCount = totalRecords;
-
-                // 采样
-                int step = Math.Max(1, totalRecords / maxPoints);
-                int loaded = 0;
-                _bboxInit = false;
-
-                for (int i = 0; i < totalRecords; i++)
-                {
-                    if (i % step != 0) continue;
-                    int off = dataStart + i * recSize;
-                    if (off + 12 > data.Length) break;
-
-                    float x = BitConverter.ToSingle(data, off);
-                    float y = BitConverter.ToSingle(data, off + 4);
-                    float z = BitConverter.ToSingle(data, off + 8);
-
-                    // 过滤异常值：正常建筑扫描坐标应在 ±100m (100000mm) 内
-                    if (Math.Abs(x) > 100000 || Math.Abs(y) > 100000 || Math.Abs(z) > 100000)
-                        continue;
-                    // 过滤接近原点的大量无效点（扫描仪原点噪点）
-                    if (Math.Abs(x) < 0.01f && Math.Abs(y) < 0.01f && Math.Abs(z) < 0.01f)
-                        continue;
-
-                    Vertices.Add(x); Vertices.Add(y); Vertices.Add(z);
-                    UpdateBBox(x, y, z);
-                    loaded++;
-                }
-
-                SimplifiedPointCount = loaded;
-                return loaded > 0;
-            }
-            catch { return false; }
-        }
-
-        // ================================================================
-        //  STL 解析 — 保持兼容
-        // ================================================================
-        private bool LoadStl(string filePath, int maxFaces)
-        {
-            try
-            {
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read))
-                using (var br = new BinaryReader(fs))
-                {
-                    byte[] head = br.ReadBytes(5);
-                    string headStr = System.Text.Encoding.ASCII.GetString(head).ToLower();
-                    fs.Seek(0, SeekOrigin.Begin);
-
-                    if (headStr.StartsWith("solid"))
-                        return LoadAsciiStl(fs, maxFaces);
-                    else
-                        return LoadBinaryStl(br, maxFaces);
-                }
-            }
-            catch { return false; }
-        }
-
-        private bool LoadBinaryStl(BinaryReader br, int maxFaces)
-        {
-            br.ReadBytes(80);
-            int faceCount = br.ReadInt32();
-            OriginalPointCount = faceCount * 3;
-            if (faceCount <= 0 || faceCount > 50000000) return false;
-
-            int step = Math.Max(1, faceCount / maxFaces);
-            int loadedFaces = 0;
-            _bboxInit = false;
-
-            for (int i = 0; i < faceCount; i++)
-            {
-                br.ReadBytes(12); // normal
-                float v1x = br.ReadSingle(), v1y = br.ReadSingle(), v1z = br.ReadSingle();
-                float v2x = br.ReadSingle(), v2y = br.ReadSingle(), v2z = br.ReadSingle();
-                float v3x = br.ReadSingle(), v3y = br.ReadSingle(), v3z = br.ReadSingle();
-                br.ReadUInt16();
-
-                if (i % step != 0) continue;
-
-                int baseIdx = Vertices.Count / 3;
-                Vertices.Add(v1x); Vertices.Add(v1y); Vertices.Add(v1z);
-                Vertices.Add(v2x); Vertices.Add(v2y); Vertices.Add(v2z);
-                Vertices.Add(v3x); Vertices.Add(v3y); Vertices.Add(v3z);
-                Triangles.Add(baseIdx); Triangles.Add(baseIdx + 1); Triangles.Add(baseIdx + 2);
-                UpdateBBox(v1x, v1y, v1z);
-                UpdateBBox(v2x, v2y, v2z);
-                UpdateBBox(v3x, v3y, v3z);
-                loadedFaces++;
-            }
-
-            SimplifiedPointCount = loadedFaces;
-            return true;
-        }
-
-        private bool LoadAsciiStl(FileStream fs, int maxFaces)
-        {
-            var allVerts = new List<float>();
-            var allTris = new List<int>();
-            int loadedFaces = 0, totalFaces = 0;
-            _bboxInit = false;
-
-            using (var sr = new StreamReader(fs, System.Text.Encoding.ASCII, false, 8192, true))
-            {
-                float v1x = 0, v1y = 0, v1z = 0, v2x = 0, v2y = 0, v2z = 0, v3x = 0, v3y = 0, v3z = 0;
-                int vertState = 0, faceInChunk = 0;
-
-                string line;
-                while ((line = sr.ReadLine()) != null)
-                {
-                    line = line.Trim();
-                    if (line.Length == 0) continue;
-                    if (line.StartsWith("facet normal", StringComparison.OrdinalIgnoreCase)) vertState = 1;
-                    else if (line.StartsWith("outer loop", StringComparison.OrdinalIgnoreCase)) { vertState = 2; faceInChunk = 0; }
-                    else if (line.StartsWith("endfacet", StringComparison.OrdinalIgnoreCase))
-                    {
-                        totalFaces++;
-                        int sample = Math.Max(1, maxFaces > 0 ? totalFaces / maxFaces : 1);
-                        if (totalFaces % sample == 0 && faceInChunk >= 3)
+                        OriginalPointCount=checked(count*3);
+                        foreach(int i in Samples(count,maximum))
                         {
-                            int bi = allVerts.Count / 3;
-                            allVerts.Add(v1x); allVerts.Add(v1y); allVerts.Add(v1z);
-                            allVerts.Add(v2x); allVerts.Add(v2y); allVerts.Add(v2z);
-                            allVerts.Add(v3x); allVerts.Add(v3y); allVerts.Add(v3z);
-                            allTris.Add(bi); allTris.Add(bi + 1); allTris.Add(bi + 2);
-                            loadedFaces++;
-                            UpdateBBox(v1x, v1y, v1z);
-                            UpdateBBox(v2x, v2y, v2z);
-                            UpdateBBox(v3x, v3y, v3z);
+                            token.ThrowIfCancellationRequested();
+                            stream.Position=84+50L*i+12;
+                            for(int k=0;k<3;k++)AddPoint(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle(),true);
                         }
+                        return;
                     }
-                    else if (line.StartsWith("vertex ", StringComparison.OrdinalIgnoreCase) && vertState == 2)
+                }
+                stream.Position=0;
+                int total=0;
+                using(var text=new StreamReader(stream,Encoding.ASCII,true,65536,true))
+                {
+                    string line;
+                    while((line=text.ReadLine())!=null)
                     {
-                        var parts = line.Substring(7).Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length >= 3)
+                        token.ThrowIfCancellationRequested();
+                        if(line.Trim().Equals("endfacet",StringComparison.OrdinalIgnoreCase))total++;
+                    }
+                }
+                if(total==0)return;
+                OriginalPointCount=checked(total*3);
+                stream.Position=0;
+                using(var text=new StreamReader(stream,Encoding.ASCII,true,65536,true))
+                using(var selected=Samples(total,maximum).GetEnumerator())
+                {
+                    selected.MoveNext();
+                    int face=0,n=0;
+                    string line;
+                    while((line=text.ReadLine())!=null)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var parts=Fields(line);
+                        if(parts.Length==0)continue;
+                        if(parts[0].Equals("vertex",StringComparison.OrdinalIgnoreCase))
                         {
-                            float x = float.Parse(parts[0]), y = float.Parse(parts[1]), z = float.Parse(parts[2]);
-                            switch (faceInChunk) { case 0: v1x = x; v1y = y; v1z = z; break; case 1: v2x = x; v2y = y; v2z = z; break; case 2: v3x = x; v3y = y; v3z = z; break; }
-                            faceInChunk++;
+                            if(parts.Length<4 || ++n>3)throw new InvalidDataException("STL 三角面顶点数有误。");
+                            if(face==selected.Current)AddPoint(Number(parts[1]),Number(parts[2]),Number(parts[3]),true);
+                        }
+                        else if(parts[0].Equals("endfacet",StringComparison.OrdinalIgnoreCase))
+                        {
+                            if(n!=3)throw new InvalidDataException("STL 面缺少顶点。");
+                            if(face==selected.Current && !selected.MoveNext())break;
+                            face++;n=0;
                         }
                     }
                 }
             }
-
-            OriginalPointCount = totalFaces * 3;
-            Vertices = allVerts;
-            Triangles = allTris;
-            SimplifiedPointCount = loadedFaces;
-            return loadedFaces > 0;
         }
 
-        private bool _bboxInit;
-        private void UpdateBBox(float x, float y, float z)
+        private void LoadObj(string filePath,int maximum,CancellationToken token)
         {
-            if (!_bboxInit) { BBoxMinX = BBoxMaxX = x; BBoxMinY = BBoxMaxY = y; BBoxMinZ = BBoxMaxZ = z; _bboxInit = true; return; }
-            if (x < BBoxMinX) BBoxMinX = x; if (x > BBoxMaxX) BBoxMaxX = x;
-            if (y < BBoxMinY) BBoxMinY = y; if (y > BBoxMaxY) BBoxMaxY = y;
-            if (z < BBoxMinZ) BBoxMinZ = z; if (z > BBoxMaxZ) BBoxMaxZ = z;
+            var points=new List<Point3D>();
+            var indices=new List<int>();
+            foreach(string raw in File.ReadLines(filePath))
+            {
+                token.ThrowIfCancellationRequested();
+                int hash=raw.IndexOf('#');
+                var words=Fields(hash<0?raw:raw.Substring(0,hash));
+                if(words.Length==0)continue;
+                if(words[0]=="v")
+                {
+                    if(words.Length<4)throw new InvalidDataException("OBJ 顶点缺少坐标。");
+                    points.Add(new Point3D(Number(words[1]),Number(words[2]),Number(words[3])));
+                }
+                else if(words[0]=="f")
+                {
+                    var loop=new List<int>();
+                    for(int j=1;j<words.Length;j++)
+                    {
+                        string index=words[j].Split('/')[0];
+                        if(!int.TryParse(index,NumberStyles.Integer,CultureInfo.InvariantCulture,out int n)||n==0)
+                            throw new InvalidDataException("OBJ 的顶点编号无效。");
+                        n=n<0?points.Count+n:n-1;
+                        if(n<0||n>=points.Count)throw new InvalidDataException("OBJ 的面引用了不存在的顶点。");
+                        if(loop.Count==0||loop[loop.Count-1]!=n)loop.Add(n);
+                    }
+                    if(loop.Count>1&&loop[0]==loop[loop.Count-1])loop.RemoveAt(loop.Count-1);
+                    if(loop.Count<3)throw new InvalidDataException("OBJ 的面缺少顶点。");
+                    if(loop.Count==3)indices.AddRange(loop);
+                    else foreach(int k in SurfacePolygon.Triangulate(loop.Select(i=>points[i]).ToList()))indices.Add(loop[k]);
+                }
+            }
+            OriginalPointCount=points.Count;
+            if(indices.Count==0)
+            {
+                foreach(int i in Samples(points.Count,maximum))
+                {
+                    var p=points[i];
+                    AddPoint((float)p.X,(float)p.Y,(float)p.Z);
+                }
+                return;
+            }
+            var map=new Dictionary<int,int>();
+            foreach(int i in Samples(indices.Count/3,maximum))
+            {
+                token.ThrowIfCancellationRequested();
+                for(int k=0;k<3;k++)
+                {
+                    int source=indices[3*i+k];
+                    if(!map.TryGetValue(source,out int dest))
+                    {
+                        Point3D p=points[source];
+                        dest=Vertices.Count/3;
+                        map[source]=dest;
+                        AddPoint((float)p.X,(float)p.Y,(float)p.Z);
+                    }
+                    Triangles.Add(dest);
+                }
+            }
         }
     }
-
 }
